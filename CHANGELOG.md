@@ -1,0 +1,69 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+### Milestone 004
+
+- Added native multitrack RustySynth and CPAL playback, an original bundled GM-compatible SoundFont, and local custom SF2 selection.
+- Expanded written repeats onto a shared playback clock. Added tempo-based speed, sample-derived cursor timing, and sustained-note reconstruction on seek.
+- Added independent melodic bend channels, initial articulation processing, track and master mixer controls, and audio device preferences and diagnostics.
+- Kept project format 2 and added reproducible tests and measurements for offline rendering and the Windows audio endpoint.
+
+### Milestone 005
+
+- Added a shared playback bar for Practice, Composer, Arrange, and Mixer. It includes expanded progress and seeking, measure navigation, 25–200% speed, estimated timing and effective tempo, volume, and practice toggles.
+- Added written-score A–B selection with an exclusive end, repeat-occurrence mapping, optional loop rest, and progressive speed training.
+- Added synthesized metronome clicks, compound-meter subdivisions, and configurable sample-timed count-in.
+- Added section navigation, local per-project preferences and bookmarks, distraction-free Practice, and a resizable, reversible fretboard driven by stored fingerings.
+- Added offline timing and voice cleanup tests, local storage and shortcut tests, and opt-in practice renderer and WASAPI probes. The recorded GM bank and live preset routing remain in use.
+
+### Milestone 003
+
+- Added native tablature from the active project with wrapped and horizontal layouts, cached measured geometry, rhythm indicators, technique symbols, and cross-system continuations.
+- Added Practice track selection, an offline notation guide, display and contrast preferences, click-to-seek, and tempo-aware silent playback with optional scroll following.
+- Bundled the original format 2 Copper Switchyard demo with seven-string lead guitar, six-string rhythm guitar, and four-string bass.
+- Added native geometry and transport tests, including cumulative tick rounding and a dense 54,000-note score.
+
+### Milestone 002
+
+- Expanded guitar and bass articulation data with note-to-note links, track spans, pitch curves, rhythmic subdivisions, and preservation of unsupported imported markings. Native format version 2 preserves these fields and continues to open version 1 projects.
+
+- Added a validated score model, instrument and tuning presets, mixer data, pitch-preserving arrangements, recording references, and sync markers.
+- Implemented the versioned .ffsong ZIP format with portable metadata, bounded archive loading, and crash-resistant saving.
+- Added New Song setup, native Open and Save dialogs, Save As, keyboard shortcuts, unsaved-changes protection, and recent projects.
+- Wired existing workspaces to live project data and added original test fixtures for validation and full project round trips.
+
+### Milestone 001
+
+- Added the native desktop shell with global actions, a status bar, and nine navigable workspaces.
+- Added charcoal and light themes, a collapsible icon sidebar, and local persistence for appearance and workspace preferences.
+- Added in-memory blank song creation and explicit status messages for upcoming import, open, and save features.
+- Established the GUI-independent musical model with pitches, fingerings, instruments, tracks, measures, and note or rest events. Added tests for arbitrary string counts and tuning and fingering bounds.
+- Documented the project specification, roadmap, and development rules.
+
+
+## Milestone 004.1
+
+- Made the FluidR3/FreePats recorded GM library the default, retained Compact GM, and added per-track library selection, local SoundFont inspection and an original instrument audition.
+- Kept sustained voices in their original program during live changes and routed new attacks to the latest selection. Added offline continuity, routing, extended-range pitch and instrument comparison checks.
+- Restored automatic Practice following during workspace reentry and displayed-track changes when enabled.
+- Preserved application version 0.1.0 and native project format version 2.
+
+
+### Milestone 006-A
+
+- Added a local GP3, GP4, and GP5 import adapter and a compatibility report in the desktop import action.
+- Added original generated fixtures for legacy byte parsing, pitch and fingering conversion, validation, and native round trips.
+
+### Milestone 006-A.1
+
+- Anchored slides, ties, hammer-ons and pull-offs to the measured fret glyphs, with continuation marks across wrapped systems.
+- Placed slide-ins, slide-outs, bends and vibrato next to their fret numbers. Bend labels use whole-tone amounts and tooltips retain cent values.
+- Added continuous horizontal following with a locally saved 25% playhead anchor, an adjustable 10–50% range, and a threshold-scrolling fallback.
+
+### Milestone 006-A.2
+
+- Imported supported embedded grace frets and their hammer, pull, slide or bend transitions as native notes.
+- Bounded outgoing links to the next contiguous beat in the same voice, retained standalone entry and exit flags, and kept tie targets separate.
+- Replaced ambiguous source-effect question marks with optional FX indicators and location-aware diagnostics.
+- Added a local import inspection example and encoded regression fixtures.

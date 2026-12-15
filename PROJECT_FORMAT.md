@@ -1,0 +1,92 @@
+# FretForge song project format
+
+A .ffsong is a ZIP archive with UTF-8 JSON and optional opaque asset bytes. The format identifier is `fretforge.song` and the current format version is the integer `2`. This version is independent of the application release version. The reader accepts both versions 1 and 2. Saving writes version 2.
+
+## Archive contents
+
+| Entry | Required | Authority |
+| --- | --- | --- |
+| `manifest.json` | Yes | Format identifier, format version, project UUID, writing application version, and optional asset inventory with attribution |
+| `song.json` | Yes | Song UUID and metadata, score, tempo map, tracks, instrument profiles, and mixer settings |
+| `arrangements.json` | No | Array of alternate tunings and note-to-fingering mappings |
+| `recordings.json` | No | Array of recording references, attribution, durations, and independent synchronization maps |
+| `assets/<filename>` | No | Opaque bytes for authorized embedded assets listed in the manifest |
+
+A minimal manifest has this shape.
+
+```json
+{
+  "format": "fretforge.song",
+  "format_version": 2,
+  "project_id": "254437b8-01d0-4c1c-a766-25ebaf532be6",
+  "application_version": "0.1.0",
+  "assets": []
+}
+```
+
+Each asset inventory record has a `name` containing its bare filename and an `attribution` object with `copyright`, `license`, and `source` strings. Embedded bytes must be nonempty and carry a license. Attribution is descriptive and grants no independent authorization to redistribute content.
+
+## Composition and identifiers
+
+All project, song, track, note, arrangement, and recording IDs are nonzero UUID strings unique within the project. FretForge generates random version 4 UUIDs. Save As preserves IDs so references still point to the original score entities. Project titles, contributor names and roles, track and instrument names, arrangement titles, and recording titles must be nonblank where present.
+
+- `song.json` stores `id`, `title`, `artist`, `album`, `description`, `contributors` (objects with `name` and `role`), `attribution`, `measures`, `tempos`, and `tracks`. Missing optional strings and arrays default to empty.
+- Score time uses **480 ticks per quarter note**. `measures` is a nonempty ordered array. Each measure has a `meter` object with `beats` (1–255) and `denominator` (a power of two from 1 to 128). Meter applies for that measure. Measures may carry a `section`, `repeat_start`, and `repeat_end`. A repeat-end count of at least 2 denotes total passes. The linear timeline represents written measures before expanding repeats.
+- A `tempos` item contains an absolute `tick` and an integer `milli_bpm` in the range 1,000–1,000,000. The tempo map starts at tick zero and increases strictly within the written score.
+- Each track contains `id`, `name`, `instrument`, optional `mixer`, and `events`. An instrument has a `name`, optional preset key, and optional `tuning`. The mixer stores `volume` (0–100), `pan` (−100 to 100), `muted`, and `solo`. Defaults are volume 100, centered pan, unmuted, and solo off.
+- The audio mixer can store General MIDI instrument assignments in the existing preset string as `gm:<bank>:<program>`. Programs are zero-based (0-127). Bank 0 program 27 is clean electric guitar, and bank 128 program 0 is the standard drum kit. Instrument-family preset strings and omitted preset keys still work. The SoundFont, device, master volume, and visual offset are local preferences.
+- Each event contains zero-based `measure` and `voice`, measure-relative `offset_ticks`, positive `duration_ticks`, and a `kind`. Event kinds serialize as `"rest"` or `{"chord":[...]}`. Each chord contains at least one note. Separate voices can overlap. Events in the same voice and notes assigned to the same physical string cannot overlap. Events must fit within a measure. Longer sustained notes can use tied notes across measures.
+- A note has `id`, integer `pitch` (signed 16-bit semitones above C−1, so middle C is 60), and `velocity` (1–127). Optional `fingering` contains the zero-based `string` and `fret`; fret zero is open. Optional `tie_to` points to a note of the same pitch in the same track and voice beginning at the source note's end. A note can receive at most one incoming tie. Optional `articulations` stores an array of performance markings.
+- A tuning contains a nonempty `open_strings` array in instrument order and a `fret_count`. Re-entrant and doubled strings are legal. Open pitch plus the highest fret must fit the pitch range. A stored fingering must resolve to the nominal note pitch. Untuned instruments may carry pitch-only notes.
+- Each arrangement contains `id`, `title`, `track_id`, `tuning`, and `fingerings`, an object keyed by original note UUID. Every mapping must reference that track and resolve to the original pitch. Overlaps on the same alternate string are invalid. An omitted mapping leaves the note unassigned in that arrangement, and the original composition always remains intact.
+
+## Guitar and bass articulations
+
+The authoritative markings live in `song.json`. Each note can carry multiple markings. Each track can carry an optional `articulation_spans` array of objects with `start_tick`, `end_tick`, and `technique`. The range is absolute and half-open within the written score, with positive duration. Spans apply track-wide and may overlap or cross measures. An omitted array is empty. Curves and other markings leave the nominal note pitch available for fingering validation.
+
+| Marking | JSON form and parameters |
+| --- | --- |
+| Note-to-note techniques | `{"transition":{"technique":"legato_slide","target":"<note UUID>"}}`. Also supports `shift_slide`, `hammer_on`, and `pull_off`. |
+| Grace note | `{"grace_note":{"target":"<note UUID>"}}`. The marked note owns its timing, pitch, and optional fingering. The target is the principal note. |
+| Slide entry and exit | `slide_in` or `slide_out` object with `direction` (`up` or `down`). |
+| String bends | `{"string_bend":{"kind":"bend","curve":[{"offset_ticks":0,"cents":0},{"offset_ticks":120,"cents":200}]}}`. Kinds are `bend`, `pre_bend`, and `release`. |
+| Whammy bar | `tremolo_bar` object with `kind` (`whammy` or `dive_bomb`) and `curve`. |
+| Vibrato | `measured_vibrato` object with `width` (`narrow` or `wide`), `depth_cents`, and `period_ticks`. |
+| Tremolo picking | `tremolo_picking` object with `subdivision_ticks`, the time between repeated attacks. |
+| Amplitude tremolo | `amplitude_tremolo` object with `period_ticks` and `depth_percent`. |
+| Trill | `trill` object with signed `interval_semitones` and `subdivision_ticks`. |
+| Harmonic | `harmonic_technique` object with `kind` (`natural`, `artificial`, `pinch`, or `tapped`) and optional positive `touch_fret` position. |
+| Picking and scraping | `pick_stroke`, `sweep_picking`, or `pick_scrape` object with `direction` (`up` or `down`). |
+| Parameterless markings | Strings `palm_mute`, `tapping`, `dead_note`, `ghost_note`, `let_ring`, `staccato`, `accent`, `rasgueado`, `bass_slap`, and `bass_pop`. |
+| Unsupported imported marking | `imported` object with source identifier `source`, original technique identifier `code`, and optional opaque JSON `payload`. |
+
+Track spans support `let_ring`, `palm_mute`, `measured_vibrato`, `tremolo_picking`, `tremolo_bar`, `amplitude_tremolo`, `sweep_picking`, `pick_scrape`, `rasgueado`, and `imported`.
+
+- Transition and grace targets must resolve to a later note in the same track and voice. The source must finish by the target onset. Links may cross measures. Same-string feasibility depends on the fingering and is left to the arrangement workflow.
+- Pitch points use integer cents and integer tick offsets relative to the marking's start. The first offset is zero, offsets then strictly increase, and the final point must fit within the note or span. Interpolation is linear, and the last value holds through the remainder.
+- String bends use 0–2,400 cents. A bend starts at zero and rises. A pre-bend starts above zero. A release starts above zero and ends below its starting value. Bar curves allow −4,800 to +4,800 cents and must change pitch. Dive bombs must dip below both their starting and nominal pitch.
+- Picking and trill subdivisions are positive and fit within their note or span. A trill interval is nonzero and its second pitch must be in range. Vibrato uses a positive period and a depth of 1–2,400 cents. Amplitude tremolo uses a positive period and a depth of 1–100 percent.
+- Imported markings require nonblank source and code strings. The payload is preserved as inert JSON. Import adapters should use this representation when they encounter a technique without a native equivalent.
+- Version 1 note forms `slide`, `vibrato`, `hammer_on`, `pull_off`, `{"bend":{"cents":200}}`, and `{"harmonic":{"artificial":false}}` are still accepted and preserved on resave. This retains the information present in the source file. Legacy bend amounts remain limited to 1–2,400 cents. `palm_mute` and `dead_note` retain the same forms in both versions.
+
+## Recordings and markers
+
+A recording has `id`, `title`, `source`, optional `duration` in milliseconds, optional `markers`, and optional `attribution`. A source is `{"youtube":{"video_id":"abcdefghijk"}}` or `{"local_audio":{"reference":{"embedded":"example.wav"}}}`. An external audio reference uses `{"local_audio":{"reference":{"external":"user-selected description or path"}}}`. The reader preserves external references as text. Embedded references must identify a listed asset.
+
+Each marker has a `position` and a nonnegative integer `timestamp` in recording milliseconds. Positions use `{"measure":{"measure":0}}`, `{"beat":{"measure":0,"beat":2}}`, or `{"note":{"note_id":"…"}}`. Measures and denominator-based beats are zero-indexed. A note position resolves to the note onset. Resolved musical ticks and timestamps must both strictly increase within each recording, and timestamps cannot exceed a declared positive duration. Simultaneous anchors can be represented by one marker. YouTube references store an 11-character video ID with ASCII letters, digits, underscores, or hyphens.
+
+## Validation, compatibility, and saving
+
+- Only regular, unencrypted, stored or deflated ZIP entries with the allowed paths are accepted. Names must be unique even when compared case-insensitively. Asset filenames are limited to 128 ASCII letters, digits, dots, underscores, and hyphens, with no leading or trailing dot or Windows device basename. Absolute paths, parent traversal, nested asset directories, inconsistent headers, and overlapping records are rejected.
+- Archives are limited to 64 MiB on disk, 128 entries, and 128 MiB expanded. The manifest is limited to 1 MiB, each other JSON entry to 16 MiB, and each asset to 32 MiB. The reader checks declared entry sizes and bounds decompression. It checks the ZIP entry data and rejects malformed JSON or invalid model references.
+- Files are read in place. Assets are kept as inert bytes and never extracted, opened, executed, or fetched. The format treats source URLs and external audio references as metadata. Playback and asset decoding require a later implementation.
+- Missing optional fields use schema defaults. Unknown JSON fields outside an imported payload may be dropped on resave. Changes requiring preservation or interpretation by readers must use a new format version. Unknown versions are rejected.
+- Saving validates the model, writes a temporary archive beside the destination, syncs its contents, and publishes it by replacement. The preceding project remains in place if validation or writing fails. Save As delegates replacement confirmation to the native picker for the selected filename. Filesystem durability after abrupt power loss depends on the platform and storage, including directory metadata durability. Concurrent saves to a common path are last-writer-wins.
+
+The original Open String Study fixture in `tests/native_project.rs` demonstrates multiple tracks, a seven-string guitar, meter and tempo changes, an alternate tuning, and recording markers.
+
+
+## Optional SoundFont library preference
+
+The version 2 instrument preset can carry an optional `library` string. Built-in identifiers are `fretforge-recorded-gm` and `fretforge-compact-gm`. A custom identifier is machine-local and conveys no path or asset. The existing preset program remains authoritative for MIDI bank and program selection. An absent library uses the configured default, and an unavailable library falls back to a bundled program. Readers that ignore unknown fields can still use the original program. No SF2 is fetched or loaded from a project archive.
+

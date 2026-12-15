@@ -1,0 +1,989 @@
+//! Native vector painting. Only geometry intersecting the viewport is drawn.
+use eframe::egui::{
+    Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, vec2,
+};
+use fretforge::music::Tick;
+use uuid::Uuid;
+
+use super::{
+    layout::{Hit, Layout, System, Techniques, tempo_text},
+    score::TabScore,
+    symbols::{Mark, Symbol, paint_mark},
+};
+
+pub(super) struct Overlay {
+    pub tick: f64,
+    pub beat: u32,
+    pub hovered: Option<Hit>,
+    pub selected: Option<(Tick, Option<Uuid>)>,
+    pub loop_range: Option<(Tick, Tick)>,
+    pub cursor: Color32,
+    pub thickness: f32,
+    pub highlight_measure: bool,
+    pub high_contrast: bool,
+}
+
+pub(super) struct Scene<'a> {
+    pub score: &'a TabScore,
+    pub layout: &'a Layout,
+    pub origin: Pos2,
+    pub bounds: Rect,
+}
+
+struct Palette {
+    background: Color32,
+    staff: Color32,
+    ink: Color32,
+    secondary: Color32,
+    accent: Color32,
+    warning: Color32,
+    measure: Color32,
+    beat: Color32,
+}
+
+impl Palette {
+    fn new(ui: &Ui, overlay: &Overlay) -> Self {
+        let dark = ui.visuals().dark_mode;
+        let background = if dark {
+            Color32::from_rgb(30, 35, 38)
+        } else {
+            Color32::from_rgb(250, 252, 250)
+        };
+        let ink = if dark {
+            Color32::from_rgb(239, 244, 241)
+        } else {
+            Color32::from_rgb(28, 39, 33)
+        };
+        let staff = if overlay.high_contrast {
+            ink
+        } else if dark {
+            Color32::from_gray(120)
+        } else {
+            Color32::from_gray(137)
+        };
+        let accent = if dark {
+            Color32::from_rgb(130, 226, 176)
+        } else {
+            Color32::from_rgb(21, 105, 65)
+        };
+        Self {
+            background,
+            staff,
+            ink,
+            secondary: if overlay.high_contrast {
+                ink
+            } else if dark {
+                Color32::from_gray(186)
+            } else {
+                Color32::from_gray(75)
+            },
+            accent,
+            warning: if dark {
+                Color32::from_rgb(251, 198, 110)
+            } else {
+                Color32::from_rgb(131, 70, 14)
+            },
+            measure: background.lerp_to_gamma(accent, if dark { 0.10 } else { 0.09 }),
+            beat: background.lerp_to_gamma(accent, if dark { 0.21 } else { 0.18 }),
+        }
+    }
+}
+
+impl Scene<'_> {
+    fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.origin + vec2(x, y)
+    }
+
+    pub fn paint(&self, ui: &Ui, overlay: &Overlay) {
+        let painter = ui.painter();
+        let palette = Palette::new(ui, overlay);
+        let layout = self.layout;
+        let m = layout.metrics;
+        let font = FontId::proportional(m.text_font);
+        let active = layout.measure_at(overlay.tick);
+        for system in &layout.systems[layout.visible_systems(self.bounds)] {
+            let staff_top = system.top + system.staff;
+            let staff_bottom = staff_top + layout.staff_height;
+            painter.rect_filled(
+                Rect::from_min_size(self.at(0.0, system.top), vec2(system.width, system.height)),
+                8,
+                palette.background,
+            );
+
+            let visible = layout.visible_measures(system, self.bounds);
+            if let Some((a, b)) = overlay.loop_range {
+                for index in visible.clone() {
+                    let spec = &self.score.measures[index];
+                    let geom = &layout.measures[index];
+                    let start = a.max(spec.start);
+                    let end = b.min(spec.end);
+                    if start < end {
+                        let x = |tick| {
+                            if tick == spec.start {
+                                geom.x
+                            } else if tick == spec.end {
+                                geom.x + geom.width
+                            } else {
+                                geom.x_at(tick as f64, spec.end, 6.0 * m.unit)
+                            }
+                        };
+                        let color = if ui.visuals().dark_mode {
+                            Color32::from_rgb(241, 177, 72)
+                        } else {
+                            Color32::from_rgb(146, 84, 14)
+                        };
+                        painter.line_segment(
+                            [
+                                self.at(x(start), staff_bottom + 8.0 * m.unit),
+                                self.at(x(end), staff_bottom + 8.0 * m.unit),
+                            ],
+                            Stroke::new(3.0_f32, color),
+                        );
+                    }
+                }
+            }
+            let mut beat_range = None;
+            if visible.contains(&active) {
+                let geom = &layout.measures[active];
+                let spec = &self.score.measures[active];
+                let left_tick = spec.start + Tick::from(spec.beat_ticks) * Tick::from(overlay.beat);
+                let right_tick = (left_tick + Tick::from(spec.beat_ticks)).min(spec.end);
+                let left = if left_tick == spec.start {
+                    geom.x
+                } else {
+                    geom.x_at(left_tick as f64, spec.end, 6.0 * m.unit)
+                };
+                let right = if right_tick == spec.end {
+                    geom.x + geom.width
+                } else {
+                    geom.x_at(right_tick as f64, spec.end, 6.0 * m.unit)
+                };
+                beat_range = Some(left..right);
+                if overlay.highlight_measure {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            self.at(geom.x, system.top),
+                            vec2(geom.width, system.height),
+                        ),
+                        4,
+                        palette.measure,
+                    );
+                }
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        self.at(left, staff_top - 8.0 * m.unit),
+                        self.at(right, staff_bottom + 8.0 * m.unit),
+                    ),
+                    3,
+                    palette.beat,
+                );
+            }
+
+            let line = Stroke::new(
+                if overlay.high_contrast { 1.4 } else { 1.0_f32 },
+                palette.staff,
+            );
+            let pinned = if layout.options.mode == super::layout::Mode::Horizontal {
+                self.bounds.left().max(0.0)
+            } else {
+                0.0
+            };
+            let left = layout
+                .gutter
+                .max(self.bounds.left())
+                .max(pinned + layout.gutter);
+            let right = system.width.min(self.bounds.right());
+            for (row, label) in self.score.strings.iter().enumerate() {
+                let y = staff_top + row as f32 * m.gap;
+                if y < self.bounds.top() - m.gap || y > self.bounds.bottom() + m.gap {
+                    continue;
+                }
+                if left < right {
+                    painter.hline(
+                        self.at(left, 0.0).x..=self.at(right, 0.0).x,
+                        self.at(0.0, y).y,
+                        line,
+                    );
+                }
+                if pinned <= 1.0 {
+                    painter.text(
+                        self.at(layout.gutter - 9.0 * m.unit, y),
+                        Align2::RIGHT_CENTER,
+                        label,
+                        font.clone(),
+                        palette.secondary,
+                    );
+                }
+            }
+
+            if !visible.is_empty() {
+                for segment in self.segments(system, visible.clone()) {
+                    self.paint_segment(painter, &palette, segment);
+                }
+            }
+            for index in visible {
+                self.paint_measure(
+                    painter,
+                    &palette,
+                    overlay,
+                    system,
+                    index,
+                    beat_range.as_ref(),
+                );
+            }
+
+            if pinned > 1.0 {
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        self.at(pinned, staff_top - m.gap * 0.5),
+                        self.at(pinned + layout.gutter, staff_bottom + m.gap * 0.5),
+                    ),
+                    3,
+                    palette.background,
+                );
+                for (row, label) in self.score.strings.iter().enumerate() {
+                    let y = staff_top + row as f32 * m.gap;
+                    if y + m.gap >= self.bounds.top() && y - m.gap <= self.bounds.bottom() {
+                        painter.text(
+                            self.at(pinned + layout.gutter - 9.0 * m.unit, y),
+                            Align2::RIGHT_CENTER,
+                            label,
+                            font.clone(),
+                            palette.secondary,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some((index, p)) = layout.point_at(overlay.tick) {
+            let system = &layout.systems[index];
+            let left = if layout.options.mode == super::layout::Mode::Horizontal {
+                self.bounds.left() + layout.gutter
+            } else {
+                self.bounds.left()
+            };
+            if p.x >= left
+                && p.x <= self.bounds.right()
+                && system.top + system.height >= self.bounds.top()
+                && system.top <= self.bounds.bottom()
+            {
+                let head = self.at(p.x, p.y - 10.0 * m.unit);
+                let bottom = self.at(p.x, p.y + layout.staff_height + 10.0 * m.unit);
+                painter.line_segment(
+                    [head, bottom],
+                    Stroke::new(overlay.thickness + 2.0, palette.background),
+                );
+                painter.line_segment(
+                    [head, bottom],
+                    Stroke::new(overlay.thickness, overlay.cursor),
+                );
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        head,
+                        head + vec2(-5.0, -7.0) * m.unit,
+                        head + vec2(5.0, -7.0) * m.unit,
+                    ],
+                    overlay.cursor,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    }
+
+    fn paint_measure(
+        &self,
+        painter: &Painter,
+        palette: &Palette,
+        overlay: &Overlay,
+        system: &System,
+        index: usize,
+        beat: Option<&std::ops::Range<f32>>,
+    ) {
+        let m = self.layout.metrics;
+        let measure = &self.layout.measures[index];
+        let data = &self.score.measures[index];
+        let staff = system.top + system.staff;
+        let font = FontId::proportional(m.text_font);
+        let left = measure.x;
+        let right = left + measure.width;
+        let bar_extension = if self.layout.staff_height == 0.0 {
+            5.0 * m.unit
+        } else {
+            0.0
+        };
+        let top = staff - bar_extension;
+        let bottom = staff + self.layout.staff_height + bar_extension;
+        let staff_line = Stroke::new(1.0_f32, palette.secondary);
+        painter.vline(
+            left + self.origin.x,
+            self.at(0.0, top).y..=self.at(0.0, bottom).y,
+            staff_line,
+        );
+        if index + 1 == system.range.end {
+            painter.vline(
+                right + self.origin.x,
+                self.at(0.0, top).y..=self.at(0.0, bottom).y,
+                staff_line,
+            );
+        }
+        if data.repeat_start {
+            self.repeat(painter, palette, left + 4.0 * m.unit, top, bottom, 1.0);
+        }
+        if data.repeat_end.is_some() {
+            self.repeat(painter, palette, right - 4.0 * m.unit, top, bottom, -1.0);
+        }
+        painter.text(
+            self.at(left + 8.0 * m.unit, system.top + 12.0 * m.unit),
+            Align2::LEFT_CENTER,
+            &data.heading,
+            font.clone(),
+            palette.ink,
+        );
+
+        let is_active = beat.is_some();
+        if overlay.hovered == Some(Hit::Measure(index)) {
+            let rect = Rect::from_min_max(
+                self.at(left + 2.0, system.top + 2.0),
+                self.at(right - 2.0, system.top + system.height - 2.0),
+            );
+            painter.rect_stroke(
+                rect,
+                4,
+                Stroke::new(1.0_f32, palette.staff),
+                StrokeKind::Inside,
+            );
+        }
+        if overlay.selected == Some((data.start, None)) {
+            painter.hline(
+                self.at(left + 7.0 * m.unit, 0.0).x..=self.at(right - 7.0 * m.unit, 0.0).x,
+                self.at(0.0, system.top + 21.0 * m.unit).y,
+                Stroke::new(2.0_f32, palette.accent),
+            );
+        }
+        let start = measure
+            .columns
+            .partition_point(|c| left + c.x < self.bounds.left())
+            .saturating_sub(1);
+        let end = (measure
+            .columns
+            .partition_point(|c| left + c.x <= self.bounds.right())
+            + 1)
+        .min(measure.columns.len());
+        let mut rhythm_args = RhythmPaint {
+            painter,
+            palette,
+            unit: m.unit,
+            font: &font,
+        };
+        for col_idx in start..end {
+            let col = &measure.columns[col_idx];
+            let source = &data.columns[col_idx];
+            let x = left + col.x;
+            if let Some(tempo) = source.tempo {
+                painter.text(
+                    self.at(x, system.top + 30.0 * m.unit),
+                    Align2::CENTER_CENTER,
+                    tempo_text(tempo),
+                    font.clone(),
+                    palette.accent,
+                );
+            }
+            for (glyph_index, g) in col.glyphs.iter().enumerate() {
+                let note = &source.events[g.event].notes[g.note];
+                let rect = g.rect.translate(self.at(x, staff).to_vec2());
+                if !rect.intersects(painter.clip_rect()) {
+                    continue;
+                }
+                let full = self.layout.options.techniques == Techniques::Full;
+                let label = if full {
+                    &note.label
+                } else {
+                    note.normal_fret.as_ref().unwrap_or(&note.label)
+                };
+                let hovered = matches!(overlay.hovered, Some(Hit::Note { measure, column, glyph, .. })
+                    if measure == index && column == col_idx && glyph == glyph_index);
+                let selected = overlay.selected.is_some_and(|(_, id)| id == Some(note.id));
+                let bg = if beat.is_some_and(|range| range.contains(&x)) && note.row.is_some() {
+                    palette.beat
+                } else if is_active && overlay.highlight_measure {
+                    palette.measure
+                } else {
+                    palette.background
+                };
+                painter.rect_filled(rect, 3, bg);
+                if full && note.harmonic {
+                    let c = rect.center();
+                    painter.add(Shape::closed_line(
+                        vec![
+                            rect.center_top(),
+                            rect.right_center(),
+                            rect.center_bottom(),
+                            rect.left_center(),
+                        ],
+                        Stroke::new(1.0_f32, palette.accent),
+                    ));
+                    painter.text(
+                        c,
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(m.fret_font * 0.83),
+                        palette.ink,
+                    );
+                } else {
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(if g.grace {
+                            m.fret_font * 0.8
+                        } else {
+                            m.fret_font
+                        }),
+                        if note.row.is_some() {
+                            palette.ink
+                        } else {
+                            palette.warning
+                        },
+                    );
+                }
+                if selected || hovered {
+                    painter.rect_stroke(
+                        rect.expand(1.0),
+                        3,
+                        Stroke::new(if selected { 2.1 } else { 1.0_f32 }, palette.accent),
+                        StrokeKind::Outside,
+                    );
+                }
+            }
+            for mark in &col.marks {
+                let spec = &source.events[mark.event].notes[mark.note].marks[mark.mark];
+                let rect = mark.rect.translate(self.at(x, staff).to_vec2());
+                if mark.anchored {
+                    paint_anchored_mark(painter, spec, rect, &font, palette.accent, m.unit);
+                } else {
+                    self.draw_mark(painter, spec, rect, &font, palette.accent);
+                }
+            }
+            for rhythm in &col.rhythm {
+                let event = &source.events[rhythm.event];
+                let y = system.top + system.rhythm + rhythm.lane as f32 * m.rhythm_step;
+                rhythm_args.event(
+                    self.at(x, y),
+                    rhythm,
+                    event.notes.is_empty(),
+                    event.duration,
+                );
+            }
+        }
+        for beam in &measure.beams {
+            if left + beam.right < self.bounds.left() || left + beam.left > self.bounds.right() {
+                continue;
+            }
+            let y = system.top
+                + system.rhythm
+                + beam.lane as f32 * m.rhythm_step
+                + (12.0 - f32::from(beam.level) * 3.0) * m.unit;
+            painter.line_segment(
+                [self.at(left + beam.left, y), self.at(left + beam.right, y)],
+                Stroke::new(2.4 * m.unit, palette.secondary),
+            );
+        }
+    }
+
+    fn draw_mark(&self, painter: &Painter, mark: &Mark, rect: Rect, font: &FontId, color: Color32) {
+        if self.layout.options.techniques == Techniques::Simplified && mark.symbol != Symbol::Tie {
+            painter.circle_stroke(
+                rect.center(),
+                4.0 * self.layout.metrics.unit,
+                Stroke::new(1.3_f32, color),
+            );
+        } else {
+            paint_mark(painter, mark, rect, font, color);
+        }
+    }
+
+    fn repeat(
+        &self,
+        painter: &Painter,
+        palette: &Palette,
+        x: f32,
+        top: f32,
+        bottom: f32,
+        direction: f32,
+    ) {
+        let unit = self.layout.metrics.unit;
+        painter.vline(
+            self.at(x, 0.0).x,
+            self.at(0.0, top).y..=self.at(0.0, bottom).y,
+            Stroke::new(2.3 * unit, palette.ink),
+        );
+        let center = (top + bottom) * 0.5;
+        for y in [center - 4.0 * unit, center + 4.0 * unit] {
+            painter.circle_filled(
+                self.at(x + direction * 5.5 * unit, y),
+                1.7 * unit,
+                palette.ink,
+            );
+        }
+    }
+
+    fn paint_segment(&self, painter: &Painter, palette: &Palette, segment: Segment<'_>) {
+        if let Some(path) = segment.path {
+            self.paint_note_link(painter, palette, &segment, path);
+            return;
+        }
+        let Segment {
+            mark,
+            span,
+            descending,
+            x0,
+            x1,
+            y,
+            from_previous,
+            to_next,
+            label_width,
+            path: _,
+        } = segment;
+        let unit = self.layout.metrics.unit;
+        let stroke = Stroke::new(1.3 * unit, palette.accent);
+        let center = (x0 + x1) * 0.5;
+        let label_y = y - 4.5 * unit;
+        let line_y = y + 3.5 * unit;
+        let font = FontId::proportional(self.layout.metrics.text_font);
+        match mark.symbol {
+            Symbol::LegatoSlide | Symbol::ShiftSlide => {
+                let rise = if descending { -1.0 } else { 1.0 } * 3.0 * unit;
+                painter.line_segment(
+                    [self.at(x0, line_y + rise), self.at(x1, line_y - rise)],
+                    stroke,
+                );
+            }
+            Symbol::Tie | Symbol::Hammer | Symbol::Pull | Symbol::Grace if !span => {
+                let shape = eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [
+                        self.at(x0, line_y + 3.0 * unit),
+                        self.at(center, line_y - 4.0 * unit),
+                        self.at(x1, line_y + 3.0 * unit),
+                    ],
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                );
+                painter.add(shape);
+            }
+            _ => {
+                let start = x0.max(self.bounds.left() - 6.0 * unit);
+                let end = x1.min(self.bounds.right() + 6.0 * unit);
+                painter.extend(Shape::dashed_line(
+                    &[self.at(start, line_y), self.at(end, line_y)],
+                    stroke,
+                    5.0 * unit,
+                    3.0 * unit,
+                ));
+            }
+        }
+        if mark.symbol != Symbol::Tie && x1 - x0 > label_width {
+            let rect =
+                Rect::from_center_size(self.at(center, label_y), vec2(label_width, 10.0 * unit));
+            self.draw_mark(painter, mark, rect, &font, palette.accent);
+        }
+        if from_previous {
+            self.continuation(painter, x0, line_y, -1.0, stroke);
+        }
+        if to_next {
+            self.continuation(painter, x1, line_y, 1.0, stroke);
+        }
+    }
+
+    fn paint_note_link(
+        &self,
+        painter: &Painter,
+        palette: &Palette,
+        segment: &Segment<'_>,
+        path: NoteLink,
+    ) {
+        let unit = self.layout.metrics.unit;
+        let stroke = Stroke::new(1.3 * unit, palette.accent);
+        let screen = |p: Pos2| p + self.origin.to_vec2();
+        if path.slide {
+            painter.line_segment([screen(path.from), screen(path.to)], stroke);
+        }
+        if let Some(control) = path.control {
+            painter.add(
+                eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    [screen(path.from), screen(control), screen(path.to)],
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ),
+            );
+        }
+        if matches!(segment.mark.symbol, Symbol::Hammer | Symbol::Pull)
+            && path.to.x - path.from.x >= 7.0 * unit
+        {
+            painter.text(
+                screen(path.middle() - vec2(0.0, 0.5 * unit)),
+                Align2::CENTER_BOTTOM,
+                segment.mark.symbol.info().0,
+                FontId::proportional(8.0 * unit),
+                palette.accent,
+            );
+        }
+        if segment.from_previous {
+            self.continuation(painter, path.from.x, path.from.y, -1.0, stroke);
+        }
+        if segment.to_next {
+            self.continuation(painter, path.to.x, path.to.y, 1.0, stroke);
+        }
+    }
+
+    fn continuation(&self, painter: &Painter, x: f32, y: f32, direction: f32, stroke: Stroke) {
+        let u = self.layout.metrics.unit;
+        painter.add(Shape::line(
+            vec![
+                self.at(x - direction * 5.0 * u, y - 3.0 * u),
+                self.at(x, y),
+                self.at(x - direction * 5.0 * u, y + 3.0 * u),
+            ],
+            stroke,
+        ));
+    }
+
+    pub fn link_tooltip(&self, point: Pos2) -> Option<String> {
+        let system = &self.layout.systems[self
+            .layout
+            .visible_systems(Rect::from_min_max(point, point))
+            .next()?];
+        let visible = self
+            .layout
+            .visible_measures(system, Rect::from_min_max(point, point));
+        self.segments(system, visible)
+            .find(|segment| {
+                if let Some(path) = segment.path {
+                    return path.hit(point, self.layout.metrics.unit);
+                }
+                point.x >= segment.x0
+                    && point.x <= segment.x1
+                    && (point.y - segment.y).abs() <= self.layout.metrics.mark_step * 0.5
+            })
+            .map(|segment| segment.mark.tooltip())
+    }
+
+    pub fn segments(
+        &self,
+        system: &System,
+        visible: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = Segment<'_>> {
+        let starts = &self.layout.starts;
+        let start = starts[system.range.start];
+        let end = starts[system.range.end];
+        let visible_start = starts[visible.start];
+        let visible_end = starts[visible.end];
+        let range = self
+            .layout
+            .overlapping_links(self.score, visible_start, visible_end);
+        let u = self.layout.metrics.unit;
+        self.layout.links[range].iter().filter_map(move |geom| {
+            let link = &self.score.links[geom.index];
+            if link.start >= end
+                || link.end < start
+                || link.start > visible_end
+                || link.end < visible_start
+            {
+                return None;
+            }
+            let from_previous = link.start < start;
+            let to_next = link.end >= end
+                && system.range.end < self.layout.measures.len()
+                && (!link.span || link.end > end);
+            if let Some((a, b)) = geom.endpoints {
+                let staff = system.top + system.staff;
+                let x0 = if from_previous {
+                    self.layout.gutter + 4.0 * u
+                } else {
+                    self.layout.measures[self.layout.measure_at(link.start as f64)].x
+                        + a.right()
+                        + u
+                };
+                let x1 = if to_next {
+                    system.width - 5.0 * u
+                } else {
+                    self.layout.measures[self.layout.measure_at(link.end as f64)].x + b.left() - u
+                };
+                let a_y = if from_previous {
+                    b.center().y
+                } else {
+                    a.center().y
+                };
+                let b_y = if to_next { a.center().y } else { b.center().y };
+                let path = NoteLink::new(
+                    eframe::egui::pos2(x0, staff + a_y),
+                    eframe::egui::pos2(x1, staff + b_y),
+                    link.mark.symbol,
+                    link.descending,
+                    u,
+                );
+                return (x1 > x0).then_some(Segment {
+                    mark: &link.mark,
+                    span: false,
+                    descending: link.descending,
+                    x0,
+                    x1,
+                    y: staff + a_y,
+                    from_previous,
+                    to_next,
+                    label_width: geom.label_width,
+                    path: Some(path),
+                });
+            }
+            let x0 = if from_previous {
+                self.layout.gutter + 4.0 * u
+            } else {
+                self.layout.point_at(link.start as f64)?.1.x
+            };
+            let x1 = if link.end >= end {
+                system.width - 5.0 * u
+            } else {
+                self.layout.point_at(link.end as f64)?.1.x
+            };
+            (x1 > x0).then_some(Segment {
+                mark: &link.mark,
+                span: link.span,
+                descending: link.descending,
+                x0,
+                x1,
+                y: system.top + system.link_y + geom.lane as f32 * self.layout.metrics.mark_step,
+                from_previous,
+                to_next,
+                label_width: geom.label_width,
+                path: None,
+            })
+        })
+    }
+}
+
+pub(super) struct Segment<'a> {
+    pub mark: &'a Mark,
+    pub span: bool,
+    pub descending: bool,
+    pub x0: f32,
+    pub x1: f32,
+    pub y: f32,
+    pub from_previous: bool,
+    pub to_next: bool,
+    pub label_width: f32,
+    pub path: Option<NoteLink>,
+}
+
+fn paint_anchored_mark(
+    painter: &Painter,
+    mark: &Mark,
+    rect: Rect,
+    font: &FontId,
+    color: Color32,
+    unit: f32,
+) {
+    let y = rect.top() + 10.0 * unit;
+    let x = rect.left();
+    let p = |dx: f32, dy: f32| eframe::egui::pos2(x + dx * unit, y + dy * unit);
+    let stroke = Stroke::new(1.3 * unit, color);
+    match mark.symbol {
+        Symbol::SlideInUp => {
+            painter.line_segment([p(3.0, 5.0), p(17.0, -1.0)], stroke);
+        }
+        Symbol::SlideInDown => {
+            painter.line_segment([p(3.0, -5.0), p(17.0, 1.0)], stroke);
+        }
+        Symbol::SlideOutUp => {
+            painter.line_segment([p(0.0, 1.0), p(14.0, -5.0)], stroke);
+        }
+        Symbol::SlideOutDown => {
+            painter.line_segment([p(0.0, -1.0), p(14.0, 5.0)], stroke);
+        }
+        Symbol::Bend | Symbol::PreBend | Symbol::Release => {
+            let release = mark.symbol == Symbol::Release;
+            let base = p(0.0, if release { -8.0 } else { 0.0 });
+            let tip = p(9.0, if release { 1.0 } else { -9.0 });
+            let direction = if release { 1.0 } else { -1.0 };
+            let turn = base.lerp(tip, 0.6);
+            let control = eframe::egui::pos2(tip.x, turn.y);
+            if mark.symbol == Symbol::PreBend {
+                painter.add(Shape::line(vec![base, p(9.0, 0.0), tip], stroke));
+            } else {
+                painter.add(
+                    eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                        [base, control, tip],
+                        false,
+                        Color32::TRANSPARENT,
+                        stroke,
+                    ),
+                );
+            }
+            painter.add(Shape::line(
+                vec![
+                    tip + vec2(-2.2, -direction * 3.0) * unit,
+                    tip,
+                    tip + vec2(2.2, -direction * 3.0) * unit,
+                ],
+                stroke,
+            ));
+            painter.text(
+                p(13.0, -6.0),
+                Align2::LEFT_CENTER,
+                &mark.suffix,
+                FontId::proportional(font.size * 0.82),
+                color,
+            );
+        }
+        _ => {
+            let height = if mark.symbol == Symbol::WideVibrato {
+                3.0
+            } else {
+                1.6
+            };
+            painter.add(Shape::line(
+                (0..9)
+                    .map(|i| {
+                        let phase = i as f32 * std::f32::consts::FRAC_PI_2;
+                        p(i as f32 * 2.0, -2.0 + phase.sin() * height)
+                    })
+                    .collect(),
+                stroke,
+            ));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NoteLink {
+    pub from: Pos2,
+    pub to: Pos2,
+    pub control: Option<Pos2>,
+    pub slide: bool,
+}
+
+impl NoteLink {
+    fn new(mut from: Pos2, mut to: Pos2, symbol: Symbol, descending: bool, unit: f32) -> Self {
+        let slide = matches!(symbol, Symbol::LegatoSlide | Symbol::ShiftSlide);
+        let arch = match symbol {
+            Symbol::ShiftSlide => 0.0,
+            Symbol::LegatoSlide => -7.0,
+            Symbol::Tie => 8.0,
+            _ => -8.0,
+        };
+        if slide {
+            let rise = if descending { -3.0 } else { 3.0 } * unit;
+            from.y += rise;
+            to.y -= rise;
+        } else {
+            let inset = if symbol == Symbol::Tie { 3.0 } else { -3.0 } * unit;
+            from.y += inset;
+            to.y += inset;
+        }
+        let control = (arch != 0.0).then(|| from.lerp(to, 0.5) + vec2(0.0, arch * unit));
+        Self {
+            from,
+            to,
+            control,
+            slide,
+        }
+    }
+
+    fn middle(self) -> Pos2 {
+        self.at(0.5)
+    }
+
+    fn at(self, t: f32) -> Pos2 {
+        let control = self.control.unwrap_or_else(|| self.from.lerp(self.to, 0.5));
+        self.from.lerp(control, t).lerp(control.lerp(self.to, t), t)
+    }
+
+    fn hit(self, point: Pos2, unit: f32) -> bool {
+        if !(self.from.x..=self.to.x).contains(&point.x) {
+            return false;
+        }
+        let t = (point.x - self.from.x) / (self.to.x - self.from.x);
+        (self.at(t).y - point.y).abs() < 5.0 * unit
+            || (self.slide && (self.from.lerp(self.to, t).y - point.y).abs() < 4.0 * unit)
+    }
+}
+
+struct RhythmPaint<'a> {
+    painter: &'a Painter,
+    palette: &'a Palette,
+    unit: f32,
+    font: &'a FontId,
+}
+
+impl RhythmPaint<'_> {
+    fn event(&mut self, p: Pos2, glyph: &super::layout::RhythmGeometry, rest: bool, duration: u32) {
+        let u = self.unit;
+        let color = self.palette.secondary;
+        let stroke = Stroke::new(1.2 * u, color);
+        let n = glyph.notation;
+        if rest {
+            if duration >= 960 {
+                let y = if duration >= 1920 { 1.0 } else { -2.0 };
+                self.painter.rect_filled(
+                    Rect::from_center_size(p + vec2(0.0, y * u), vec2(8.0, 4.0) * u),
+                    0,
+                    color,
+                );
+            } else if n.flags > 0 {
+                self.painter
+                    .line_segment([p + vec2(3.0, -7.0) * u, p + vec2(-2.0, 8.0) * u], stroke);
+                for flag in 0..n.flags {
+                    self.painter.circle_filled(
+                        p + vec2(0.0, -5.0 + f32::from(flag) * 3.0) * u,
+                        1.8 * u,
+                        color,
+                    );
+                }
+            } else {
+                self.painter.add(Shape::line(
+                    [
+                        (-1.0, -7.0),
+                        (2.0, -2.0),
+                        (-2.0, 2.0),
+                        (2.0, 6.0),
+                        (-1.0, 5.0),
+                    ]
+                    .into_iter()
+                    .map(|(x, y)| p + vec2(x, y) * u)
+                    .collect(),
+                    stroke,
+                ));
+            }
+        } else {
+            if duration >= 960 && n.exact {
+                self.painter
+                    .circle_stroke(p - vec2(0.0, 2.0) * u, 2.4 * u, stroke);
+            }
+            if n.stem {
+                self.painter
+                    .line_segment([p, p + vec2(0.0, 12.0) * u], stroke);
+                for flag in glyph.beam_flags..n.flags {
+                    let y = 12.0 - f32::from(flag) * 3.0;
+                    self.painter
+                        .line_segment([p + vec2(0.0, y) * u, p + vec2(5.0, y - 4.0) * u], stroke);
+                }
+            }
+        }
+        for dot in 0..n.dots {
+            self.painter.circle_filled(
+                p + vec2(6.0 + f32::from(dot) * 4.0, -2.0) * u,
+                1.3 * u,
+                color,
+            );
+        }
+        if !n.exact {
+            self.painter.text(
+                p + vec2(5.0, 0.0) * u,
+                Align2::LEFT_CENTER,
+                format!("{duration}t"),
+                self.font.clone(),
+                color,
+            );
+        }
+    }
+}

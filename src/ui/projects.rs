@@ -1,0 +1,564 @@
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+use eframe::egui::{self, Context, Id, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use fretforge::project::{Project, ProjectError};
+use rfd::FileDialog;
+
+use super::{
+    FretForge,
+    new_song::{FormResult, InstrumentConfiguration, NewSong},
+    preferences::Workspace,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    New,
+    Import,
+    Open,
+    Save,
+    SaveAs,
+    Close,
+}
+
+impl Action {
+    pub const TOOLBAR: [Self; 5] = [
+        Self::New,
+        Self::Import,
+        Self::Open,
+        Self::Save,
+        Self::SaveAs,
+    ];
+    const SHORTCUTS: [Self; 5] = [Self::SaveAs, Self::Save, Self::New, Self::Open, Self::Close];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::New => "New Song",
+            Self::Import => "Import Song",
+            Self::Open => "Open Project",
+            Self::Save => "Save Project",
+            Self::SaveAs => "Save As",
+            Self::Close => "Close Project",
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::New => "Create a new FretForge project (Ctrl+N).",
+            Self::Import => "Import a local Guitar Pro 3, 4, or 5 score.",
+            Self::Open => "Open a native .ffsong project (Ctrl+O).",
+            Self::Save => "Save changes to the current project (Ctrl+S).",
+            Self::SaveAs => "Save a copy and switch to its location (Ctrl+Shift+S).",
+            Self::Close => "Close the current project (Ctrl+W).",
+        }
+    }
+
+    fn shortcut(self) -> Option<KeyboardShortcut> {
+        let key = match self {
+            Self::New => Key::N,
+            Self::Open => Key::O,
+            Self::Save | Self::SaveAs => Key::S,
+            Self::Close => Key::W,
+            Self::Import => return None,
+        };
+        let modifiers = if matches!(self, Self::SaveAs) {
+            Modifiers::CTRL | Modifiers::SHIFT
+        } else {
+            Modifiers::CTRL
+        };
+        Some(KeyboardShortcut::new(modifiers, key))
+    }
+}
+
+pub(super) struct Document {
+    pub project: Project,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+}
+
+impl Document {
+    fn new(project: Project) -> Self {
+        Self {
+            project,
+            path: None,
+            dirty: true,
+        }
+    }
+
+    fn open(path: PathBuf) -> Result<Self, ProjectError> {
+        let project = Project::load(&path)?;
+        Ok(Self {
+            project,
+            path: Some(path),
+            dirty: false,
+        })
+    }
+
+    fn save(&mut self, path: PathBuf, replace: bool) -> Result<(), ProjectError> {
+        if replace {
+            self.project.save(&path)?;
+        } else {
+            self.project.save_new(&path)?;
+        }
+        self.path = Some(path);
+        self.dirty = false;
+        Ok(())
+    }
+}
+
+pub(super) enum Transition {
+    Demo,
+    Import(Box<fretforge::import::Imported>),
+    Create(Box<Project>, InstrumentConfiguration),
+    Open(PathBuf),
+    CloseProject,
+    CloseWindow,
+}
+
+#[derive(Clone, Copy)]
+enum Decision {
+    Save,
+    Discard,
+    Cancel,
+    Wait,
+}
+
+impl FretForge {
+    pub(super) fn project(&self) -> Option<&Project> {
+        self.session
+            .document
+            .as_ref()
+            .map(|document| &document.project)
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.session
+            .document
+            .as_ref()
+            .is_some_and(|document| document.dirty)
+    }
+
+    pub(super) fn window_close(&mut self, context: &Context) {
+        if context.input(|input| input.viewport().close_requested())
+            && !self.allow_close
+            && self.dirty()
+        {
+            context.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.request_transition(Transition::CloseWindow, context);
+        }
+    }
+
+    pub(super) fn handle_projects(&mut self, context: &Context, frame: &eframe::Frame) {
+        if self.pending.is_none() && self.new_song.is_none() {
+            let shortcut = context.input_mut(|input| {
+                Action::SHORTCUTS.into_iter().find(|action| {
+                    action
+                        .shortcut()
+                        .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
+                })
+            });
+            if let Some(action) = self.command.take().or(shortcut) {
+                self.run_action(action, context, frame);
+                context.request_repaint();
+            }
+            if let Some(path) = self.open_recent.take() {
+                self.request_transition(Transition::Open(path), context);
+            }
+            if std::mem::take(&mut self.open_demo) {
+                self.request_transition(Transition::Demo, context);
+            }
+        } else {
+            self.command = None;
+            self.open_recent = None;
+            self.open_demo = false;
+        }
+
+        if self.pending.is_some() {
+            self.confirm_transition(context, frame);
+        } else if let Some(form) = &mut self.new_song {
+            match form.show(context) {
+                FormResult::Created(project) => {
+                    let configuration = form.instrument.clone();
+                    self.new_song = None;
+                    self.request_transition(Transition::Create(project, configuration), context);
+                }
+                FormResult::Cancel => self.new_song = None,
+                FormResult::Pending => {}
+            }
+        }
+    }
+
+    fn run_action(&mut self, action: Action, context: &Context, frame: &eframe::Frame) {
+        match action {
+            Action::New => self.new_song = Some(NewSong::new(self.preferences.instrument.clone())),
+            Action::Open => {
+                if let Some(path) = file_dialog(frame)
+                    .set_title("Open FretForge Project")
+                    .pick_file()
+                {
+                    self.request_transition(Transition::Open(path), context);
+                }
+            }
+            Action::Save => {
+                self.save_project(false, frame);
+            }
+            Action::SaveAs => {
+                self.save_project(true, frame);
+            }
+            Action::Close => self.request_transition(Transition::CloseProject, context),
+            Action::Import => {
+                if let Some(path) = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Import Guitar Pro Score")
+                    .add_filter("Guitar Pro 3–5", &["gp3", "gp4", "gp5"])
+                    .pick_file()
+                {
+                    match fretforge::import::load(&path) {
+                        Ok(score) => {
+                            self.request_transition(Transition::Import(Box::new(score)), context)
+                        }
+                        Err(error) => self.notice = error.to_string(),
+                    }
+                }
+            }
+        }
+    }
+
+    fn request_transition(&mut self, transition: Transition, context: &Context) {
+        if self.dirty() {
+            self.pending = Some(transition);
+            context.request_repaint();
+        } else {
+            self.apply_transition(transition, context);
+        }
+    }
+
+    fn apply_transition(&mut self, transition: Transition, context: &Context) {
+        context.request_repaint();
+        self.notice.clear();
+        match transition {
+            Transition::Import(imported) => {
+                let fretforge::import::Imported { project, report } = *imported;
+                self.set_document(Some(Document::new(project)));
+                self.preferences.workspace = Workspace::Practice;
+                self.import_report = Some(report);
+            }
+            Transition::Demo => {
+                match Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong")) {
+                    Ok(project) => {
+                        self.set_document(Some(Document {
+                            project,
+                            path: None,
+                            dirty: false,
+                        }));
+                        self.preferences.workspace = Workspace::Practice;
+                    }
+                    Err(error) => {
+                        self.notice = format!("Could not open the built-in demonstration: {error}")
+                    }
+                }
+            }
+            Transition::Create(project, configuration) => {
+                self.preferences.instrument = configuration;
+                self.preferences.workspace = Workspace::Home;
+                self.set_document(Some(Document::new(*project)));
+                self.notice = "New project created.".into();
+            }
+            Transition::Open(path) => match Document::open(path.clone()) {
+                Ok(document) => {
+                    self.set_document(Some(document));
+                    self.preferences.remember(path);
+                    self.notice = "Project opened.".into();
+                }
+                Err(ProjectError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                    self.preferences
+                        .recent_projects
+                        .retain(|recent| *recent != path);
+                    self.notice = format!("Project file could not be found: {}", path.display());
+                }
+                Err(error) => self.notice = format!("Could not open {}: {error}", path.display()),
+            },
+            Transition::CloseProject => {
+                self.set_document(None);
+                self.notice = "Project closed.".into();
+            }
+            Transition::CloseWindow => {
+                self.allow_close = true;
+                context.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn set_document(&mut self, document: Option<Document>) {
+        self.import_report = None;
+        self.capture_practice();
+        self.session.playback.set_song(
+            document.as_ref().map(|document| &document.project.song),
+            self.preferences.audio.clone(),
+        );
+        self.session.document = document;
+        self.session.generation = self.session.generation.wrapping_add(1);
+        self.practice = Default::default();
+        self.restore_practice();
+    }
+
+    fn save_project(&mut self, save_as: bool, frame: &eframe::Frame) -> bool {
+        let Some(document) = self.session.document.as_ref() else {
+            self.notice = "Create or open a project before saving.".into();
+            return false;
+        };
+        let mut target = document
+            .path
+            .clone()
+            .filter(|_| !save_as)
+            .map(|path| (path, true));
+        if target.is_none() {
+            let mut picker = file_dialog(frame).set_title("Save FretForge Project");
+            if let Some(path) = &document.path {
+                if let Some(directory) = path.parent() {
+                    picker = picker.set_directory(directory);
+                }
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    picker = picker.set_file_name(name);
+                }
+            } else {
+                picker = picker.set_file_name("FretForge Song.ffsong");
+            }
+            let Some(path) = picker.save_file() else {
+                return false;
+            };
+            target = match path.extension().and_then(|extension| extension.to_str()) {
+                Some(extension) if extension.eq_ignore_ascii_case("ffsong") => Some((path, true)),
+                None if path.extension().is_none() => Some((path.with_extension("ffsong"), false)),
+                _ => {
+                    self.notice = "Choose a filename ending in .ffsong.".into();
+                    return false;
+                }
+            };
+        }
+        target.is_some_and(|(path, replace)| self.save_to(path, replace))
+    }
+
+    fn save_to(&mut self, path: PathBuf, replace: bool) -> bool {
+        let Some(document) = self.session.document.as_mut() else {
+            return false;
+        };
+        match document.save(path.clone(), replace) {
+            Ok(()) => {
+                self.preferences.remember(path);
+                self.notice = "Project saved.".into();
+                true
+            }
+            Err(error) => {
+                self.notice = format!("Could not save {}: {error}", path.display());
+                false
+            }
+        }
+    }
+
+    fn confirm_transition(&mut self, context: &Context, frame: &eframe::Frame) {
+        let response = egui::Modal::new(Id::new("unsaved_project")).show(context, |ui| {
+            ui.set_width(355.0);
+            ui.heading("Unsaved changes");
+            let title = self
+                .project()
+                .map_or("the current project", |project| project.song.title.as_str());
+            ui.label(format!("Save changes to {title} before continuing?"));
+            if !self.notice.is_empty() {
+                ui.label(&self.notice);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked() {
+                    Decision::Save
+                } else if ui.button("Discard changes").clicked() {
+                    Decision::Discard
+                } else if ui.button("Cancel").clicked() {
+                    Decision::Cancel
+                } else {
+                    Decision::Wait
+                }
+            })
+            .inner
+        });
+        let decision = match response.inner {
+            Decision::Wait
+                if context.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) =>
+            {
+                Decision::Cancel
+            }
+            decision => decision,
+        };
+        self.resolve_transition(decision, context, |app| app.save_project(false, frame));
+    }
+
+    fn resolve_transition(
+        &mut self,
+        decision: Decision,
+        context: &Context,
+        save: impl FnOnce(&mut Self) -> bool,
+    ) {
+        match decision {
+            Decision::Save if save(self) => self.finish_transition(context),
+            Decision::Discard => self.finish_transition(context),
+            Decision::Cancel => self.pending = None,
+            _ => {}
+        }
+        if !matches!(decision, Decision::Wait) {
+            context.request_repaint();
+        }
+    }
+
+    fn finish_transition(&mut self, context: &Context) {
+        if let Some(transition) = self.pending.take() {
+            self.apply_transition(transition, context);
+        }
+    }
+}
+
+fn file_dialog(frame: &eframe::Frame) -> FileDialog {
+    FileDialog::new()
+        .set_parent(frame)
+        .add_filter("FretForge Song", &["ffsong"])
+}
+
+impl super::Preferences {
+    pub(super) fn remember(&mut self, path: PathBuf) {
+        self.recent_projects.retain(|recent| *recent != path);
+        self.recent_projects.insert(0, path);
+        self.recent_projects.truncate(12);
+    }
+}
+
+pub(super) fn recent_label(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fretforge::music::Song;
+
+    #[test]
+    fn demo_open_respects_unsaved_project_guard() -> Result<(), Box<dyn std::error::Error>> {
+        let context = Context::default();
+        let mut app = FretForge::default();
+        let project = Project::new(Song::blank());
+        let id = project.id;
+        app.set_document(Some(Document::new(project)));
+        app.request_transition(Transition::Demo, &context);
+        assert!(matches!(app.pending, Some(Transition::Demo)));
+        app.resolve_transition(Decision::Cancel, &context, |_| false);
+        assert_eq!(app.project().map(|project| project.id), Some(id));
+        app.request_transition(Transition::Demo, &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        let example = app.project().ok_or("demo did not open")?;
+        assert_eq!(example.song.title, "Copper Switchyard");
+        assert_eq!(example.song.tracks.len(), 3);
+        assert!(app.preferences.workspace == Workspace::Practice);
+        assert!(!app.dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn project_workflow_smoke() -> Result<(), Box<dyn std::error::Error>> {
+        let context = Context::default();
+        let directory = tempfile::tempdir()?;
+        let original = directory.path().join("original.ffsong");
+        let copy = directory.path().join("copy.ffsong");
+        let missing = directory.path().join("missing.ffsong");
+        let mut app = FretForge::default();
+        let project = Project::new(Song::blank());
+        let id = project.id;
+        app.request_transition(
+            Transition::Create(Box::new(project), InstrumentConfiguration::default()),
+            &context,
+        );
+        assert!(app.dirty());
+
+        app.request_transition(Transition::CloseProject, &context);
+        assert!(app.pending.is_some());
+        app.resolve_transition(Decision::Save, &context, |_| false);
+        assert!(app.pending.is_some());
+        assert!(app.dirty());
+        app.resolve_transition(Decision::Cancel, &context, |_| false);
+        assert!(app.pending.is_none());
+        assert!(app.project().is_some());
+
+        app.request_transition(Transition::CloseProject, &context);
+        app.resolve_transition(Decision::Save, &context, |app| {
+            app.save_to(original.clone(), true)
+        });
+        assert!(app.project().is_none());
+
+        app.request_transition(Transition::Open(original.clone()), &context);
+        assert_eq!(app.project().map(|project| project.id), Some(id));
+        assert!(!app.dirty());
+        assert!(app.save_to(copy.clone(), true));
+        assert_eq!(
+            app.session
+                .document
+                .as_ref()
+                .and_then(|document| document.path.as_ref()),
+            Some(&copy)
+        );
+        assert_eq!(Project::load(&original)?, Project::load(&copy)?);
+        assert_eq!(app.preferences.recent_projects, [copy.clone(), original]);
+
+        app.preferences.remember(missing.clone());
+        app.request_transition(Transition::Open(missing), &context);
+        assert!(app.notice.contains("could not be found"));
+        assert_eq!(app.project().map(|project| project.id), Some(id));
+        assert_eq!(app.preferences.recent_projects.first(), Some(&copy));
+
+        app.request_transition(
+            Transition::Create(
+                Box::new(Project::new(Song::blank())),
+                InstrumentConfiguration::default(),
+            ),
+            &context,
+        );
+        let unsaved = app.project().map(|project| project.id);
+        app.request_transition(Transition::Open(copy), &context);
+        assert_eq!(app.project().map(|project| project.id), unsaved);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.project().map(|project| project.id), Some(id));
+        assert!(!app.dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn dirty_native_close_is_cancelled_until_confirmed() {
+        let context = Context::default();
+        let mut app = FretForge::default();
+        app.set_document(Some(Document::new(Project::new(Song::blank()))));
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = context.run(input, |context| app.window_close(context));
+        assert!(matches!(app.pending, Some(Transition::CloseWindow)));
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::CancelClose)
+        );
+
+        let output = context.run(egui::RawInput::default(), |context| {
+            app.resolve_transition(Decision::Discard, context, |_| false);
+        });
+        assert!(app.allow_close);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close)
+        );
+    }
+}

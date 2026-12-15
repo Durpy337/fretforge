@@ -1,0 +1,217 @@
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt,
+};
+
+use uuid::Uuid;
+
+use super::{EventKind, Note, Song, Tick};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ValidationError(pub String);
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl Error for ValidationError {}
+
+pub(crate) fn require(
+    condition: bool,
+    message: impl FnOnce() -> String,
+) -> Result<(), ValidationError> {
+    if condition {
+        Ok(())
+    } else {
+        Err(ValidationError(message()))
+    }
+}
+
+pub(crate) struct IndexedNote<'a> {
+    pub note: &'a Note,
+    pub track: Uuid,
+    pub voice: u16,
+    pub start: Tick,
+    pub end: Tick,
+}
+
+pub(crate) struct ScoreIndex<'a> {
+    pub measure_starts: Vec<Tick>,
+    pub notes: HashMap<Uuid, IndexedNote<'a>>,
+    pub ids: HashSet<Uuid>,
+}
+
+impl Song {
+    pub(crate) fn index(&self) -> Result<ScoreIndex<'_>, ValidationError> {
+        require(!self.title.trim().is_empty(), || {
+            "Song title is required.".into()
+        })?;
+        require(!self.measures.is_empty(), || {
+            "A song needs at least one measure.".into()
+        })?;
+        for contributor in &self.contributors {
+            require(
+                !contributor.name.trim().is_empty() && !contributor.role.trim().is_empty(),
+                || "Each contributor needs a name and role.".into(),
+            )?;
+        }
+        let mut measure_starts = vec![0];
+        let mut end = 0;
+        for (index, measure) in self.measures.iter().enumerate() {
+            let length = measure.meter.measure_ticks().ok_or_else(|| {
+                ValidationError(format!("Invalid meter in measure {}.", index + 1))
+            })?;
+            require(measure.repeat_end.is_none_or(|passes| passes >= 2), || {
+                format!("Invalid repeat count in measure {}.", index + 1)
+            })?;
+            end += Tick::from(length);
+            measure_starts.push(end);
+        }
+        require(
+            self.tempos.first().is_some_and(|tempo| tempo.tick == 0),
+            || "The tempo map must start at tick zero.".into(),
+        )?;
+        require(
+            self.tempos
+                .windows(2)
+                .all(|pair| pair[0].tick < pair[1].tick),
+            || "Tempo ticks must strictly increase.".into(),
+        )?;
+        for tempo in &self.tempos {
+            require(
+                tempo.tick < end && (1_000..=1_000_000).contains(&tempo.milli_bpm),
+                || format!("Invalid tempo at tick {}.", tempo.tick),
+            )?;
+        }
+
+        let mut index = ScoreIndex {
+            measure_starts,
+            notes: HashMap::new(),
+            ids: HashSet::new(),
+        };
+        index.add_id(self.id)?;
+        for track in &self.tracks {
+            index.add_id(track.id)?;
+            for span in &track.articulation_spans {
+                span.validate(&track.name, end)?;
+            }
+            require(
+                !track.name.trim().is_empty() && !track.instrument.name.trim().is_empty(),
+                || "Tracks and instruments need names.".into(),
+            )?;
+            require(
+                track.mixer.volume <= 100 && (-100..=100).contains(&track.mixer.pan),
+                || format!("Invalid mixer settings for {}.", track.name),
+            )?;
+            let tuning = track.instrument.tuning.as_ref();
+            if let Some(tuning) = tuning {
+                tuning
+                    .validate()
+                    .map_err(|error| ValidationError(format!("{}: {error}", track.name)))?;
+            }
+            let mut voices = Vec::with_capacity(track.events.len());
+            let mut strings = Vec::new();
+            for event in &track.events {
+                let measure = event.measure as usize;
+                let span = index
+                    .measure_starts
+                    .get(measure..measure.saturating_add(2))
+                    .ok_or_else(|| {
+                        ValidationError(format!("Event outside the score on {}.", track.name))
+                    })?;
+                let start = span[0] + Tick::from(event.offset_ticks);
+                let end = start + Tick::from(event.duration_ticks);
+                require(start < end && end <= span[1], || {
+                    format!("Invalid event timing on {}.", track.name)
+                })?;
+                voices.push((u32::from(event.voice), start, end));
+                let EventKind::Chord(notes) = &event.kind else {
+                    continue;
+                };
+                require(!notes.is_empty(), || {
+                    "Chords must contain at least one note.".into()
+                })?;
+                for note in notes {
+                    index.add_id(note.id)?;
+                    require((1..=127).contains(&note.velocity), || {
+                        format!("Invalid velocity for note {}.", note.id)
+                    })?;
+                    if let Some(fingering) = note.fingering {
+                        let physical_pitch = tuning
+                            .ok_or_else(|| {
+                                ValidationError(format!(
+                                    "Fingering on unfretted track {}.",
+                                    track.name
+                                ))
+                            })?
+                            .pitch_at(fingering)
+                            .map_err(|error| {
+                                ValidationError(format!("Note {}: {error}", note.id))
+                            })?;
+                        require(physical_pitch == note.pitch, || {
+                            format!("Fingering does not match pitch for note {}.", note.id)
+                        })?;
+                        strings.push((fingering.string, start, end));
+                    }
+                    index.notes.insert(
+                        note.id,
+                        IndexedNote {
+                            note,
+                            track: track.id,
+                            voice: event.voice,
+                            start,
+                            end,
+                        },
+                    );
+                }
+            }
+            validate_lanes(&mut voices, "voice")?;
+            validate_lanes(&mut strings, "string")?;
+        }
+
+        let mut targets = HashSet::new();
+        for source in index.notes.values() {
+            for articulation in &source.note.articulations {
+                articulation.validate(source, &index)?;
+            }
+            if let Some(target_id) = source.note.tie_to {
+                let target = index
+                    .notes
+                    .get(&target_id)
+                    .ok_or_else(|| ValidationError(format!("Missing tie target {target_id}.")))?;
+                require(
+                    source.track == target.track
+                        && source.voice == target.voice
+                        && source.note.pitch == target.note.pitch
+                        && source.end == target.start
+                        && targets.insert(target_id),
+                    || format!("Invalid tie to note {target_id}."),
+                )?;
+            }
+        }
+        Ok(index)
+    }
+}
+
+impl ScoreIndex<'_> {
+    pub fn add_id(&mut self, id: Uuid) -> Result<(), ValidationError> {
+        require(!id.is_nil() && self.ids.insert(id), || {
+            format!("Missing or duplicate identifier {id}.")
+        })
+    }
+}
+
+pub(crate) fn validate_lanes(
+    lanes: &mut [(u32, Tick, Tick)],
+    kind: &str,
+) -> Result<(), ValidationError> {
+    lanes.sort_unstable();
+    require(
+        lanes
+            .windows(2)
+            .all(|pair| pair[0].0 != pair[1].0 || pair[0].2 <= pair[1].1),
+        || format!("Overlapping events in the same {kind}."),
+    )
+}

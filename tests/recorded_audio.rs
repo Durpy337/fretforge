@@ -1,0 +1,281 @@
+use std::{path::Path, sync::Arc, time::Instant};
+
+use fretforge::{
+    audio::{
+        bank::{self, BankSet, Library, Preset},
+        preview,
+        sequence::Sequence,
+        synth::{Command, Renderer, TrackMix},
+    },
+    music::{EventKind, Pitch, Song},
+    project::Project,
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn sound(program: u8) -> Preset {
+    Preset { bank: 0, program }
+}
+fn recorded() -> Result<Arc<BankSet>, String> {
+    let (banks, warning) = BankSet::load(None, Library::Recorded)?;
+    if !warning.is_empty() {
+        return Err(warning);
+    }
+    Ok(Arc::new(banks))
+}
+fn tracks(song: &Song) -> Vec<TrackMix> {
+    song.tracks
+        .iter()
+        .map(|track| TrackMix {
+            mixer: (&track.mixer).into(),
+            preset: Preset::for_track(track, 27),
+        })
+        .collect()
+}
+fn render(engine: &mut Renderer, frames: usize) -> Vec<f32> {
+    let mut pcm = Vec::with_capacity(frames);
+    engine.render(frames, |left, right| pcm.push((left + right) * 0.5));
+    pcm
+}
+fn play(engine: &mut Renderer) {
+    engine.command(Command::Play {
+        seconds: 0.0,
+        speed: 1.0,
+        revision: 1,
+    });
+}
+
+#[test]
+fn recorded_bank_is_valid_through_the_external_loader() -> TestResult {
+    let bank = bank::load(Some(Path::new(
+        "assets/libraries/fretforge-recorded-gm.sf2",
+    )))?;
+    for (bank_number, program) in [
+        (0, 0),
+        (0, 24),
+        (0, 25),
+        (0, 27),
+        (0, 28),
+        (0, 29),
+        (0, 30),
+        (0, 33),
+        (0, 34),
+        (128, 0),
+    ] {
+        assert!(
+            bank.get_presets()
+                .iter()
+                .any(|p| p.get_bank_number() == bank_number && p.get_patch_number() == program),
+            "missing {bank_number}:{program}"
+        );
+    }
+    assert!(bank.get_presets().len() >= 129);
+    Ok(())
+}
+
+#[test]
+fn exact_program_routing_and_missing_library_fallback() -> TestResult {
+    let song = preview::comparison(sound(30), None);
+    assert_eq!(Preset::for_track(&song.tracks[0], 27), sound(30));
+    let banks = recorded()?;
+    assert_eq!(
+        banks.resolve(None, sound(30)),
+        (Library::Recorded, sound(30))
+    );
+    assert_eq!(
+        banks.resolve(Some(Library::Custom), sound(30)),
+        (Library::Recorded, sound(30))
+    );
+    assert_eq!(
+        banks.resolve(Some(Library::Compact), sound(30)),
+        (Library::Compact, sound(30))
+    );
+    let (custom, warning) = BankSet::load(
+        Some(Path::new("assets/fretforge-compact-gm.sf2")),
+        Library::Custom,
+    )?;
+    assert!(warning.is_empty());
+    assert_eq!(
+        custom.resolve(None, sound(30)),
+        (Library::Custom, sound(30))
+    );
+    assert_eq!(
+        custom.resolve(Some(Library::Recorded), sound(30)),
+        (Library::Recorded, sound(30))
+    );
+    Ok(())
+}
+
+#[test]
+fn recorded_guitar_programs_render_distinct_original_phrases() -> TestResult {
+    let banks = recorded()?;
+    let song = preview::comparison(sound(27), None);
+    let seq = Arc::new(Sequence::new(&song)?);
+    let mut samples = Vec::new();
+    for program in [27, 28, 29, 30, 33] {
+        let mix = [TrackMix {
+            mixer: tracks(&song)[0].mixer,
+            preset: sound(program),
+        }];
+        let mut engine = Renderer::with_banks(seq.clone(), banks.clone(), 48000, &mix, 0.65)?;
+        play(&mut engine);
+        let pcm = render(&mut engine, 36_000);
+        assert!(pcm.iter().all(|sample| sample.is_finite()));
+        assert!(
+            pcm.iter().any(|sample| sample.abs() > 0.005),
+            "{program} has no audio"
+        );
+        for old in &samples {
+            let delta: f32 = pcm
+                .iter()
+                .zip(old)
+                .map(|(a, b): (&f32, &f32)| (*a - *b).abs())
+                .sum();
+            assert!(delta > 1.0, "{program} sounds identical to a prior program");
+        }
+        samples.push(pcm);
+    }
+    Ok(())
+}
+
+#[test]
+fn recorded_low_b_and_drop_a_keep_their_fundamentals() -> TestResult {
+    let banks = recorded()?;
+    for program in [27, 30] {
+        for (midi, expected) in [(33, 55.0), (35, 61.735)] {
+            let mut song = preview::comparison(sound(program), None);
+            song.tracks[0].events.truncate(1);
+            song.tracks[0].events[0].duration_ticks = 480;
+            if let EventKind::Chord(notes) = &mut song.tracks[0].events[0].kind {
+                notes[0].pitch = Pitch(midi);
+            }
+            let seq = Arc::new(Sequence::new(&song)?);
+            assert_eq!(seq.notes[0].key, midi as u8);
+            let mut engine = Renderer::with_banks(seq, banks.clone(), 48000, &tracks(&song), 0.65)?;
+            play(&mut engine);
+            let pcm = render(&mut engine, 22_000);
+            let spectrum = |hz: f64| {
+                let ang = hz * std::f64::consts::TAU / 48000.0;
+                let (i, q) =
+                    pcm[3600..20_400]
+                        .iter()
+                        .enumerate()
+                        .fold((0.0, 0.0), |(a, b), (n, x)| {
+                            let window = (0.5
+                                - 0.5 * (std::f64::consts::TAU * n as f64 / 16_800.0).cos())
+                                * f64::from(*x);
+                            let (sin, cos) = (ang * n as f64).sin_cos();
+                            (a + window * cos, b + window * sin)
+                        });
+                i.hypot(q)
+            };
+            let (frequency, power) = (180..280)
+                .map(|bin| {
+                    let hz = f64::from(bin) / 4.0;
+                    (hz, spectrum(hz))
+                })
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .ok_or("empty spectrum")?;
+            println!("MIDI {midi}, program {program}: fundamental {frequency} Hz");
+            assert!(
+                power > 0.1 && (frequency - expected).abs() < 1.9,
+                "{midi}, {program}, {frequency} Hz, {power}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn live_program_and_bank_changes_leave_sustains_sample_identical_and_clock_continuous() -> TestResult
+{
+    let song = preview::comparison(sound(27), None);
+    let seq = Arc::new(Sequence::new(&song)?);
+    let banks = recorded()?;
+    let mix = tracks(&song);
+    let make = || Renderer::with_banks(seq.clone(), banks.clone(), 48000, &mix, 0.65);
+    let mut control = make()?;
+    let mut switched = make()?;
+    play(&mut control);
+    play(&mut switched);
+    assert_eq!(render(&mut control, 6000), render(&mut switched, 6000));
+    let before = switched.position();
+    for i in 0..1200 {
+        switched.command(Command::Mix {
+            track: 0,
+            mix: TrackMix {
+                mixer: mix[0].mixer,
+                preset: sound([27, 29, 30][i % 3]),
+            },
+        });
+        switched.command(Command::Route {
+            track: 0,
+            library: Some(if i % 2 == 0 {
+                Library::Recorded
+            } else {
+                Library::Compact
+            }),
+        });
+    }
+    assert_eq!(switched.position(), before);
+    assert_eq!(switched.active(), 1);
+    let steady = render(&mut control, 9000);
+    assert_eq!(steady, render(&mut switched, 9000));
+    assert!(steady.iter().any(|sample| sample.abs() > 0.005));
+    assert_eq!(control.position(), switched.position());
+    assert_ne!(render(&mut control, 20_000), render(&mut switched, 20_000));
+    switched.command(Command::Stop { revision: 2 });
+    assert_eq!(switched.active(), 0);
+    assert!(
+        render(&mut switched, 512)
+            .iter()
+            .all(|sample| *sample == 0.0)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "set FRETFORGE_TEST_SF2 to the extracted FreePats clean SF2"]
+fn upstream_clean_soundfont_import() -> TestResult {
+    let path = std::env::var("FRETFORGE_TEST_SF2")?;
+    let (banks, warning) = BankSet::load(Some(Path::new(&path)), Library::Recorded)?;
+    assert!(warning.is_empty(), "{warning}");
+    let route = banks.resolve(Some(Library::Custom), sound(27));
+    assert_eq!(route.0, Library::Custom);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run optimized to compare library setup and callback processing"]
+fn compare_bank_cost() -> TestResult {
+    let project = Project::from_bytes(include_bytes!("../assets/copper-switchyard.ffsong"))?;
+    let seq = Arc::new(Sequence::new(&project.song)?);
+    let mix = tracks(&project.song);
+    for library in [Library::Compact, Library::Recorded] {
+        let load_started = Instant::now();
+        let banks = if library == Library::Compact {
+            Arc::new(BankSet::single(bank::load(None)?))
+        } else {
+            recorded()?
+        };
+        let load_ms = load_started.elapsed().as_secs_f64() * 1000.0;
+        let mut engine = Renderer::with_banks(seq.clone(), banks, 48_000, &mix, 0.65)?;
+        play(&mut engine);
+        let mut times = Vec::with_capacity(3000);
+        let mut peak = 0.0_f32;
+        for _ in 0..3000 {
+            let start = Instant::now();
+            engine.render(256, |l, r| peak = peak.max(l.abs()).max(r.abs()));
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{library:?}: load {load_ms:.1} ms, mean {:.3} ms, p95 {:.3} ms, max {:.3} ms (5.333 ms budget), PCM peak {peak:.3}",
+            times.iter().sum::<f64>() / times.len() as f64,
+            times[2849],
+            times[2999]
+        );
+        assert!(peak > 0.01);
+    }
+    Ok(())
+}

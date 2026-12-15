@@ -1,0 +1,110 @@
+# FretForge project specification
+
+FretForge is a standalone, free and open-source guitar tablature, composition, and practice workstation. The first public release target is v0.1.0, developed through internal milestones.
+
+## Desktop application
+
+Use stable Rust, egui, and eframe on Windows 10 and 11 first, with platform-independent modules where practical. Core workflows operate offline and require zero accounts, subscriptions, telemetry, or centralized services. Use a charcoal theme with green accents, a light theme, readable typography, consistent spacing, and accessible controls.
+
+The collapsible sidebar provides Home, Library, Community, Practice, Composer, Arrange, Mixer, Sync Editor, and Settings. Collapsed entries retain icons, tooltips, and accessible labels. Global actions are New Song, Import Song, Open Project, Save Project, and Save As. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
+
+## Musical model
+
+Keep the model independent of external providers, the GUI, and storage formats. Represent musical pitch independently from physical string and fret positions. Support arbitrary string counts, fret counts, custom tunings, durations, polyphony, tempo maps, time signatures, instruments, measures, rests, and guitar articulations.
+
+Expose guitar and bass performance markings as shared musical data for notation, editing, arrangement, and playback. Support concurrent note markings, explicit transitions and grace-note targets using stable note IDs, and track-wide spans across notes, beats, and measures. Preserve bends and bar modulation as pitch curves and repeated picking as rhythmic subdivisions. Store amplitude tremolo independently. Preserve unsupported import markings as attributed opaque data where practical. PROJECT_FORMAT.md specifies the technique list and validation rules.
+
+## Imports and projects
+
+Use an independent adapter per provider, with local files and direct file URLs alongside potential Songsterr, Ultimate Guitar, GTPTabs, GuitarProTabs, and community repository adapters. Use permitted access and respect authentication and paid access restrictions. Support Guitar Pro formats including GP5 and GPX, MIDI, and MusicXML where practical. Core operation must remain independent of providers.
+
+The provisional .ffsong format is a versioned, documented ZIP container with structured JSON and optional authorized assets. Preserve musical content, metadata, tracks, contributor attribution, licensing, mixer settings, tunings, alternative arrangements, recording references, and synchronization markers. Design for portable peer-to-peer sharing. Apply size limits, reject unsafe paths, validate schemas, and never execute project content.
+
+## Practice and sound
+
+Render dark-mode tablature and standard notation in horizontal and multiline layouts with zoom and accessibility settings. Provide a smooth green cursor, measure highlighting, automatic scrolling, click-to-seek, transport controls, variable speed, A-B loops, a metronome, count-in, and per-track volume, pan, mute, and solo.
+
+Milestone 004 adds native SoundFont synthesis through RustySynth and CPAL. Practice defaults to synthesized playback when a usable device and bank are available, with silent preview available as a mode and fallback. The built-in original GM-compatible bank supplies offline instruments, and Settings supports explicitly selected local SF2 banks. Mixer controls persist track volume, pan, mute, solo, and instrument assignments using the existing project fields. Master level and audio-device preferences are local.
+
+Milestone 003 delivers native tablature in Practice, including measured multiline wrapping and continuous horizontal scrolling, rhythm and technique visibility, high-contrast notation, and a searchable offline notation guide. Conventional marks and labeled fallbacks share the same symbol vocabulary. Technique spans and note links carry continuation marks at system boundaries. Simplified and hidden notation settings preserve the underlying score.
+
+For example, hammer-on and pull-off links use H and P over a curved connector. The symbols are drawn from FretForge's own vector geometry. [Dorico hammer-on and pull-off notation reference](https://www.steinberg.help/r/dorico-pro/6.2/en/dorico/topics/notation_reference/notation_reference_guitar_techniques/notation_reference_guitar_hammer_on_pull_off_c.html)
+
+Practice interprets the selected track, measures and caches its geometry, and paints the visible score. Zoom and changes to wrapped viewport width preserve an approximate measure anchor. Fingering is mapped from the original string index into rows ordered by open pitch. Unresolved notes display pitch labels beneath the staff and never receive synthesized fret numbers.
+
+Both playback modes follow the tempo map and expanded repeat order, preserving the written score. Silent preview uses a monotonic elapsed-time anchor. Synthesized playback derives position from rendered samples and estimated device presentation timing. The renderer consumes the shared written position for the current playback occurrence.
+
+The format uses 480 ticks per quarter note. Common durations and dotted values can be recognized exactly. Even subdivisions of a quarter note are exact if the subdivision count divides 480, including 3, 5, and 15. Septuplets, some larger subdivisions, and some combinations of dotted and very short values need rounding. Future importers should round absolute score positions and derive durations from adjacent rounded boundaries to avoid compounding drift. Format 2 has no explicit tuplet grouping or ratio, so Practice displays unrecognized durations as tick counts and does not infer tuplet brackets. Full standard notation and specialized curve engraving remain future work.
+
+The original CC0 demo Copper Switchyard is packaged as a format 2 project and opens from Home through the normal unsaved-project guard.
+
+The audio engine uses separate melodic MIDI channels to keep simultaneous bends independent. It sequences supported techniques and approximates others with gate, velocity, and control changes. SoundFonts vary by bank and the bundled bank lacks technique-specific recordings. Plan articulation-aware samples, richer effects, and plugins. [Audio engine architecture and limits](AUDIO_ENGINE.md)
+
+## Composition and arrangement
+
+Synchronize tablature, notation, and piano-roll editing. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
+
+Provide a dedicated articulation toolbar, context menus, and configurable keyboard shortcuts to add, remove, and customize note markings, links, curves, and spans.
+
+Support six-, seven-, eight-, and other string counts with standard, drop, and custom tunings. Keep pitch-preserving fingering conversion, transposition, and retuning distinct. Surface infeasible passages and give users control over alternatives. Preserve pitches and notes unless the user explicitly requests a change. Later optimization should consider fret span, hand motion, string availability, overlapping notes, and chord feasibility.
+
+Preserve techniques and their note references during tuning conversion and optimization. Flag physically impractical results such as a hammer-on, pull-off, or slide mapped across different strings and keep the marking available for user-directed correction.
+
+## Recordings and community
+
+Use official YouTube embeds and local recordings. Let users manually associate multiple recordings with a song, each with its own measure-, beat-, or note-level sync map. Use reported media position as the recording-mode clock and handle seeking, buffering, pausing, and interruptions. Respect ads and avoid relying on an official ad-detection event. Save sync maps in projects.
+
+Share native projects directly and eventually browse user-configured community repositories without requiring a central service.
+
+## Milestone 002 implementation notes
+
+The composition uses 480 integer ticks per quarter note and UUIDs for project, song, track, note, arrangement, and recording identity. Alternative arrangements refer to existing notes. Recording timestamps use independent integer milliseconds.
+
+The desktop supports project creation, native open/save, Save As, close confirmation, and a recent-project list. Project data is available across workspaces. See PROJECT_FORMAT.md for archive layout, data ownership, validation, and limitations.
+
+FretForge retains native window decorations. The pinned eframe version exposes a window-builder hook, and its underlying winit supports native Windows theme selection. The egui viewport API in this version offers no runtime decoration-theme command. The title bar therefore follows the system while the app theme changes the client area.
+
+## Instrument playback refinement
+
+Ship a sampled General MIDI default with a documented asset chain and retain Compact GM for lightweight offline playback. Settings manages the bundled choices and one local custom SF2 at a time, and provides a shared original guitar/bass audition. A track can prefer a library independently of its program. Live preset changes take effect on new attacks, while existing notes finish normally. Returning to Practice during playback resumes following when enabled and keeps the shared transport position.
+
+
+## Advanced Practice
+
+The shared playback bar is available in Practice, Arrange, Composer, and Mixer. The progress track follows expanded repeat order. Displayed time and total duration are estimated at the selected speed and exclude count-in and loop rests. Speed presets span 25% to 200%, with finer numeric adjustment and effective quarter-note tempo shown by the cursor. Playback mode is visible on the bar.
+
+Use **A–B loop and training** to set A and B from the selection or cursor, enter written ticks, or enable **Select on tab** and click two positions or drag across notes and beats. The amber underline shows the written region. **Loop measure**, **Loop section**, and **Loop song** supply complete ranges. B is exclusive. A uses the current or nearest occurrence of the written start. B uses the first occurrence of the measure containing the last included tick at or after A. Any intervening repeat jumps play in expanded order. Selecting the full written range covers all expanded playback. Enabled loops shorter than 8 ms at 100% are rejected.
+
+The trainer works with an enabled synthesized loop. Start or restart initializes the selected speed, target, increment and repetitions. The shared Pause and Play controls suspend and resume. A seek into the middle or a pause mid-pass invalidates that pass for training. Playback of a fresh full pass counts at B. Stop returns to the beginning and preserves the trainer's completed stages. Manual speed changes, changing loop boundaries or toggling the loop cancel training. Editing the trainer's stage settings takes effect on restart. The loop's rest setting applies to the next wrap. At the target, the trainer either continues with that speed or pauses at B after the configured repetitions.
+
+Metronome and count-in settings are in an expandable Practice panel. Compound meters such as 6/8 use dotted-quarter pulses, with optional denominator subdivisions. Simple meters use denominator beats and optional half-beat subdivisions. Count-in can precede starting, resuming, and loop repetitions. It holds the playhead at the destination while generating the selected number of measures at the destination meter and tempo.
+
+Practice bookmarks are local and keyed by project UUID. A point bookmark can refer to a selected note UUID or a written tick. A range bookmark captures the active loop. Bookmarks also store a name, notes, speed, and optional track. Note UUIDs follow moved notes and become unavailable when those notes are removed. Numeric positions are validated against score length. Edits that leave a tick in range can change the music at that location. Last track, written position and compatible repeat occurrence, speed, loop, layout, zoom, metronome and count-in settings restore without starting audio. Shared section markers remain directly available from the score.
+
+The optional fretboard uses the displayed instrument's string order, tuning, and fret count. It draws open strings, chord fingerings, optional upcoming notes, and unresolved-note feedback. It can mirror frets for left-handed practice, show pitch and fret labels, and adjust its visible fret range. Focus view hides navigation and advanced controls while retaining the transport and tablature.
+
+| Shortcut | Practice action |
+| --- | --- |
+| Space | Play or pause |
+| Left / Right | Previous or next beat in expanded order |
+| Ctrl+Left / Ctrl+Right | Previous or next measure occurrence |
+| L | Toggle looping |
+| A / B | Set the respective boundary at the current written position |
+| M / C | Toggle metronome or count-in in synthesized mode |
+| Escape | Close the notation guide or exit Focus view |
+
+Practice shortcuts yield to text and numeric editors and project dialogs.
+
+## Guitar Pro import foundation
+
+Import Song accepts local GP3, GP4, and GP5 scores and creates a validated unsaved project. The compatibility report summarizes the original instruments, conversion warnings, and score counts. Practice and audio use the normal native project pipeline. See [IMPORTERS.md](IMPORTERS.md) for the supported subset and conversion rules.
+
+## Note-anchored engraving and horizontal following
+
+Tablature resolves linked note UUIDs to measured fret rectangles. Slides draw between fret edges, with a slur marking legato slides. Hammer-ons and pull-offs draw labeled arcs, and ties curve below the frets. Wrapped systems carry continuations on the corresponding strings. Bend arrows, vibrato, and slide-in and slide-out marks sit next to the fret. Bend labels express whole-tone amounts, and tooltips show cents. Unresolved fingerings can use an auxiliary lane.
+
+Horizontal following projects the current fractional playback tick through cached notation geometry. The default anchor is 25% of the score viewport after fixed string labels. Scrolling clamps at the score edges and jumps to the destination after seeks, repeat jumps, and loop boundaries. Default horizontal following adds no time easing or new clock. Continuous following and its anchor are local display preferences. Manual browsing suspends following, and Resume Following and Practice reentry during playback restore it when enabled. Wrapped following keeps its existing behavior.
+
+## Legacy grace and source-effect display
+
+Supported embedded Guitar Pro grace notes become small timed fret glyphs linked to their principal notes. Native ties remain distinct from hammer and pull links. Unsupported source effects use an **FX** label with original parameters, the conversion reason, and note location in the tooltip. Display preferences can hide FX independently. A pitch preceded by a question mark on the unresolved-note lane indicates missing fingering.

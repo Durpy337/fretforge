@@ -1,0 +1,12 @@
+﻿FretForge Compact GM 1.0
+Author: FretForge contributors
+Asset: fretforge-compact-gm.sf2 (132238 bytes)
+SHA-256: 684e295845506e9637b7e3e940c0a9820870081920f225240f2331c0e337e709
+Source: ../examples/build_soundfont.py (original source in this repository)
+
+The original PCM waveforms and bank programming in this asset are dedicated
+to the public domain under CC0 1.0 Universal. No third-party recordings,
+samples, or bank data are included.
+
+https://creativecommons.org/publicdomain/zero/1.0/
+

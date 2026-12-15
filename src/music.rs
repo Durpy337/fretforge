@@ -1,0 +1,187 @@
+//! Provider-independent score and instrument data.
+mod articulation;
+mod articulation_validation;
+mod instrument;
+mod validation;
+
+pub use articulation::{
+    Articulation, ArticulationSpan, BarKind, BendKind, Direction, HarmonicKind,
+    ImportedArticulation, PitchCurve, PitchPoint, SpanTechnique, TransitionTechnique, VibratoSpec,
+    VibratoWidth,
+};
+pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
+pub use validation::ValidationError;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Musical time is counted in 480 integer ticks per quarter note.
+pub const TICKS_PER_QUARTER: u32 = 480;
+pub type Tick = u64;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attribution {
+    pub copyright: String,
+    pub license: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contributor {
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Meter {
+    pub beats: u8,
+    pub denominator: u8,
+}
+
+impl Meter {
+    pub fn beat_ticks(self) -> Option<u32> {
+        (self.beats > 0 && self.denominator.is_power_of_two())
+            .then(|| TICKS_PER_QUARTER * 4 / u32::from(self.denominator))
+    }
+
+    pub fn measure_ticks(self) -> Option<u32> {
+        self.beat_ticks().map(|ticks| ticks * u32::from(self.beats))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measure {
+    pub meter: Meter,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub repeat_start: bool,
+    /// Total passes through the repeat, including the initial pass.
+    #[serde(default)]
+    pub repeat_end: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tempo {
+    pub tick: Tick,
+    /// Thousandths of a quarter-note beat per minute.
+    pub milli_bpm: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: Uuid,
+    pub pitch: Pitch,
+    #[serde(default)]
+    pub fingering: Option<Fingering>,
+    pub velocity: u8,
+    #[serde(default)]
+    pub tie_to: Option<Uuid>,
+    #[serde(default)]
+    pub articulations: Vec<Articulation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Rest,
+    Chord(Vec<Note>),
+}
+
+/// Events use zero-based measure and voice indices. A chord shares an onset and duration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub measure: u32,
+    pub voice: u16,
+    pub offset_ticks: u32,
+    pub duration_ticks: u32,
+    pub kind: EventKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mixer {
+    pub volume: u8,
+    pub pan: i8,
+    pub muted: bool,
+    pub solo: bool,
+}
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            pan: 0,
+            muted: false,
+            solo: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: Uuid,
+    pub name: String,
+    pub instrument: Instrument,
+    #[serde(default)]
+    pub mixer: Mixer,
+    #[serde(default)]
+    pub events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub articulation_spans: Vec<ArticulationSpan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Song {
+    pub id: Uuid,
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub contributors: Vec<Contributor>,
+    #[serde(default)]
+    pub attribution: Attribution,
+    pub measures: Vec<Measure>,
+    pub tempos: Vec<Tempo>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+impl Song {
+    pub fn blank() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            title: "Untitled song".into(),
+            artist: String::new(),
+            album: String::new(),
+            description: String::new(),
+            contributors: Vec::new(),
+            attribution: Attribution::default(),
+            measures: vec![Measure {
+                meter: Meter {
+                    beats: 4,
+                    denominator: 4,
+                },
+                section: None,
+                repeat_start: false,
+                repeat_end: None,
+            }],
+            tempos: vec![Tempo {
+                tick: 0,
+                milli_bpm: 120_000,
+            }],
+            tracks: Vec::new(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        self.index().map(|_| ())
+    }
+}
+
+pub(crate) use validation::{ScoreIndex, require, validate_lanes};

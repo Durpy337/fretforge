@@ -12,7 +12,10 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-A | Guitar Pro legacy import foundation and native local entry point. |
 | 006-A.1 | Note-anchored tablature engraving and continuous horizontal playback following for imported and native scores. |
 | 006-A.2 | Legacy grace-note fidelity, bounded legato and slide links, and source-effect diagnostics. |
-| 006-B | Modern Guitar Pro formats, additional notation fidelity, and explicit tuplet grouping assessment. |
+| 006-A.3 | Principal-owned grace engraving, written rhythm and ties, event-level importer fidelity standards, and short-ornament audio fidelity. |
+| 006-B.1 | Guitar Pro 6 GPX, bounded BCFS/BCFZ decoding, and reusable GPIF conversion. |
+| 006-B.2 | Guitar Pro 7 and 8 container and dialect support. |
+| 006-B.3 | Advanced notation and timing fidelity, including explicit tuplet grouping and pickup lengths. |
 | 006-C | MIDI importing and exporting. |
 | 006-D | Import interface, integration, and verification. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |

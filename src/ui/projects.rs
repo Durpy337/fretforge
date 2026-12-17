@@ -47,7 +47,7 @@ impl Action {
     pub fn tooltip(self) -> &'static str {
         match self {
             Self::New => "Create a new FretForge project (Ctrl+N).",
-            Self::Import => "Import a local Guitar Pro 3, 4, or 5 score.",
+            Self::Import => "Import a local Guitar Pro 3, 4, 5, or 6 score.",
             Self::Open => "Open a native .ffsong project (Ctrl+O).",
             Self::Save => "Save changes to the current project (Ctrl+S).",
             Self::SaveAs => "Save a copy and switch to its location (Ctrl+Shift+S).",
@@ -212,7 +212,7 @@ impl FretForge {
                 if let Some(path) = FileDialog::new()
                     .set_parent(frame)
                     .set_title("Import Guitar Pro Score")
-                    .add_filter("Guitar Pro 3–5", &["gp3", "gp4", "gp5"])
+                    .add_filter("Guitar Pro 3–6", &["gp3", "gp4", "gp5", "gpx"])
                     .pick_file()
                 {
                     match fretforge::import::load(&path) {

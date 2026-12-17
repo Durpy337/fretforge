@@ -288,7 +288,10 @@ fn rejects_invalid_links_and_spans_and_accepts_cross_measure_links() -> TestResu
     let source = notes(&mut events[0])[0].id;
     notes(&mut events[0])[0]
         .articulations
-        .push(Articulation::GraceNote { target });
+        .push(Articulation::GraceNote {
+            target,
+            timing: None,
+        });
     project.validate()?;
     notes(&mut project.song.tracks[0].events[1])[0]
         .articulations

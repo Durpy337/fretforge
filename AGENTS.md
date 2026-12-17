@@ -7,6 +7,7 @@
 - Prefer maintained, compatible dependencies and review their licenses. Avoid unnecessary dependencies and unsafe code. Document any justified unsafe code and report recoverable errors descriptively.
 - Use permitted provider access methods. Preserve attribution and licensing, and keep credentials out of source.
 - Treat imported data as untrusted. Enforce archive limits, validate schemas and paths, and never execute project content.
+- Follow [IMPORT_FIDELITY.md](IMPORT_FIDELITY.md) when adding or changing a score adapter. Verify encoded fixtures and musical events as well as successful parsing.
 - Preserve existing functionality and update ROADMAP.md and CHANGELOG.md after meaningful changes.
 - Update HANDOFF.md after each substantial implementation stage, including unfinished stages. Record completed work, verification results, known blockers, and the next concrete step.
 - Run `cargo fmt`, `cargo check`, `cargo clippy`, and `cargo test` after implementation.

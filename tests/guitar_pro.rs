@@ -342,7 +342,11 @@ fn encoded_legacy_graces_ties_and_transitions_preserve_pitches_and_stop_at_beat_
             (Pitch(54), Pitch(56), 15, 240)
         );
         assert!(grace.articulations.contains(&Articulation::GraceNote {
-            target: principal.id
+            target: principal.id,
+            timing: Some(fretforge::music::GraceTiming {
+                on_beat: false,
+                borrowed_ticks: 15
+            }),
         }));
         assert!(grace.articulations.contains(&Articulation::Transition {
             technique: T::HammerOn,
@@ -386,4 +390,113 @@ fn encoded_legacy_graces_ties_and_transitions_preserve_pitches_and_stop_at_beat_
             imported.project.song
         );
     }
+}
+#[test]
+fn encoded_grace_transitions_preserve_sounding_events_and_frets() {
+    use fretforge::music::{Articulation as A, EventKind, GraceTiming, TransitionTechnique as T};
+
+    let data = import_repair::grace_study().unwrap();
+    let imported = fretforge::import::import(&data, None).unwrap();
+    let song = &imported.project.song;
+    let track = &song.tracks[0];
+    let seq = Sequence::new(song).unwrap();
+    let event = |measure, offset| {
+        track
+            .events
+            .iter()
+            .find_map(|e| {
+                let EventKind::Chord(notes) = &e.kind else {
+                    return None;
+                };
+                (e.measure == measure && e.offset_ticks == offset).then_some((e, &notes[0]))
+            })
+            .unwrap()
+    };
+    for (measure, offset, main_offset, frets, transition) in [
+        (0, 1905, 0, (5, 7), None),
+        (1, 480, 495, (9, 11), Some(T::LegatoSlide)),
+        (1, 1200, 1215, (16, 14), Some(T::PullOff)),
+    ] {
+        let (grace_event, grace) = event(measure, offset);
+        let (principal_event, principal) = event(1, main_offset);
+        assert_eq!(
+            (
+                grace.fingering.unwrap().fret,
+                principal.fingering.unwrap().fret
+            ),
+            frets
+        );
+        assert_eq!(grace_event.duration_ticks, 15);
+        assert_eq!(grace.velocity, 95);
+        assert_eq!(
+            principal_event.duration_ticks,
+            if measure == 0 { 240 } else { 225 }
+        );
+        assert!(grace.articulations.contains(&A::GraceNote {
+            target: principal.id,
+            timing: Some(GraceTiming {
+                on_beat: measure == 1,
+                borrowed_ticks: 15
+            }),
+        }));
+        assert_eq!(
+            grace.articulations.iter().find_map(|a| match a {
+                A::Transition { technique, target } if *target == principal.id => Some(*technique),
+                _ => None,
+            }),
+            transition
+        );
+        let bend: Vec<_> = grace
+            .articulations
+            .iter()
+            .filter_map(|a| match a {
+                A::StringBend { curve, .. } => Some(curve),
+                _ => None,
+            })
+            .collect();
+        if measure == 0 {
+            assert_eq!(bend.len(), 1);
+            assert_eq!(
+                bend[0]
+                    .0
+                    .iter()
+                    .map(|p| (p.offset_ticks, p.cents))
+                    .collect::<Vec<_>>(),
+                [(0, 0), (15, 200)]
+            );
+            assert_eq!(grace.articulations.len(), 2);
+        } else {
+            assert!(bend.is_empty());
+        }
+        for (note, tick) in [
+            (grace, u32::from(measure == 1) * 1920 + offset),
+            (principal, 1920 + main_offset),
+        ] {
+            let scheduled = seq.notes.iter().find(|s| s.source_note == note.id).unwrap();
+            assert_eq!((scheduled.track, scheduled.key), (0, note.pitch.0 as u8));
+            if note.id == grace.id {
+                assert_eq!(scheduled.velocity, 95);
+            }
+            assert!((scheduled.on - f64::from(tick) / 960.0).abs() < 1e-9);
+            if measure == 0 {
+                let expected = if note.id == grace.id {
+                    [0.0, 100.0, 200.0]
+                } else {
+                    [0.0; 3]
+                };
+                assert_eq!(
+                    [0.0, 7.5, 15.0]
+                        .map(|offset| scheduled.modulation_at(f64::from(tick) + offset).0),
+                    expected
+                );
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grace.ffsong");
+    imported.project.save_new(&path).unwrap();
+    assert_eq!(
+        fretforge::project::Project::load(&path).unwrap().song,
+        *song
+    );
 }

@@ -14,7 +14,13 @@ impl Articulation {
     ) -> Result<(), ValidationError> {
         let duration = source.end - source.start;
         let parameters = match self {
-            Self::Transition { target, .. } | Self::GraceNote { target } => {
+            Self::GraceNote {
+                timing: Some(timing),
+                ..
+            } if Tick::from(timing.borrowed_ticks) > duration => {
+                Err("A grace note cannot borrow more than its duration.")
+            }
+            Self::Transition { target, .. } | Self::GraceNote { target, .. } => {
                 return validate_target(source, *target, index);
             }
             Self::Bend { cents } if !(1..=2400).contains(cents) => {

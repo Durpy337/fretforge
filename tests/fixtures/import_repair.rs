@@ -145,3 +145,31 @@ pub fn repair_study(version: u8) -> Vec<u8> {
     song.write((version, 0, 0), None)
         .expect("original guaranteed encodable score")
 }
+
+/// Original study with an explicit off-beat bend, on-beat slide and pull-off.
+pub fn grace_study() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut song = gp::Song::default();
+    song.read_gp5(&repair_study(5))?;
+    let measures = &mut song.tracks[0].measures;
+    measures[0].voices[0].beats[7].notes[0]
+        .effect
+        .slides
+        .clear();
+    let beats = &mut measures[1].voices[0].beats;
+    beats[5].notes[0].effect.slides.clear();
+    for (beat, fret, transition, is_on_beat) in [
+        (0, 5, gp::GraceEffectTransition::Bend, false),
+        (2, 9, gp::GraceEffectTransition::Slide, true),
+        (5, 16, gp::GraceEffectTransition::Hammer, true),
+    ] {
+        beats[beat].notes[0].effect.grace = Some(gp::model::legacy::effects::GraceEffect {
+            fret,
+            transition,
+            is_on_beat,
+            duration: 128,
+            velocity: 95,
+            ..Default::default()
+        });
+    }
+    Ok(song.write((5, 0, 0), None)?)
+}

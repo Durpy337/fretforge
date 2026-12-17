@@ -1,0 +1,530 @@
+//! Convert the pinned GPIF schema directly to the native model.
+mod events;
+mod instrument;
+mod technique;
+mod xml;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use guitarpro::io::gpif as gp;
+
+use crate::{
+    import::{ImportError, Report, WarningKind as W, malformed},
+    music::{Contributor, Measure, Meter, Song, TICKS_PER_QUARTER, Tempo, Tick},
+    project::Project,
+};
+
+const MAX_MEASURES: usize = 4096;
+const MAX_TRACKS: usize = 32;
+const MAX_NOTES: usize = 100_000;
+const MAX_OBJECTS: usize = 150_000;
+const MAX_VOICES: usize = 16;
+
+pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, ImportError> {
+    let (source, extras) = xml::parse(bytes)?;
+    if source
+        .version
+        .as_deref()
+        .and_then(|s| s.trim().split('.').next())
+        .is_some_and(|major| major != "6")
+    {
+        return Err(ImportError::UnsupportedFormat);
+    }
+    report.version = source.version.clone().or(source.revision.clone());
+    let graph = Graph::new(&source, report)?;
+    let mut song = Song::blank();
+    song.title = fallback(&source.score.title, "Imported GPX score");
+    song.artist = source.score.artist.clone();
+    song.album = source.score.album.clone();
+    song.attribution.copyright = source.score.copyright.clone();
+    song.description = [
+        &source.score.sub_title,
+        &source.score.instructions,
+        &source.score.notices,
+    ]
+    .into_iter()
+    .map(|s| s.trim())
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+    for (role, name) in [
+        ("Lyrics", &source.score.words),
+        ("Music", &source.score.music),
+        ("Transcription", &source.score.tabber),
+    ] {
+        if !name.trim().is_empty() {
+            song.contributors.push(Contributor {
+                name: name.trim().into(),
+                role: role.into(),
+            });
+        }
+    }
+    if extras.anacrusis {
+        report.warn(W::Timing, "The pickup is padded to its declared meter because native measures have no separate pickup length.");
+    }
+    let (measures, starts) = measures(&source, report)?;
+    song.measures = measures;
+    song.tempos = tempos(&source, &starts, report)?;
+    report.measures = song.measures.len();
+    let mut work = events::Work::default();
+    for (index, (&id, bars)) in graph.track_order.iter().zip(&graph.track_bars).enumerate() {
+        let source_track = graph.tracks[&id];
+        let name = fallback(&source_track.name, "Imported GPX track");
+        let (mut track, percussion) =
+            instrument::track(source_track, &extras.tracks[&id], name, report)?;
+        events::convert_track(
+            &mut track,
+            events::TrackInput {
+                percussion,
+                index,
+                bars,
+                graph: &graph,
+                extras: &extras,
+                starts: &starts,
+            },
+            &mut work,
+            report,
+        )?;
+        song.tracks.push(track);
+    }
+    Ok(Project::new(song))
+}
+
+fn fallback(value: &str, fallback: &str) -> String {
+    if value.trim().is_empty() {
+        fallback.into()
+    } else {
+        value.trim().into()
+    }
+}
+
+fn reference(kind: &str, id: i32) -> ImportError {
+    malformed(format!("unresolved GPIF {kind} reference {id}"))
+}
+
+fn ids(text: &str, limit: usize) -> Result<Vec<i32>, ImportError> {
+    let mut ids = Vec::new();
+    for word in text.split_whitespace() {
+        if ids.len() == limit {
+            return Err(ImportError::Limit("GPIF references per object"));
+        }
+        let id = word
+            .parse()
+            .map_err(|_| malformed("invalid GPIF object reference"))?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+fn map<'a, T>(
+    kind: &str,
+    items: &'a [T],
+    id: impl Fn(&T) -> i32,
+) -> Result<HashMap<i32, &'a T>, ImportError> {
+    if items.len() > MAX_OBJECTS {
+        return Err(ImportError::Limit("150,000 GPIF objects per table"));
+    }
+    let mut indexed = HashMap::new();
+    for item in items {
+        let id = id(item);
+        if id < 0 || indexed.insert(id, item).is_some() {
+            return Err(malformed(format!(
+                "negative or duplicate GPIF {kind} ID {id}"
+            )));
+        }
+    }
+    Ok(indexed)
+}
+
+struct Beat<'a> {
+    source: &'a gp::Beat,
+    rhythm: &'a gp::Rhythm,
+    notes: Vec<&'a gp::Note>,
+}
+
+struct Graph<'a> {
+    track_order: Vec<i32>,
+    tracks: HashMap<i32, &'a gp::Track>,
+    track_bars: Vec<Vec<i32>>,
+    bars: HashMap<i32, Vec<i32>>,
+    voices: HashMap<i32, Vec<i32>>,
+    beats: HashMap<i32, Beat<'a>>,
+}
+
+impl<'a> Graph<'a> {
+    fn new(source: &'a gp::Gpif, report: &mut Report) -> Result<Self, ImportError> {
+        if !(1..=MAX_TRACKS).contains(&source.tracks.tracks.len())
+            || !(1..=MAX_MEASURES).contains(&source.master_bars.master_bars.len())
+        {
+            return Err(ImportError::Limit("1–32 GPIF tracks and 1–4,096 measures"));
+        }
+        let tracks = map("track", &source.tracks.tracks, |track| track.id)?;
+        let mut track_order = ids(&source.master_track.tracks_count, MAX_TRACKS)?;
+        if track_order.is_empty() {
+            report.warn(
+                W::Reference,
+                "MasterTrack track IDs are absent. Track table order is used.",
+            );
+            track_order = source.tracks.tracks.iter().map(|track| track.id).collect();
+        }
+        if track_order.len() != tracks.len()
+            || track_order.iter().collect::<HashSet<_>>().len() != tracks.len()
+        {
+            return Err(malformed("contradictory GPIF master track list"));
+        }
+        for id in &track_order {
+            let track = tracks.get(id).ok_or_else(|| reference("track", *id))?;
+            if track
+                .staves
+                .as_ref()
+                .is_some_and(|staves| staves.staves.len() > 1)
+            {
+                return Err(ImportError::InvalidScore(
+                    "Multiple staves per GPIF track require a staff-aware importer.".into(),
+                ));
+            }
+        }
+        let rhythms = map("rhythm", &source.rhythms.rhythms, |r| r.id)?;
+        let notes = map("note", &source.notes.notes, |n| n.id)?;
+        let mut budget = 400_000_usize;
+        let mut check = |used| {
+            budget = budget
+                .checked_sub(used)
+                .ok_or(ImportError::Limit("400,000 GPIF references"))?;
+            Ok::<_, ImportError>(())
+        };
+        let mut beats = HashMap::new();
+        for (id, beat) in map("beat", &source.beats.beats, |beat| beat.id)? {
+            let keys = ids(beat.notes.as_deref().unwrap_or_default(), 128)?;
+            check(keys.len() + 1)?;
+            if keys.iter().collect::<HashSet<_>>().len() != keys.len() {
+                return Err(malformed(format!(
+                    "duplicate GPIF note reference in beat {id}"
+                )));
+            }
+            let notes = keys
+                .iter()
+                .map(|id| notes.get(id).copied().ok_or_else(|| reference("note", *id)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rhythm_id = beat
+                .rhythm
+                .as_ref()
+                .ok_or_else(|| malformed(format!("GPIF beat {id} has no rhythm")))?
+                .r#ref;
+            let rhythm = *rhythms
+                .get(&rhythm_id)
+                .ok_or_else(|| reference("rhythm", rhythm_id))?;
+            beats.insert(
+                id,
+                Beat {
+                    source: beat,
+                    rhythm,
+                    notes,
+                },
+            );
+        }
+        let mut voices = HashMap::new();
+        for (id, voice) in map("voice", &source.voices.voices, |voice| voice.id)? {
+            let keys = ids(&voice.beats, 4096)?;
+            check(keys.len())?;
+            for key in &keys {
+                if !beats.contains_key(key) {
+                    return Err(reference("beat", *key));
+                }
+            }
+            voices.insert(id, keys);
+        }
+        let mut bars = HashMap::new();
+        for (id, bar) in map("bar", &source.bars.bars, |bar| bar.id)? {
+            let keys = ids(&bar.voices, MAX_VOICES)?;
+            check(keys.len())?;
+            let mut seen = HashSet::new();
+            for key in keys.iter().copied().filter(|&key| key != -1) {
+                if !voices.contains_key(&key) {
+                    return Err(reference("voice", key));
+                }
+                if !seen.insert(key) {
+                    return Err(malformed(format!("duplicate voice in GPIF bar {id}")));
+                }
+            }
+            if bar
+                .simile_mark
+                .as_deref()
+                .is_some_and(|s| !matches!(s, "" | "None"))
+            {
+                report.warn_at(
+                    W::Navigation,
+                    "Simile notation was retained only when explicit beat references are present.",
+                    || format!("GPIF bar {id}"),
+                );
+            }
+            bars.insert(id, keys);
+        }
+        let mut track_bars = vec![Vec::new(); tracks.len()];
+        for (index, master) in source.master_bars.master_bars.iter().enumerate() {
+            let refs = ids(&master.bars, MAX_TRACKS)?;
+            check(refs.len())?;
+            if refs.len() != tracks.len() {
+                return Err(malformed(format!(
+                    "GPIF measure {} bar slots do not match its tracks",
+                    index + 1
+                )));
+            }
+            for (&key, track) in refs.iter().zip(&mut track_bars) {
+                if key != -1 && !bars.contains_key(&key) {
+                    return Err(reference("bar", key));
+                }
+                track.push(key);
+            }
+        }
+        Ok(Self {
+            track_order,
+            tracks,
+            track_bars,
+            bars,
+            voices,
+            beats,
+        })
+    }
+}
+
+fn measures(
+    source: &gp::Gpif,
+    report: &mut Report,
+) -> Result<(Vec<Measure>, Vec<Tick>), ImportError> {
+    let mut starts = vec![0];
+    let mut measures = Vec::new();
+    for (index, bar) in source.master_bars.master_bars.iter().enumerate() {
+        let meter = bar
+            .time
+            .split_once('/')
+            .and_then(|(beats, denom)| {
+                Some(Meter {
+                    beats: beats.trim().parse().ok()?,
+                    denominator: denom.trim().parse().ok()?,
+                })
+            })
+            .filter(|m| m.denominator <= 128 && m.measure_ticks().is_some())
+            .ok_or_else(|| malformed(format!("invalid GPIF meter at M{}", index + 1)))?;
+        let section = bar
+            .section
+            .as_ref()
+            .and_then(|section| {
+                section
+                    .text
+                    .as_ref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(section.letter.as_ref())
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if section.as_ref().is_some_and(|s| s.len() > 4096) {
+            return Err(ImportError::Limit("4 KiB GPIF section name"));
+        }
+        let repeat_start = bar
+            .repeat
+            .as_ref()
+            .is_some_and(|r| r.start.eq_ignore_ascii_case("true") || r.start == "1");
+        let repeat_end = bar
+            .repeat
+            .as_ref()
+            .filter(|r| r.end.eq_ignore_ascii_case("true") || r.end == "1")
+            .map(|r| {
+                u8::try_from(r.count)
+                    .ok()
+                    .filter(|&count| count >= 2)
+                    .ok_or_else(|| {
+                        malformed(format!("invalid GPIF repeat count at M{}", index + 1))
+                    })
+            })
+            .transpose()?;
+        if bar
+            .alternate_endings
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty() && s != "0")
+            || bar.directions.is_some()
+        {
+            report.warn_at(W::Navigation, "Alternate endings or navigation jumps are unsupported. Ordinary repeats are retained.", || format!("M{}", index + 1));
+        }
+        if bar.fermatas.is_some() || bar.free_time.is_some() {
+            report.warn_at(
+                W::Timing,
+                "Fermata or free-time performance timing is unsupported.",
+                || format!("M{}", index + 1),
+            );
+        }
+        starts.push(starts.last().unwrap() + Tick::from(meter.measure_ticks().unwrap()));
+        measures.push(Measure {
+            meter,
+            repeat_start,
+            repeat_end,
+            section,
+        });
+    }
+    Ok((measures, starts))
+}
+
+fn tempos(
+    source: &gp::Gpif,
+    starts: &[Tick],
+    report: &mut Report,
+) -> Result<Vec<Tempo>, ImportError> {
+    let mut tempos = BTreeMap::new();
+    for automation in source
+        .master_track
+        .automations
+        .iter()
+        .flat_map(|a| &a.automations)
+    {
+        if automation.automation_type != "Tempo" {
+            report.warn(W::Metadata, "Non-tempo master automation is unsupported.");
+            continue;
+        }
+        let bar = automation.bar as usize;
+        let Some(pair) = starts.get(bar..).and_then(|slice| slice.first_chunk::<2>()) else {
+            return Err(malformed(
+                "tempo automation references a missing master bar",
+            ));
+        };
+        let position = f64::from(automation.position);
+        if !(0.0..=1.0).contains(&position) {
+            return Err(malformed("invalid GPIF tempo automation position"));
+        }
+        let offset = (position * (pair[1] - pair[0]) as f64).round() as Tick;
+        let tick = pair[0] + offset;
+        let mut values = automation
+            .value
+            .iter()
+            .flat_map(|v| v.items.iter().flat_map(|s| s.split_whitespace()));
+        let bpm = values
+            .next()
+            .and_then(|s| s.parse::<f64>().ok())
+            .ok_or_else(|| malformed("invalid GPIF tempo value"))?;
+        let unit = values.next().unwrap_or_else(|| {
+            report.warn_at(W::Timing, "GPIF tempo has no reference beat unit. The value is interpreted as quarter-note BPM.", || format!("M{}", bar + 1));
+            "2"
+        });
+        let multiplier = match unit {
+            "1" => 0.5,
+            "2" => 1.0,
+            "3" => 1.5,
+            "4" => 2.0,
+            "5" => 3.0,
+            _ => return Err(malformed("unknown GPIF tempo beat unit")),
+        };
+        let milli_bpm = bpm * multiplier * 1000.0;
+        if !(1000.0..=1_000_000.0).contains(&milli_bpm) {
+            return Err(malformed("GPIF tempo outside the supported range"));
+        }
+        if starts.last() == Some(&tick) {
+            report.warn(
+                W::Timing,
+                "Tempo automation at the end of the score has no playback span.",
+            );
+            continue;
+        }
+        if tempos.insert(tick, milli_bpm.round() as u32).is_some() {
+            report.warn_at(
+                W::Timing,
+                "Several tempo automations share a native tick. The last value is used.",
+                || format!("M{} tick {tick}", bar + 1),
+            );
+        }
+    }
+    tempos.entry(0).or_insert_with(|| {
+        report.warn(
+            W::Timing,
+            "No initial GPIF tempo was available. Playback starts at 120 BPM.",
+        );
+        120_000
+    });
+    Ok(tempos
+        .into_iter()
+        .map(|(tick, milli_bpm)| Tempo { tick, milli_bpm })
+        .collect())
+}
+
+#[derive(Clone, Copy)]
+struct Time {
+    num: i128,
+    den: i128,
+}
+
+impl Time {
+    const ZERO: Self = Self { num: 0, den: 1 };
+
+    fn new(num: i128, den: i128) -> Self {
+        let mut a = num;
+        let mut b = den;
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Self {
+            num: num / a,
+            den: den / a,
+        }
+    }
+
+    fn rhythm(source: &gp::Rhythm) -> Result<Self, ImportError> {
+        let whole = i128::from(TICKS_PER_QUARTER) * 4;
+        let base = match source.note_value.as_str() {
+            "Long" => return Ok(Self::new(whole * 4, 1)),
+            "DoubleWhole" | "Breve" => return Ok(Self::new(whole * 2, 1)),
+            "Whole" => 1,
+            "Half" => 2,
+            "Quarter" => 4,
+            "Eighth" => 8,
+            "16th" => 16,
+            "32nd" => 32,
+            "64th" => 64,
+            "128th" => 128,
+            "256th" => 256,
+            _ => {
+                return Err(malformed(format!(
+                    "unknown GPIF note value {}",
+                    source.note_value
+                )));
+            }
+        };
+        let dots = source
+            .augmentation_dot
+            .as_ref()
+            .map_or(0, |dots| dots.count);
+        let (num, den) = source
+            .primary_tuplet
+            .as_ref()
+            .map_or((1, 1), |t| (t.num, t.den));
+        if !(0..=3).contains(&dots) || !(1..=64).contains(&num) || !(1..=64).contains(&den) {
+            return Err(malformed("invalid GPIF augmentation or tuplet ratio"));
+        }
+        Ok(Self::new(
+            whole * ((2 << dots) - 1) * i128::from(den),
+            base * (1 << dots) * i128::from(num),
+        ))
+    }
+
+    fn add(self, other: Self) -> Result<Self, ImportError> {
+        let invalid = || malformed("GPIF rhythm arithmetic overflow");
+        let gcd = self.den / Self::new(self.den, other.den).num;
+        let scale = other.den / gcd;
+        let den = self.den.checked_mul(scale).ok_or_else(invalid)?;
+        let num = self
+            .num
+            .checked_mul(scale)
+            .and_then(|a| {
+                other
+                    .num
+                    .checked_mul(self.den / gcd)
+                    .and_then(|b| a.checked_add(b))
+            })
+            .ok_or_else(invalid)?;
+        Ok(Self::new(num, den))
+    }
+
+    fn ticks(self) -> u32 {
+        let round = self.num % self.den >= self.den / 2 + self.den % 2;
+        (self.num / self.den + i128::from(round))
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+}

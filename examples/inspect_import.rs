@@ -1,18 +1,29 @@
-//! Local diagnostic for written (not repeat-expanded) legacy Guitar Pro measures.
+//! Local diagnostic joining decoded, written, and scheduled Guitar Pro events.
 use fretforge::{
     audio::sequence::Sequence,
-    import::{self, Format, MAX_INPUT_BYTES},
+    engraving::{Notation, grace_link},
+    import::{self, Format, MAX_UNCOMPRESSED_GPX_BYTES},
     music::EventKind,
     transport::Timeline,
 };
-use std::io::Read;
-use std::{error::Error, path::Path};
+use std::{collections::HashSet, error::Error, io::Read, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [file, track, first, last] = args.as_slice() else {
-        return Err("usage: cargo run --example inspect_import -- FILE TRACK FIRST_MEASURE LAST_MEASURE (one-based)".into());
+    let [file, track, first, last, voice_args @ ..] = args.as_slice() else {
+        return Err("usage: cargo run --example inspect_import -- FILE TRACK FIRST_MEASURE LAST_MEASURE [VOICE] (one-based)".into());
     };
+    let voice = match voice_args {
+        [] => None,
+        [value] => Some(
+            value
+                .parse::<usize>()?
+                .checked_sub(1)
+                .ok_or("voice must be positive")?,
+        ),
+        _ => return Err("expected at most one voice filter".into()),
+    };
+    let include_voice = |index| voice.is_none_or(|voice| voice == index);
     let track: usize = track
         .parse::<usize>()?
         .checked_sub(1)
@@ -24,27 +35,72 @@ fn main() -> Result<(), Box<dyn Error>> {
     let last: usize = last.parse()?;
     let mut data = Vec::new();
     std::fs::File::open(file)?
-        .take(MAX_INPUT_BYTES as u64 + 1)
+        .take(MAX_UNCOMPRESSED_GPX_BYTES as u64 + 1)
         .read_to_end(&mut data)?;
     let imported = import::import(&data, Path::new(file).file_name().and_then(|n| n.to_str()))?;
-    let mut source = guitarpro::Song::default();
-    match imported.report.format {
-        Format::Gp3 => source.read_gp3(&data)?,
-        Format::Gp4 => source.read_gp4(&data)?,
-        Format::Gp5 => source.read_gp5(&data)?,
-    }
-    for (i, t) in source.tracks.iter().enumerate() {
-        println!("Track {}: {} {:?}", i + 1, t.name, t.strings);
-    }
-    let src = source.tracks.get(track).ok_or("track out of range")?;
-    if first >= last || last > src.measures.len() {
+    let song = &imported.project.song;
+    let native = song.tracks.get(track).ok_or("track out of range")?;
+    if first >= last || last > song.measures.len() {
         return Err("invalid measure range".into());
     }
-    let song = &imported.project.song;
     let timeline = Timeline::new(song);
-    let native = &song.tracks[track];
-    for (measure, bar) in src.measures.iter().enumerate().take(last).skip(first) {
-        for (voice, part) in bar.voices.iter().enumerate() {
+    let notation = Notation::new(native, &timeline);
+    for (i, t) in imported.report.tracks.iter().enumerate() {
+        println!(
+            "Track {}: {} {:?} {:?} GM {} capo {}",
+            i + 1,
+            t.name,
+            t.source_id,
+            t.strings,
+            t.program,
+            t.capo
+        );
+    }
+    let mut legacy = guitarpro::Song::default();
+    match imported.report.format {
+        Format::Gp3 => legacy.read_gp3(&data)?,
+        Format::Gp4 => legacy.read_gp4(&data)?,
+        Format::Gp5 => legacy.read_gp5(&data)?,
+        Format::Gpx => println!(
+            "GPX {:?} {:?}",
+            imported.report.container, imported.report.version
+        ),
+    }
+    println!(
+        "Format {:?}, title {:?}, native timing 480 ticks per quarter",
+        imported.report.format, song.title
+    );
+    for measure in first..last {
+        let m = &song.measures[measure];
+        let start = timeline.starts()[measure];
+        let end = timeline.starts()[measure + 1];
+        println!(
+            "Written M{} ticks {}..{} meter {:?} repeat start={} passes={:?}",
+            measure + 1,
+            start,
+            end,
+            m.meter,
+            m.repeat_start,
+            m.repeat_end
+        );
+        for tempo in song
+            .tempos
+            .iter()
+            .filter(|t| (start..end).contains(&t.tick))
+        {
+            println!("  tempo {:?}", tempo);
+        }
+        let Some(decoded) = legacy
+            .tracks
+            .get(track)
+            .and_then(|track| track.measures.get(measure))
+        else {
+            continue;
+        };
+        for (voice, part) in decoded.voices.iter().enumerate() {
+            if !include_voice(voice) {
+                continue;
+            }
             for (beat, b) in part.beats.iter().enumerate() {
                 println!(
                     "Decoded M{} V{} beat {} start {:?} {:?} duration {:?}",
@@ -57,10 +113,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 for n in &b.notes {
                     println!(
-                        "  string {} fret {} {:?} hammer={} slides={:?} ghost={} gate={:?}/{:?}/{}",
+                        "  string {} fret {} {:?} velocity={} hammer={} slides={:?} ghost={} gate={:?}/{:?}/{}",
                         n.string,
                         n.value,
                         n.kind,
+                        n.velocity,
                         n.effect.hammer,
                         n.effect.slides,
                         n.effect.ghost_note,
@@ -75,54 +132,98 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    for note in &imported.report.note_sources {
+        if note.track == track
+            && (first..last).contains(&note.measure)
+            && include_voice(usize::from(note.voice))
+        {
+            println!(
+                "GPIF M{} V{} beat {} rhythm {} note {} written offset {} duration {} -> {}",
+                note.measure + 1,
+                note.voice + 1,
+                note.beat,
+                note.rhythm,
+                note.note,
+                note.written_offset,
+                note.written_duration,
+                note.native
+            );
+        }
+    }
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("inspection.ffsong");
     imported.project.save_new(&path)?;
     let reopened = fretforge::project::Project::load(&path)?;
     assert_eq!(reopened.song, *song);
-    for e in &native.events {
+    let mut selected = HashSet::new();
+    for (index, e) in native.events.iter().enumerate() {
         let measure = e.measure as usize;
+        if !include_voice(usize::from(e.voice)) {
+            continue;
+        }
+        let written = notation.events[index];
         if (first..last).contains(&measure) {
             println!(
-                "Native M{} V{} tick {} offset {} duration {}",
+                "Native M{} V{} tick {} offset {} duration {} / written offset {} duration {}",
                 measure + 1,
                 e.voice + 1,
                 timeline.starts()[measure] + u64::from(e.offset_ticks),
                 e.offset_ticks,
-                e.duration_ticks
+                e.duration_ticks,
+                written.offset,
+                written.duration
             );
-            if let EventKind::Chord(notes) = &e.kind {
-                for n in notes {
-                    println!(
-                        "  {} {:?} pitch {} tie {:?} {:?}",
-                        n.id, n.fingering, n.pitch.0, n.tie_to, n.articulations
-                    );
+        }
+        if let EventKind::Chord(notes) = &e.kind {
+            for n in notes {
+                let owner = notation.owner(n.id).map_or(written, |i| notation.events[i]);
+                if !(first..last).contains(&measure) && !(first..last).contains(&owner.measure) {
+                    continue;
                 }
+                selected.insert(n.id);
+                let native_string = n.fingering.map(|f| f.string + 1);
+                println!(
+                    "  {} sounding M{}:{} V{} for {} ticks; engraving M{}:{} slot duration {}; string {:?} fret {:?} pitch {} velocity {} tie {:?} grace {:?} {:?}",
+                    n.id,
+                    measure + 1,
+                    e.offset_ticks,
+                    e.voice + 1,
+                    e.duration_ticks,
+                    owner.measure + 1,
+                    owner.offset,
+                    owner.duration,
+                    native_string,
+                    n.fingering.map(|f| f.fret),
+                    n.pitch.0,
+                    n.velocity,
+                    n.tie_to,
+                    grace_link(n),
+                    n.articulations
+                );
             }
         }
     }
     let seq = Sequence::new(&reopened.song)?;
-    let order = seq.order.occurrences();
-    for (index, occ) in order.iter().enumerate() {
-        if !(first..last).contains(&occ.measure) {
-            continue;
-        }
-        let end = order
-            .get(index + 1)
-            .map_or(seq.order.end(), |next| next.seconds);
-        for n in seq
-            .notes
-            .iter()
-            .filter(|n| n.track == track && (occ.seconds..end).contains(&n.on))
-        {
-            println!(
-                "Scheduled M{} key {} {:.6}..{:.6}",
-                occ.measure + 1,
-                n.key,
-                n.on,
-                n.off
-            );
-        }
+    for n in seq
+        .notes
+        .iter()
+        .filter(|n| n.track == track && selected.contains(&n.source_note))
+    {
+        let (pass, _, on) = seq.order.resolve(&timeline, n.on);
+        let (_, _, middle) = seq.order.resolve(&timeline, (n.on + n.off) * 0.5);
+        let (_, _, off) = seq.order.resolve(&timeline, n.off);
+        let occ = seq.order.occurrences()[pass];
+        println!(
+            "Scheduled M{} key {} {:.6}..{:.6} id {} occurrence {} expanded ticks {on:.3}..{off:.3} velocity {} pitch offsets [on, midpoint, off] {:?} cents",
+            occ.measure + 1,
+            n.key,
+            n.on,
+            n.off,
+            n.source_note,
+            pass + 1,
+            n.velocity,
+            [on.round(), middle, off.round()].map(|tick| n.modulation_at(tick).0)
+        );
     }
     println!("{:#?}", imported.report.warnings);
     Ok(())

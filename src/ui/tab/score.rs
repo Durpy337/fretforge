@@ -2,15 +2,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use fretforge::{
+    engraving::{Notation, grace_link},
     music::{Articulation, EventKind, Note, Song, Tick, Track},
     transport::Timeline,
 };
 use uuid::Uuid;
 
-use super::{
-    layout::Rhythm,
-    symbols::{Mark, Symbol, note_mark, span_mark},
-};
+use super::symbols::{Mark, Symbol, note_mark, span_mark};
 
 pub(super) struct TabScore {
     pub strings: Vec<String>,
@@ -24,7 +22,11 @@ pub(super) struct MeasureData {
     pub start: Tick,
     pub end: Tick,
     pub beat_ticks: u32,
+    pub beam_ticks: u32,
+    pub meter_changed: bool,
+    pub initial_tempo: u32,
     pub heading: String,
+    pub heading_short: String,
     pub repeat_start: bool,
     pub repeat_end: Option<u8>,
     pub columns: Vec<ColumnData>,
@@ -35,6 +37,7 @@ pub(super) struct MeasureData {
 pub(super) struct ColumnData {
     pub offset: u32,
     pub tempo: Option<u32>,
+    pub tempo_changed: bool,
     pub events: Vec<EventData>,
 }
 
@@ -59,6 +62,7 @@ pub(super) struct NoteData {
     pub marks: Vec<Mark>,
     pub harmonic: bool,
     pub grace: bool,
+    pub onset: Tick,
 }
 
 pub(super) struct Link {
@@ -87,17 +91,34 @@ impl TabScore {
             .map(|index| tuning.open_strings()[index].to_string())
             .collect();
 
+        let notation = Notation::new(track, timeline);
+        let mut attachments: Vec<BTreeMap<u32, Vec<EventData>>> =
+            (0..song.measures.len()).map(|_| BTreeMap::new()).collect();
         let mut events = vec![Vec::new(); song.measures.len()];
-        for event in &track.events {
+        for (index, event) in track.events.iter().enumerate() {
             if let Some(measure) = events.get_mut(event.measure as usize) {
-                measure.push(event);
+                measure.push((index, event));
             }
         }
+        let incoming: HashMap<_, _> = track
+            .events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::Chord(notes) => Some((event.measure as usize, notes)),
+                EventKind::Rest => None,
+            })
+            .flat_map(|(measure, notes)| {
+                notes
+                    .iter()
+                    .filter_map(move |note| Some((note.tie_to?, measure)))
+            })
+            .collect();
         let mut ticks = HashMap::new();
         let mut pending = Vec::new();
         let mut note_count = 0;
         let mut unresolved = 0;
         let mut tempos = song.tempos.iter().peekable();
+        let mut last_tempo = 120_000;
         let mut measures = Vec::with_capacity(song.measures.len());
         for (index, (measure, starts)) in song
             .measures
@@ -108,21 +129,28 @@ impl TabScore {
             let [start, end] = [starts[0], starts[1]];
             let mut columns = BTreeMap::<u32, ColumnData>::new();
             columns.entry(0).or_default();
+            let initial_tempo = tempos
+                .peek()
+                .filter(|tempo| tempo.tick == start)
+                .map_or(last_tempo, |tempo| tempo.milli_bpm);
             while tempos.peek().is_some_and(|tempo| tempo.tick < end) {
                 if let Some(tempo) = tempos.next() {
-                    columns
+                    let column = columns
                         .entry(tempo.tick.saturating_sub(start) as u32)
-                        .or_default()
-                        .tempo = Some(tempo.milli_bpm);
+                        .or_default();
+                    column.tempo = Some(tempo.milli_bpm);
+                    column.tempo_changed = tempo.tick == 0 || tempo.milli_bpm != last_tempo;
+                    last_tempo = tempo.milli_bpm;
                 }
             }
             let mut voices = Vec::new();
-            for event in &events[index] {
-                let tick = start + Tick::from(event.offset_ticks);
+            for &(event_index, event) in &events[index] {
+                let written = notation.events[event_index];
+                let onset = start + Tick::from(event.offset_ticks);
                 voices.push(event.voice);
                 let mut data = EventData {
                     voice: event.voice,
-                    duration: event.duration_ticks,
+                    duration: written.duration,
                     notes: Vec::new(),
                 };
                 if let EventKind::Chord(notes) = &event.kind {
@@ -138,18 +166,30 @@ impl TabScore {
                             .clone()
                             .unwrap_or_else(|| format!("? {}", note.pitch));
                         let mut harmonic = false;
-                        let grace = note
-                            .articulations
-                            .iter()
-                            .any(|mark| matches!(mark, Articulation::GraceNote { .. }));
+                        let grace = grace_link(note);
+                        let owner = notation
+                            .owner(note.id)
+                            .map_or(written, |i| notation.events[i]);
+                        let tick = timeline.starts()[owner.measure] + Tick::from(owner.offset);
+                        let tied = incoming
+                            .get(&note.id)
+                            .is_some_and(|&measure| measure != index);
                         let ghost = note.articulations.contains(&Articulation::GhostNote);
                         let mut marks = Vec::new();
                         for articulation in &note.articulations {
                             let mark = note_mark(articulation);
                             match articulation {
-                                Articulation::GraceNote { target } if note.articulations.iter().any(|other|
-                                    matches!(other, Articulation::Transition { target: end, .. } if target == end)) => {}
-                                Articulation::Transition { target, .. } | Articulation::GraceNote { target } => {
+                                Articulation::GraceNote { target, .. }
+                                    if note.articulations.iter().any(|other| match other {
+                                        Articulation::Transition { target: end, .. } => {
+                                            target == end
+                                        }
+                                        Articulation::StringBend { .. }
+                                        | Articulation::Bend { .. } => true,
+                                        _ => false,
+                                    }) => {}
+                                Articulation::Transition { target, .. }
+                                | Articulation::GraceNote { target, .. } => {
                                     pending.push((tick, note.pitch, note.id, *target, mark));
                                 }
                                 _ => marks.push(mark),
@@ -163,7 +203,7 @@ impl TabScore {
                                 }
                             }
                         }
-                        if ghost && row.is_some() {
+                        if (ghost || tied) && row.is_some() {
                             label = format!("({label})");
                         }
                         if let Some(target) = note.tie_to {
@@ -176,31 +216,57 @@ impl TabScore {
                             ));
                         }
                         ticks.insert(note.id, (tick, note.pitch));
-                        data.notes.push(NoteData {
+                        let mut description =
+                            describe(note, valid, event.duration_ticks, event.voice);
+                        if incoming.contains_key(&note.id) {
+                            description.push_str("\nTied continuation · no new attack");
+                        }
+                        if let Some((target, _)) = grace
+                            && let Some((_, principal)) = notation.note(target)
+                        {
+                            let fret = principal.fingering.map_or_else(
+                                || principal.pitch.to_string(),
+                                |f| format!("fret {}", f.fret),
+                            );
+                            description.push_str(&format!(
+                                "\nGrace to {fret} · written measure {}\nPlayback onset: measure {} · tick {onset}",
+                                owner.measure + 1,
+                                index + 1
+                            ));
+                        }
+                        let glyph = NoteData {
                             id: note.id,
                             label,
                             row,
                             normal_fret,
                             harmonic,
-                            grace,
-                            description: describe(note, valid, event.duration_ticks, event.voice),
+                            grace: grace.is_some(),
                             marks,
-                        });
+                            description,
+                            onset,
+                        };
+                        if grace.is_some() {
+                            attachments[owner.measure]
+                                .entry(owner.offset)
+                                .or_default()
+                                .push(EventData {
+                                    voice: event.voice,
+                                    duration: event.duration_ticks,
+                                    notes: vec![glyph],
+                                });
+                        } else {
+                            data.notes.push(glyph);
+                        }
                     }
                 }
-                columns
-                    .entry(event.offset_ticks)
-                    .or_default()
-                    .events
-                    .push(data);
+                if !data.notes.is_empty() || matches!(event.kind, EventKind::Rest) {
+                    columns.entry(written.offset).or_default().events.push(data);
+                }
             }
             voices.sort_unstable();
             voices.dedup();
-            let heading = format!(
-                "{}   {}/{}{}{}",
-                index + 1,
-                measure.meter.beats,
-                measure.meter.denominator,
+            let details = format!(
+                "{}{}",
                 measure
                     .section
                     .as_ref()
@@ -210,11 +276,30 @@ impl TabScore {
                     .filter(|&count| count > 2)
                     .map_or_else(String::new, |count| format!("   x{count}"))
             );
+            let heading_short = format!("{}{details}", index + 1);
+            let heading = format!(
+                "{}   {}/{}{details}",
+                index + 1,
+                measure.meter.beats,
+                measure.meter.denominator
+            );
             measures.push(MeasureData {
                 start,
                 end,
                 beat_ticks: measure.meter.beat_ticks().unwrap_or(480),
                 heading,
+                heading_short,
+                meter_changed: index == 0 || song.measures[index - 1].meter != measure.meter,
+                beam_ticks: measure.meter.beat_ticks().unwrap_or(480)
+                    * if measure.meter.denominator >= 8
+                        && measure.meter.beats >= 6
+                        && measure.meter.beats.is_multiple_of(3)
+                    {
+                        3
+                    } else {
+                        1
+                    },
+                initial_tempo,
                 repeat_start: measure.repeat_start,
                 repeat_end: measure.repeat_end,
                 columns: columns
@@ -229,11 +314,27 @@ impl TabScore {
             });
         }
 
+        for (measure, attached) in measures.iter_mut().zip(attachments) {
+            let mut columns: BTreeMap<_, _> = std::mem::take(&mut measure.columns)
+                .into_iter()
+                .map(|column| (column.offset, column))
+                .collect();
+            for (offset, mut ornaments) in attached {
+                let column = columns.entry(offset).or_insert_with(|| ColumnData {
+                    offset,
+                    ..Default::default()
+                });
+                ornaments.sort_by_key(|event| event.notes[0].onset);
+                column.events.extend(ornaments);
+            }
+            measure.columns = columns.into_values().collect();
+        }
+
         let mut links: Vec<_> = pending
             .into_iter()
             .filter_map(|(start, pitch, source, id, mark)| {
                 let (end, next_pitch) = ticks.get(&id).copied()?;
-                (start < end).then_some(Link {
+                (start <= end).then_some(Link {
                     start,
                     end,
                     mark,
@@ -252,9 +353,6 @@ impl TabScore {
             descending: false,
         }));
         links.sort_by_key(|link| (link.start, link.end));
-        for measure in &mut measures {
-            recover_grace_rhythm(&mut measure.columns);
-        }
         Some(Self {
             strings,
             measures,
@@ -262,35 +360,6 @@ impl TabScore {
             note_count,
             unresolved,
         })
-    }
-}
-
-/// A timed grace can borrow part of a written beat. When joining its slot
-/// to the preceding event recovers a conventional rhythm, engrave that
-/// rhythm while retaining the actual playback timing in note tooltips.
-fn recover_grace_rhythm(columns: &mut [ColumnData]) {
-    let mut previous = HashMap::<u16, (usize, usize)>::new();
-    for index in 0..columns.len() {
-        let (before, current) = columns.split_at_mut(index);
-        let column = &current[0];
-        for (event_index, event) in column.events.iter().enumerate() {
-            if let Some((prior_column, prior_event)) =
-                previous.insert(event.voice, (index, event_index))
-                && event.grace_only()
-                && prior_column < index
-            {
-                let prior = &mut before[prior_column];
-                let beat = &mut prior.events[prior_event];
-                let combined = beat.duration + event.duration;
-                if !beat.grace_only()
-                    && prior.offset + beat.duration == column.offset
-                    && !Rhythm::from_ticks(beat.duration).exact
-                    && Rhythm::from_ticks(combined).exact
-                {
-                    beat.duration = combined;
-                }
-            }
-        }
     }
 }
 

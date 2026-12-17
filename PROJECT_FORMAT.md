@@ -47,7 +47,7 @@ The authoritative markings live in `song.json`. Each note can carry multiple mar
 | Marking | JSON form and parameters |
 | --- | --- |
 | Note-to-note techniques | `{"transition":{"technique":"legato_slide","target":"<note UUID>"}}`. Also supports `shift_slide`, `hammer_on`, and `pull_off`. |
-| Grace note | `{"grace_note":{"target":"<note UUID>"}}`. The marked note owns its timing, pitch, and optional fingering. The target is the principal note. |
+| Grace note | `{"grace_note":{"target":"<note UUID>","timing":{"on_beat":false,"borrowed_ticks":15}}}`. The marked note owns its sounding timing, pitch and optional fingering. The target is the principal note or the next ornament in a grace group. The `timing` object is optional. |
 | Slide entry and exit | `slide_in` or `slide_out` object with `direction` (`up` or `down`). |
 | String bends | `{"string_bend":{"kind":"bend","curve":[{"offset_ticks":0,"cents":0},{"offset_ticks":120,"cents":200}]}}`. Kinds are `bend`, `pre_bend`, and `release`. |
 | Whammy bar | `tremolo_bar` object with `kind` (`whammy` or `dive_bomb`) and `curve`. |
@@ -63,6 +63,7 @@ The authoritative markings live in `song.json`. Each note can carry multiple mar
 Track spans support `let_ring`, `palm_mute`, `measured_vibrato`, `tremolo_picking`, `tremolo_bar`, `amplitude_tremolo`, `sweep_picking`, `pick_scrape`, `rasgueado`, and `imported`.
 
 - Transition and grace targets must resolve to a later note in the same track and voice. The source must finish by the target onset. Links may cross measures. Same-string feasibility depends on the fingering and is left to the arrangement workflow.
+- Grace `timing.on_beat` identifies an ornament at the beginning of the principal's written beat. `borrowed_ticks` records the number of ticks taken from the principal for on-beat placement or from the preceding event for before-beat placement. It may be zero and cannot exceed the grace event duration. The fields let engraving recover written durations without changing playback. Older format 2 archives may omit the object and retain their existing playback data. In that case, engraving uses the link and only recovers adjacent durations when the conventional rhythm can be inferred. The archive version stays at 2.
 - Pitch points use integer cents and integer tick offsets relative to the marking's start. The first offset is zero, offsets then strictly increase, and the final point must fit within the note or span. Interpolation is linear, and the last value holds through the remainder.
 - String bends use 0–2,400 cents. A bend starts at zero and rises. A pre-bend starts above zero. A release starts above zero and ends below its starting value. Bar curves allow −4,800 to +4,800 cents and must change pitch. Dive bombs must dip below both their starting and nominal pitch.
 - Picking and trill subdivisions are positive and fit within their note or span. A trill interval is nonzero and its second pitch must be in range. Vibrato uses a positive period and a depth of 1–2,400 cents. Amplitude tremolo uses a positive period and a depth of 1–100 percent.

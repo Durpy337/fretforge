@@ -135,6 +135,7 @@ impl Viewport {
             techniques: display.techniques,
             source_effects: display.source_effects,
             rhythm: display.rhythm,
+            changes_only: display.changes_only,
             font_size,
             font_measurement,
             pixels_per_point: ui.ctx().pixels_per_point(),

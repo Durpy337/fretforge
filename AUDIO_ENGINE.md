@@ -78,3 +78,27 @@ Use the opt-in release renderer benchmark with `cargo test --release --test audi
 The Milestone 005 release benchmark used Copper Switchyard with Recorded GM, three tracks, metronome subdivisions, count-in, loop rest, and speed training. On Windows 10 and an Intel Core i9 desktop, 3,000 stereo f32 buffers of 256 frames at 48 kHz took **0.033 ms mean, 0.080 ms p95, and 0.138 ms maximum** CPU time against a 5.333 ms buffer duration. It recorded four loop wraps, PCM peak 0.230, and zero limited samples. The benchmark includes both playing and waiting buffers and excludes device scheduling and the UI.
 
 The separate WASAPI practice probe used the Logitech PRO X endpoint at 48 kHz, eight f32 channels and 480-frame callbacks. It saw a 31.8 ms estimated device delay, peak PCM 0.176, five completed loops, zero reported errors or xruns, and no active scheduled voices after Stop. The probe verified digital output and clock state. Human listening for loop seams and live preset-switch crackle remains pending.
+
+## Written grace-note engraving
+
+The `GraceNote` link and optional borrowing metadata inform the tablature's written positions. Synthesis uses native sounding onsets and durations. Scheduled attacks carry their originating note UUID for inspection. The synth and inspector evaluate the same modulation curves, so a grace bend uses the explicit pitch curve once. A tied continuation extends the original attack in playback order. Neither engraving nor the inspector adds a playback clock.
+
+## Short grace-note synthesis
+
+The recorded GM 30 preset has about 1.3 ms of volume-envelope delay and a roughly 1 ms nominal attack. Recorded sample content adds its own transient. At 152 BPM a 15-tick grace has a 12.34 ms gate at normal speed. The original PCM comparison showed a key 59 contribution before key 61, with the old generic velocity factor reducing velocity 95 to 72. This cost 4.8 dB in the pre-principal window across the tested speeds. With the factor removed, graces use their authored velocity and other explicit dynamic markings still apply. The existing softer attack on the destination of a hammer, pull-off, or legato slide is retained.
+
+Pitch curves on graces up to a sixty-fourth note use the existing eight-frame RustySynth block while the affected voice is active. The regular mixer quantum is 64 frames. At 48 kHz, the nominal curve update interval goes from 1.33 ms to 0.17 ms during those ornaments. A release uses the pitch at its exact score endpoint. Note boundaries still come from the sample clock, with up to seven buffered synthesis frames before a new command reaches generated audio. No instruments, envelopes, score durations, or following onsets changed.
+
+The original CC0 Short Ornament Study uses recorded programs 27 and 30. At 48 kHz the GM 30 hammer produced the following measurements with master gain 65%. The signal span is the first-to-last sample above −60 dBFS before the principal. It is a measurement threshold. The release can overlap the principal, and audibility depends on the listener and mix.
+
+| Speed | 15-tick gate | Signal span after correction | Before / after grace RMS |
+| --- | ---: | ---: | ---: |
+| 25% | 49.33 ms | 47.81 ms | −38.96 / −34.14 dBFS |
+| 50% | 24.67 ms | 23.19 ms | −43.14 / −38.32 dBFS |
+| 75% | 16.44 ms | 14.85 ms | −47.60 / −42.78 dBFS |
+| 100% | 12.33 ms | 10.77 ms | −49.95 / −45.14 dBFS |
+| 200% | 6.17 ms | 4.58 ms | −51.06 / −46.25 dBFS |
+
+The corrected hammer waveform matches the picked key-59 control before the principal. A local autocorrelation check measured roughly 247.4 Hz in the 25% reference, compared with 246.9 Hz for MIDI 59. At 100%, the corrected GM 30 bend and slide waveforms correlated at 0.999 and 0.998 with the reference warped by the intended trajectory. The no-grace control had zero PCM in the same pre-principal window. The new tests cover 44.1, 48, and 96 kHz, varied callback sizes, pitch trajectories, repeat expansion, seeking, looping, and a speed change during a grace.
+
+Run `cargo run --locked --example inspect_grace_audio -- target/grace-audio/corrected` to generate the original phrase and report at 25%, 50%, 75%, 100%, and 200%. The output includes WAVs with and without grace and the measured RMS, signal span and pitch-fit correlations. This experiment covers isolated recorded patches. The 12 ms grace remains brief in a full mix. Human listening to the corrected playback is pending.

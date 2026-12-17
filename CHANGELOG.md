@@ -67,3 +67,17 @@
 - Bounded outgoing links to the next contiguous beat in the same voice, retained standalone entry and exit flags, and kept tie targets separate.
 - Replaced ambiguous source-effect question marks with optional FX indicators and location-aware diagnostics.
 - Added a local import inspection example and encoded regression fixtures.
+
+### Milestone 006-A.3
+
+- Grouped smaller grace notes with their principal fret numbers, including when a grace sounds on the other side of a barline. Grace notes remain individually clickable at their audible onsets.
+- Display explicit grace bends, slides and legato transitions using a single marking per source effect. Added parenthesized cross-bar tie continuations and kept separate effects visible.
+- Recovered written durations for newly imported graces, improved beaming in compound meters, and added an optional change-only tempo and meter display.
+- Added importer fidelity standards, a voice filter and joined source, engraving and playback data to the local inspector, and original grace regression fixtures.
+- Preserved authored grace-note velocity and increased the pitch update cadence for short ornament bends and slides. Added an offline WAV comparison with a no-grace control.
+
+### Milestone 006-B.1
+
+- Added GP6 GPX import through the existing native picker, with bounded BCFS and BCFZ decoding and a GPIF reference adapter.
+- Preserved GPIF track and voice order, tuning, rhythmic timing, ties, supported grace notes and guitar techniques. Added diagnostics for substitutions, unsupported timing and embedded files.
+- Extended the local inspector with GPIF object IDs and added original encoded GPX, tablature geometry and offline synthesis regression tests.

@@ -138,7 +138,6 @@ impl Attributes {
             A::GhostNote => self.velocity_gain *= 0.57,
             A::Staccato => self.shorten = self.shorten.min(0.50),
             A::Accent => self.velocity_gain *= 1.28,
-            A::GraceNote { .. } => self.velocity_gain *= 0.76,
             A::LetRing => self.let_ring = true,
             A::Harmonic { .. } | A::HarmonicTechnique { .. } => {
                 self.harmonic = true;

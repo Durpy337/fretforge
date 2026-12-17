@@ -18,6 +18,8 @@ Expose guitar and bass performance markings as shared musical data for notation,
 
 Use an independent adapter per provider, with local files and direct file URLs alongside potential Songsterr, Ultimate Guitar, GTPTabs, GuitarProTabs, and community repository adapters. Use permitted access and respect authentication and paid access restrictions. Support Guitar Pro formats including GP5 and GPX, MIDI, and MusicXML where practical. Core operation must remain independent of providers.
 
+All score adapters follow [IMPORT_FIDELITY.md](IMPORT_FIDELITY.md) for source semantics, diagnostics and event-level verification. Provider access and source-format conversion are separate responsibilities.
+
 The provisional .ffsong format is a versioned, documented ZIP container with structured JSON and optional authorized assets. Preserve musical content, metadata, tracks, contributor attribution, licensing, mixer settings, tunings, alternative arrangements, recording references, and synchronization markers. Design for portable peer-to-peer sharing. Apply size limits, reject unsafe paths, validate schemas, and never execute project content.
 
 ## Practice and sound
@@ -97,7 +99,7 @@ Practice shortcuts yield to text and numeric editors and project dialogs.
 
 ## Guitar Pro import foundation
 
-Import Song accepts local GP3, GP4, and GP5 scores and creates a validated unsaved project. The compatibility report summarizes the original instruments, conversion warnings, and score counts. Practice and audio use the normal native project pipeline. See [IMPORTERS.md](IMPORTERS.md) for the supported subset and conversion rules.
+Import Song accepts local GP3, GP4, GP5, and GP6 GPX scores and creates a validated unsaved project. GP6 resolves GPIF master bars, tracks, voices, beats, rhythms, and notes by their source references. The compatibility report summarizes the container, original instruments, conversion warnings, and score counts. Practice and audio use the normal native project pipeline. See [IMPORTERS.md](IMPORTERS.md) for the supported subset and conversion rules.
 
 ## Note-anchored engraving and horizontal following
 
@@ -108,3 +110,5 @@ Horizontal following projects the current fractional playback tick through cache
 ## Legacy grace and source-effect display
 
 Supported embedded Guitar Pro grace notes become small timed fret glyphs linked to their principal notes. Native ties remain distinct from hammer and pull links. Unsupported source effects use an **FX** label with original parameters, the conversion reason, and note location in the tooltip. Display preferences can hide FX independently. A pitch preceded by a question mark on the unresolved-note lane indicates missing fingering.
+
+The written tablature derives grace ownership from principal note IDs. It gives graces compact, individually selectable glyphs at 65% scale immediately before the principal, including across sounding barlines. Note clicks still seek to the sounding onset. A cross-bar tie continuation uses a parenthesized fret and a tie arc. Its tooltip identifies the sustain. Written durations drive rhythmic glyphs and voice-specific beams, including compound-meter pulses. A local display setting shows tempo and meter only at changes and system starts. The renderer draws its own quarter-note tempo symbol.

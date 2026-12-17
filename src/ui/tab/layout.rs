@@ -1,12 +1,12 @@
 //! Measured score geometry and tick-to-screen interpolation. This module does no painting.
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
     ops::Range,
 };
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
-use fretforge::music::Tick;
+use fretforge::{engraving::Rhythm, music::Tick};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -37,6 +37,7 @@ pub(super) struct Options {
     pub mode: Mode,
     pub techniques: Techniques,
     pub source_effects: bool,
+    pub changes_only: bool,
     pub rhythm: bool,
     pub font_size: f32,
     pub font_measurement: Vec2,
@@ -82,6 +83,8 @@ pub(super) struct Glyph {
     pub grace: bool,
 }
 
+pub(super) const GRACE_SCALE: f32 = 0.65;
+
 pub(super) struct MarkGeometry {
     pub rect: Rect,
     pub event: usize,
@@ -90,49 +93,12 @@ pub(super) struct MarkGeometry {
     pub anchored: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Rhythm {
-    pub stem: bool,
-    pub flags: u8,
-    pub dots: u8,
-    pub exact: bool,
-}
-
-impl Rhythm {
-    pub fn from_ticks(ticks: u32) -> Self {
-        for (index, base) in [1920, 960, 480, 240, 120, 60, 30, 15]
-            .into_iter()
-            .enumerate()
-        {
-            for (duration, dots) in [
-                (Some(base), 0),
-                ((base % 2 == 0).then_some(base * 3 / 2), 1),
-                ((base % 4 == 0).then_some(base * 7 / 4), 2),
-            ] {
-                if duration == Some(ticks) {
-                    return Self {
-                        stem: index != 0,
-                        flags: index.saturating_sub(2) as u8,
-                        dots,
-                        exact: true,
-                    };
-                }
-            }
-        }
-        Self {
-            stem: true,
-            flags: 0,
-            dots: 0,
-            exact: false,
-        }
-    }
-}
-
 pub(super) struct RhythmGeometry {
     pub lane: usize,
     pub event: usize,
     pub notation: Rhythm,
     pub beam_flags: u8,
+    pub hook: f32,
 }
 
 pub(super) struct Column {
@@ -201,6 +167,7 @@ pub(super) struct LinkGeometry {
     pub prefix_end: Tick,
     /// Glyph bounds in score coordinates, relative vertically to each staff.
     pub endpoints: Option<(Rect, Rect)>,
+    pub below: bool,
 }
 
 pub(super) struct Layout {
@@ -235,7 +202,7 @@ impl Layout {
             .iter()
             .map(|measure| engrave(measure, staff_height, options, metrics, &width, &linked))
             .collect();
-        let (links, lane_count) = link_lanes(score, &measures, options, metrics, &width);
+        let links = link_lanes(score, &measures, options, metrics, &width);
         let mut systems = Vec::new();
         let mut start = 0;
         let mut top = 0.0;
@@ -259,12 +226,24 @@ impl Layout {
                 voices = voices.max(measure.voices);
                 end += 1;
             }
-            let link_y = 51.0 * metrics.unit;
+            let system_start = score.measures[start].start;
+            let system_end = score.measures[end - 1].end;
+            let first_link = links.partition_point(|link| link.prefix_end < system_start);
+            let lane_count = links[first_link..]
+                .iter()
+                .take_while(|link| score.links[link.index].start < system_end)
+                .filter(|link| {
+                    link.endpoints.is_none() && score.links[link.index].end >= system_start
+                })
+                .map(|link| link.lane + 1)
+                .max()
+                .unwrap_or(0);
+            let link_y = 44.0 * metrics.unit;
             let staff =
                 link_y + ((lane_count + marks) as f32 * metrics.mark_step) + 10.0 * metrics.unit;
             let rhythm =
-                staff + staff_height + unresolved as f32 * metrics.gap + 21.0 * metrics.unit;
-            let height = rhythm + voices as f32 * metrics.rhythm_step + 12.0 * metrics.unit;
+                staff + staff_height + unresolved as f32 * metrics.gap + 18.0 * metrics.unit;
+            let height = rhythm + voices as f32 * metrics.rhythm_step + 9.0 * metrics.unit;
             widest = widest.max(right);
             systems.push(System {
                 range: start..end,
@@ -382,6 +361,7 @@ fn engrave(
     let mut max_unresolved = 0;
     for column in &measure.columns {
         let (mut glyphs, mut marks, mut rhythm) = (Vec::new(), Vec::new(), Vec::new());
+        let mut glyph_marks = Vec::new();
         let mut half = 9.0 * m.unit;
         let mut mark_row = 0;
         let mut unresolved = 0;
@@ -398,6 +378,7 @@ fn engrave(
                     event: event_index,
                     notation,
                     beam_flags: 0,
+                    hook: 0.0,
                 });
                 let label_width = if notation.exact {
                     notation.dots as f32 * 4.0 * m.unit
@@ -407,16 +388,16 @@ fn engrave(
                 half = half.max(label_width + 9.0 * m.unit);
             }
             for (note_index, note) in event.notes.iter().enumerate() {
-                has_link |= linked.contains(&note.id);
+                has_link |= !note.grace && linked.contains(&note.id);
                 let stylized = options.techniques == Techniques::Full;
                 let text = if stylized {
                     &note.label
                 } else {
                     note.normal_fret.as_ref().unwrap_or(&note.label)
                 };
-                let grace = stylized && note.grace;
+                let grace = note.grace;
                 let font = if grace {
-                    m.fret_font * 0.8
+                    m.fret_font * GRACE_SCALE
                 } else {
                     m.fret_font
                 };
@@ -433,14 +414,20 @@ fn engrave(
                     },
                     |row| row as f32 * m.gap,
                 );
-                let rect = Rect::from_center_size(pos2(0.0, y), vec2(w, m.gap * 0.85));
-                half = half.max(rect.width() * 0.5);
+                let rect = Rect::from_center_size(
+                    pos2(0.0, y),
+                    vec2(w, m.gap * if grace { 0.65 } else { 0.85 }),
+                );
+                if !grace {
+                    half = half.max(rect.width() * 0.5);
+                }
                 glyphs.push(Glyph {
                     rect,
                     event: event_index,
                     note: note_index,
                     grace,
                 });
+                let marks_start = marks.len();
                 if options.techniques != Techniques::Hidden {
                     let mut left = rect.left() - 2.0 * m.unit;
                     let mut right = rect.right() + 2.0 * m.unit;
@@ -480,9 +467,11 @@ fn engrave(
                             mark_row += 1;
                             Rect::from_center_size(pos2(0.0, y), vec2(w, m.mark_step))
                         };
-                        half = half
-                            .max(mark_rect.left().abs())
-                            .max(mark_rect.right().abs());
+                        if !grace {
+                            half = half
+                                .max(mark_rect.left().abs())
+                                .max(mark_rect.right().abs());
+                        }
                         marks.push(MarkGeometry {
                             rect: mark_rect,
                             event: event_index,
@@ -492,13 +481,63 @@ fn engrave(
                         });
                     }
                 }
+                glyph_marks.push(marks_start..marks.len());
             }
         }
-        if let Some(tempo) = column.tempo {
+        let mut left_half = half;
+        let mut slots = BTreeMap::<Tick, Vec<usize>>::new();
+        for (index, glyph) in glyphs.iter().enumerate().filter(|(_, glyph)| glyph.grace) {
+            let note = &column.events[glyph.event].notes[glyph.note];
+            slots.entry(note.onset).or_default().push(index);
+        }
+        if !slots.is_empty() {
+            let mut right = glyphs
+                .iter()
+                .filter(|g| !g.grace)
+                .map(|g| g.rect.left())
+                .fold(-4.0 * m.unit, f32::min);
+            for mark in &marks {
+                if !column.events[mark.event].notes[mark.note].grace && mark.anchored {
+                    right = right.min(mark.rect.left());
+                }
+            }
+            for indices in slots.values().rev() {
+                let mut left_extent = 0.0_f32;
+                let mut right_extent = 0.0_f32;
+                let mut gap = 3.0_f32;
+                for &i in indices {
+                    let glyph = &glyphs[i];
+                    left_extent = left_extent.max(-glyph.rect.left());
+                    right_extent = right_extent.max(glyph.rect.right());
+                    let note = &column.events[glyph.event].notes[glyph.note];
+                    if linked.contains(&note.id) && options.techniques != Techniques::Hidden {
+                        gap = 9.0;
+                    }
+                    for mark in &marks[glyph_marks[i].clone()] {
+                        left_extent = left_extent.max(-mark.rect.left());
+                        right_extent = right_extent.max(mark.rect.right());
+                    }
+                }
+                let dx = right - right_extent - gap * m.unit;
+                for &i in indices {
+                    let glyph = &mut glyphs[i];
+                    glyph.rect = glyph.rect.translate(vec2(dx, 0.0));
+                    for mark in &mut marks[glyph_marks[i].clone()] {
+                        mark.rect = mark.rect.translate(vec2(dx, 0.0));
+                    }
+                }
+                right = dx - left_extent;
+            }
+            left_half = left_half.max(-right);
+        }
+        if let Some(tempo) = column
+            .tempo
+            .filter(|_| !options.changes_only || column.tempo_changed)
+        {
             half = half.max(width(&tempo_text(tempo), m.text_font) * 0.5 + 3.0 * m.unit);
         }
         let rhythmic = ((column.offset - previous_offset) as f32 / 480.0).sqrt() * 34.0 * m.unit;
-        let x = (previous_end + half + 5.0 * m.unit).max(previous_x + rhythmic);
+        let x = (previous_end + left_half.max(half) + 5.0 * m.unit).max(previous_x + rhythmic);
         previous_end = x + half + if has_link { 8.0 * m.unit } else { 0.0 };
         previous_x = x;
         previous_offset = column.offset;
@@ -524,7 +563,7 @@ fn engrave(
         .max(width(&measure.heading, m.text_font) + 20.0 * m.unit)
         .max(90.0 * m.unit);
     let beams = if options.rhythm {
-        beams(measure, &mut columns)
+        beams(measure, &mut columns, m.unit)
     } else {
         Vec::new()
     };
@@ -550,7 +589,7 @@ fn engrave(
     }
 }
 
-fn beams(data: &MeasureData, columns: &mut [Column]) -> Vec<Beam> {
+fn beams(data: &MeasureData, columns: &mut [Column], unit: f32) -> Vec<Beam> {
     let mut result = Vec::new();
     let mut previous = HashMap::new();
     for index in 0..columns.len() {
@@ -568,7 +607,7 @@ fn beams(data: &MeasureData, columns: &mut [Column]) -> Vec<Beam> {
             let prior: &mut Column = &mut before[prior_index];
             let prior_geom = &mut prior.rhythm[prior_rhythm];
             let prior_event = &data.columns[prior_index].events[prior_geom.event];
-            let beat = Tick::from(data.beat_ticks);
+            let beat = Tick::from(data.beam_ticks);
             if !prior_event.notes.is_empty()
                 && prior.tick + Tick::from(prior_event.duration) == col.tick
                 && (prior.tick - data.start) / beat == (col.tick - data.start) / beat
@@ -584,6 +623,11 @@ fn beams(data: &MeasureData, columns: &mut [Column]) -> Vec<Beam> {
                 }
                 prior_geom.beam_flags = prior_geom.beam_flags.max(flags);
                 rhythm.beam_flags = rhythm.beam_flags.max(flags);
+                let hook = ((col.x - prior.x) * 0.38).min(7.0 * unit);
+                if prior_geom.hook == 0.0 {
+                    prior_geom.hook = hook;
+                }
+                rhythm.hook = -hook;
             }
         }
     }
@@ -612,13 +656,19 @@ fn link_lanes(
     options: Options,
     m: Metrics,
     width: &impl Fn(&str, f32) -> f32,
-) -> (Vec<LinkGeometry>, usize) {
+) -> Vec<LinkGeometry> {
     let mut positions = HashMap::new();
     for (measure, source) in measures.iter().zip(&score.measures) {
         for (column, data) in measure.columns.iter().zip(&source.columns) {
             for glyph in &column.glyphs {
                 let note = &data.events[glyph.event].notes[glyph.note];
-                positions.insert(note.id, glyph.rect.translate(vec2(column.x, 0.0)));
+                positions.insert(
+                    note.id,
+                    (
+                        glyph.rect.translate(vec2(column.x, 0.0)),
+                        note.marks.iter().any(|mark| mark.symbol.is_bend()),
+                    ),
+                );
             }
         }
     }
@@ -634,9 +684,12 @@ fn link_lanes(
         if options.techniques == Techniques::Hidden && link.mark.symbol != Symbol::Tie {
             continue;
         }
-        let endpoints = link
+        let position_pair = link
             .endpoints
             .and_then(|(a, b)| Some((*positions.get(&a)?, *positions.get(&b)?)));
+        let endpoints = position_pair.map(|((a, _), (b, _))| (a, b));
+        let below = matches!(link.mark.symbol, Symbol::Hammer | Symbol::Pull)
+            && position_pair.is_some_and(|((_, bend), _)| bend);
         while let Some(&Reverse((end, lane))) = active.peek() {
             if end >= link.start {
                 break;
@@ -665,9 +718,10 @@ fn link_lanes(
             prefix_end,
             label_width: mark_width(&link.mark, options, m, width),
             endpoints,
+            below,
         });
     }
-    (links, lanes)
+    links
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -714,7 +768,7 @@ impl Layout {
                 let data = &score.measures[index].columns[column].events[g.event].notes[g.note];
                 return Some(Hit::Note {
                     id: data.id,
-                    tick: col.tick,
+                    tick: data.onset,
                     measure: index,
                     column,
                     glyph,

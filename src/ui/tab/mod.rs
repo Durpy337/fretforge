@@ -28,6 +28,7 @@ pub(super) struct Display {
     techniques: Techniques,
     source_effects: bool,
     rhythm: bool,
+    changes_only: bool,
     cursor: [u8; 3],
     thickness: f32,
     highlight_measure: bool,
@@ -46,6 +47,7 @@ impl Default for Display {
             techniques: Techniques::Full,
             source_effects: true,
             rhythm: true,
+            changes_only: false,
             cursor: [56, 184, 113],
             thickness: 2.4,
             highlight_measure: true,
@@ -379,6 +381,8 @@ fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport) {
         ui.selectable_value(&mut display.techniques, Techniques::Hidden, "Hidden");
         ui.separator();
         ui.checkbox(&mut display.rhythm, "Rhythm notation");
+        ui.checkbox(&mut display.changes_only, "Tempo and meter at changes")
+            .on_hover_text("Hide repeated tempo and meter labels. Wrapped systems retain their starting context.");
         ui.checkbox(&mut display.source_effects, "Unmapped source effects")
             .on_hover_text("Show FX indicators for source effects retained in the score.");
         ui.checkbox(&mut display.high_contrast, "High-contrast notation");

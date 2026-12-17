@@ -1292,6 +1292,7 @@ dependencies = [
  "cpal",
  "eframe",
  "guitarpro",
+ "quick-xml 0.42.0",
  "rfd",
  "rtrb",
  "rustysynth",

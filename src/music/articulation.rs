@@ -79,6 +79,14 @@ pub struct ImportedArticulation {
     pub payload: serde_json::Value,
 }
 
+/// Describes how a grace event occupies a portion of a written beat.
+/// Playback uses the timed events regardless of this engraving information.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraceTiming {
+    pub on_beat: bool,
+    pub borrowed_ticks: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Articulation {
@@ -141,6 +149,9 @@ pub enum Articulation {
     /// The marked, timed note is the grace note. The target is the principal note.
     GraceNote {
         target: Uuid,
+        /// Optional written timing recovered from the source ornament.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timing: Option<GraceTiming>,
     },
     PickStroke {
         direction: Direction,

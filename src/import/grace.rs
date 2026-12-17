@@ -107,8 +107,9 @@ fn place(
         .as_ref()
         .and_then(|tuning| tuning.pitch_at(fingering).ok())
         .ok_or("The grace fret is outside the instrument range.")?;
+    // The legacy reader has already converted the encoded byte to a whole-note denominator.
     let length = match effect.duration {
-        1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 => 1920 / u32::from(effect.duration),
+        1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 => TICKS_PER_QUARTER * 4 / u32::from(effect.duration),
         _ => return Err("The grace duration is unsupported."),
     };
     let onset = starts[event.measure as usize] + Tick::from(event.offset_ticks);
@@ -144,7 +145,23 @@ fn place(
     let voice = event.voice;
     let target_id = target.id;
     let interval = i32::from(target.pitch.0) - i32::from(pitch.0);
-    let mut articulations = vec![Articulation::GraceNote { target: target_id }];
+    let borrowed_ticks = trim.map_or(0, |index| {
+        if effect.is_on_beat {
+            length
+        } else {
+            let previous = &track.events[index];
+            let end = starts[previous.measure as usize]
+                + Tick::from(previous.offset_ticks + previous.duration_ticks);
+            (end - position) as u32
+        }
+    });
+    let mut articulations = vec![Articulation::GraceNote {
+        target: target_id,
+        timing: Some(GraceTiming {
+            on_beat: effect.is_on_beat,
+            borrowed_ticks,
+        }),
+    }];
     if effect.is_dead {
         articulations.push(Articulation::DeadNote);
     }

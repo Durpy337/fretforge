@@ -5,7 +5,7 @@ mod instrument;
 mod validation;
 
 pub use articulation::{
-    Articulation, ArticulationSpan, BarKind, BendKind, Direction, HarmonicKind,
+    Articulation, ArticulationSpan, BarKind, BendKind, Direction, GraceTiming, HarmonicKind,
     ImportedArticulation, PitchCurve, PitchPoint, SpanTechnique, TransitionTechnique, VibratoSpec,
     VibratoWidth,
 };

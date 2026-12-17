@@ -257,6 +257,18 @@ impl eframe::App for FretForge {
                         report.measures,
                         report.notes
                     ));
+                    if let Some(container) = report.container {
+                        ui.label(format!(
+                            "Guitar Pro 6 · {container:?} · {} voices · {} rests",
+                            report.voices, report.rests
+                        ));
+                        if let Some(version) = &report.version {
+                            ui.small(format!("GPIF version or revision {version}"));
+                        }
+                        if report.skipped_files != 0 {
+                            ui.small(format!("{} embedded files skipped", report.skipped_files));
+                        }
+                    }
                     egui::ScrollArea::vertical()
                         .max_height(360.0)
                         .show(ui, |ui| {

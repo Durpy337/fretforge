@@ -1,5 +1,6 @@
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 use fretforge::{
+    engraving::Rhythm,
     music::{
         Articulation, Event, EventKind, Fingering, InstrumentPreset, Note, Pitch, Song, Track,
         Tuning,
@@ -10,7 +11,7 @@ use fretforge::{
 use uuid::Uuid;
 
 use super::{
-    layout::{Hit, Layout, Mode, Options, Rhythm, Techniques, zoom},
+    layout::{Hit, Layout, Mode, Options, Techniques, zoom},
     paint::Scene,
     score::TabScore,
     viewport::{Cache, follow_goal},
@@ -30,6 +31,7 @@ fn options(width: f32, mode: Mode) -> Options {
         techniques: Techniques::Full,
         source_effects: true,
         rhythm: true,
+        changes_only: false,
         font_size: 15.0,
         font_measurement: vec2(142.0, 16.0),
         pixels_per_point: 1.0,
@@ -649,6 +651,293 @@ fn measure_horizontal_tab_updates() -> TestResult {
 #[path = "../../../tests/fixtures/import_repair.rs"]
 mod import_repair;
 
+#[path = "../../../tests/fixtures/gpx.rs"]
+mod gpx_study;
+
+#[test]
+fn gpx_grace_chords_and_tie_use_native_tablature_geometry() -> TestResult {
+    use super::symbols::Symbol;
+    let bytes = gpx_study::bcfz_literals(&gpx_study::bcfs(&gpx_study::study()));
+    let imported = fretforge::import::import(&bytes, Some("harbor.gpx"))?;
+    let song = &imported.project.song;
+    let score = TabScore::new(song, &song.tracks[0], &Timeline::new(song)).ok_or("tab score")?;
+    for mode in [Mode::Horizontal, Mode::Wrapped] {
+        let layout = Layout::new(&score, options(390.0, mode), measure_text);
+        let measure = &layout.measures[0];
+        let col = measure
+            .columns
+            .iter()
+            .find(|column| column.tick == 480)
+            .ok_or("written principal")?;
+        let grace = col
+            .glyphs
+            .iter()
+            .find(|g| g.grace)
+            .ok_or("grace geometry")?;
+        let principal = col
+            .glyphs
+            .iter()
+            .find(|g| !g.grace)
+            .ok_or("principal geometry")?;
+        assert!(
+            grace.rect.right() < principal.rect.left()
+                && grace.rect.height() < principal.rect.height()
+        );
+        assert!((grace.rect.center().y - principal.rect.center().y).abs() < f32::EPSILON);
+        assert!(
+            layout
+                .links
+                .iter()
+                .any(|g| score.links[g.index].mark.symbol == Symbol::Tie && g.endpoints.is_some())
+        );
+    }
+    assert!(TabScore::new(song, &song.tracks[4], &Timeline::new(song)).is_none());
+    assert!(TabScore::new(song, &song.tracks[5], &Timeline::new(song)).is_none());
+    Ok(())
+}
+
+#[test]
+fn encoded_graces_keep_written_columns_and_explicit_marks_in_both_layouts() -> TestResult {
+    use super::symbols::Symbol;
+    let project = fretforge::import::import(&import_repair::grace_study()?, None)?.project;
+    let song = &project.song;
+    let score = TabScore::new(song, &song.tracks[0], &Timeline::new(song)).ok_or("tab score")?;
+    assert_eq!(
+        score.measures[0].columns.last().unwrap().events[0].duration,
+        240
+    );
+    for mode in [Mode::Wrapped, Mode::Horizontal] {
+        let config = Options {
+            changes_only: true,
+            ..options(240.0, mode)
+        };
+        let layout = Layout::new(&score, config, measure_text);
+        let m = &layout.measures[1];
+        if mode == Mode::Wrapped {
+            assert_ne!(m.system, layout.measures[0].system);
+        }
+        for (offset, audio_offset, expected_mark) in [
+            (0, 1905, Symbol::Bend),
+            (480, 2400, Symbol::LegatoSlide),
+            (1200, 3120, Symbol::Pull),
+        ] {
+            let index = score.measures[1]
+                .columns
+                .iter()
+                .position(|c| c.offset == offset)
+                .unwrap();
+            let col = &m.columns[index];
+            assert_eq!(col.tick, 1920 + u64::from(offset));
+            let grace = col.glyphs.iter().find(|g| g.grace).unwrap();
+            let principal = col.glyphs.iter().find(|g| !g.grace).unwrap();
+            assert_eq!(col.rhythm.len(), 1);
+            let written = &score.measures[1].columns[index].events[principal.event];
+            assert_eq!(written.duration, 240);
+            assert_eq!(principal.rect.center().y, grace.rect.center().y);
+            assert!(col.x + grace.rect.left() > 0.0);
+            assert!(grace.rect.right() < principal.rect.left());
+            assert!(grace.rect.height() < principal.rect.height());
+            let system = &layout.systems[m.system];
+            let point = pos2(
+                m.x + col.x + grace.rect.center().x,
+                system.top + system.staff + grace.rect.center().y,
+            );
+            assert!(
+                matches!(layout.hit(&score, point), Some(Hit::Note { tick, measure: 1, .. }) if tick == audio_offset)
+            );
+            let data = &score.measures[1].columns[index].events[grace.event].notes[grace.note];
+            let links: Vec<_> = score
+                .links
+                .iter()
+                .filter(|l| l.endpoints.is_some_and(|(source, _)| source == data.id))
+                .collect();
+            if expected_mark == Symbol::Bend {
+                assert!(links.is_empty());
+                assert_eq!(data.marks[0].symbol, Symbol::Bend);
+                assert!(data.description.contains("written measure 2"));
+                assert!(data.description.contains("Playback onset: measure 1"));
+                assert!(col.marks[0].rect.right() < principal.rect.left());
+            } else {
+                assert_eq!(links.len(), 1);
+                assert_eq!(links[0].mark.symbol, expected_mark);
+            }
+        }
+        let tied = &score.measures[2].columns[0].events[0].notes[0];
+        assert_eq!(tied.label, "(9)");
+        assert!(tied.description.contains("no new attack"));
+    }
+    Ok(())
+}
+
+#[test]
+fn native_grace_chains_and_chords_share_one_written_column() -> TestResult {
+    use fretforge::music::{BendKind, PitchCurve, PitchPoint, TransitionTechnique};
+    let tuning = InstrumentPreset::Guitar7.tuning(false);
+    let (mut song, mut track) = fixture(tuning.clone())?;
+    song.measures.push(song.measures[0].clone());
+    let note = |string, fret| -> Result<Note, fretforge::music::TuningError> {
+        let fingering = Fingering { string, fret };
+        Ok(Note {
+            id: Uuid::new_v4(),
+            pitch: tuning.pitch_at(fingering)?,
+            fingering: Some(fingering),
+            velocity: 90,
+            tie_to: None,
+            articulations: Vec::new(),
+        })
+    };
+    let main = note(3, 14)?;
+    let chord = note(4, 14)?;
+    let other_voice = note(2, 9)?;
+    let mut late = note(3, 12)?;
+    let mut other = note(4, 12)?;
+    let mut early = note(3, 10)?;
+    early.articulations.push(Articulation::GraceNote {
+        target: late.id,
+        timing: None,
+    });
+    early.articulations.push(Articulation::Transition {
+        technique: TransitionTechnique::HammerOn,
+        target: late.id,
+    });
+    early.articulations.push(Articulation::StringBend {
+        kind: BendKind::Bend,
+        curve: PitchCurve(vec![
+            PitchPoint {
+                offset_ticks: 0,
+                cents: 0,
+            },
+            PitchPoint {
+                offset_ticks: 15,
+                cents: 100,
+            },
+        ]),
+    });
+    for (grace, principal) in [(&mut late, &main), (&mut other, &chord)] {
+        grace.articulations.push(Articulation::GraceNote {
+            target: principal.id,
+            timing: None,
+        });
+    }
+    let early_id = early.id;
+    track.events = vec![
+        Event {
+            measure: 0,
+            voice: 0,
+            offset_ticks: 1890,
+            duration_ticks: 15,
+            kind: EventKind::Chord(vec![early]),
+        },
+        Event {
+            measure: 0,
+            voice: 0,
+            offset_ticks: 1905,
+            duration_ticks: 15,
+            kind: EventKind::Chord(vec![late, other]),
+        },
+        Event {
+            measure: 1,
+            voice: 0,
+            offset_ticks: 0,
+            duration_ticks: 240,
+            kind: EventKind::Chord(vec![main, chord]),
+        },
+        Event {
+            measure: 1,
+            voice: 1,
+            offset_ticks: 0,
+            duration_ticks: 240,
+            kind: EventKind::Chord(vec![other_voice]),
+        },
+    ];
+    song.tracks.push(track);
+    song.validate()?;
+    let score = TabScore::new(&song, &song.tracks[0], &Timeline::new(&song)).ok_or("tab score")?;
+    let layout = Layout::new(&score, options(250.0, Mode::Wrapped), measure_text);
+    let col = &layout.measures[1].columns[0];
+    let mut graces: Vec<_> = col.glyphs.iter().filter(|g| g.grace).collect();
+    graces.sort_by(|a, b| a.rect.center().x.total_cmp(&b.rect.center().x));
+    let main: Vec<_> = col.glyphs.iter().filter(|g| !g.grace).collect();
+    assert_eq!(graces.len(), 3);
+    assert_eq!(main.len(), 3);
+    assert!(graces[0].rect.right() < graces[1].rect.left());
+    assert_eq!(graces[1].rect.center().x, graces[2].rect.center().x);
+    assert_ne!(graces[1].rect.center().y, graces[2].rect.center().y);
+    assert_eq!(main[0].rect.center().x, main[1].rect.center().x);
+    assert_eq!(main[1].rect.center().x, main[2].rect.center().x);
+    assert_eq!(
+        col.rhythm.iter().map(|r| r.lane).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let bend_arc = layout
+        .links
+        .iter()
+        .find(|g| {
+            score.links[g.index]
+                .endpoints
+                .is_some_and(|(source, _)| source == early_id)
+        })
+        .unwrap();
+    assert!(bend_arc.below && bend_arc.endpoints.is_some());
+    Ok(())
+}
+
+#[test]
+fn compound_beams_keep_voices_and_pulse_boundaries_separate() -> TestResult {
+    use fretforge::music::Meter;
+    let (mut song, mut track) = fixture(InstrumentPreset::Guitar6.tuning(false))?;
+    song.measures[0].meter = Meter {
+        beats: 6,
+        denominator: 8,
+    };
+    let template = track.events.pop().unwrap();
+    track.events = [
+        (0, 240),
+        (240, 240),
+        (480, 240),
+        (720, 240),
+        (960, 120),
+        (1080, 120),
+    ]
+    .into_iter()
+    .map(|(offset_ticks, duration_ticks)| Event {
+        offset_ticks,
+        duration_ticks,
+        ..template.clone()
+    })
+    .collect();
+    let score = TabScore::new(&song, &track, &Timeline::new(&song)).ok_or("tab score")?;
+    let layout = Layout::new(&score, options(850.0, Mode::Wrapped), measure_text);
+    let m = &layout.measures[0];
+    assert_eq!(
+        m.beams
+            .iter()
+            .map(|b| (b.left, b.right, b.level))
+            .collect::<Vec<_>>(),
+        [(0, 1, 0), (1, 2, 0), (3, 4, 0), (4, 5, 0), (4, 5, 1)].map(|(a, b, level)| (
+            m.columns[a].x,
+            m.columns[b].x,
+            level
+        ))
+    );
+    for (duration, flags) in [
+        (1920, 0),
+        (960, 0),
+        (480, 0),
+        (240, 1),
+        (120, 2),
+        (60, 3),
+        (30, 4),
+        (15, 5),
+    ] {
+        let rhythm = Rhythm::from_ticks(duration);
+        assert_eq!(rhythm.flags, flags);
+        assert_eq!(rhythm.stem, duration != 1920);
+        assert!(rhythm.exact);
+    }
+    Ok(())
+}
+
 #[test]
 fn repaired_import_draws_one_grace_connection_and_can_hide_only_fx() -> TestResult {
     use super::symbols::Symbol;
@@ -689,9 +978,19 @@ fn repaired_import_draws_one_grace_connection_and_can_hide_only_fx() -> TestResu
         let g = layout.measures[1]
             .columns
             .iter()
-            .find(|column| column.tick == score.measures[1].start + 465)
+            .find(|column| column.tick == score.measures[1].start + 480)
             .ok_or("grace geometry")?;
-        assert!(g.glyphs[0].grace);
+        let grace = g
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.grace)
+            .ok_or("grace glyph")?;
+        let principal = g
+            .glyphs
+            .iter()
+            .find(|glyph| !glyph.grace)
+            .ok_or("principal glyph")?;
+        assert!(grace.rect.right() < principal.rect.left());
         let grace_links: Vec<_> = score
             .links
             .iter()
@@ -702,9 +1001,9 @@ fn repaired_import_draws_one_grace_connection_and_can_hide_only_fx() -> TestResu
         let grace_column = score.measures[1]
             .columns
             .iter()
-            .position(|col| col.offset == 465)
+            .position(|col| col.offset == 480)
             .unwrap();
-        assert!(layout.measures[1].columns[grace_column].rhythm.is_empty());
+        assert_eq!(layout.measures[1].columns[grace_column].rhythm.len(), 1);
         let preceding = &score.measures[1].columns[grace_column - 1].events[0];
         assert_eq!(preceding.duration, 240);
         assert!(

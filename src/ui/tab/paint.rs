@@ -6,7 +6,7 @@ use fretforge::music::Tick;
 use uuid::Uuid;
 
 use super::{
-    layout::{Hit, Layout, System, Techniques, tempo_text},
+    layout::{GRACE_SCALE, Hit, Layout, System, Techniques},
     score::TabScore,
     symbols::{Mark, Symbol, paint_mark},
 };
@@ -332,10 +332,15 @@ impl Scene<'_> {
         if data.repeat_end.is_some() {
             self.repeat(painter, palette, right - 4.0 * m.unit, top, bottom, -1.0);
         }
+        let system_start = index == system.range.start;
         painter.text(
             self.at(left + 8.0 * m.unit, system.top + 12.0 * m.unit),
             Align2::LEFT_CENTER,
-            &data.heading,
+            if self.layout.options.changes_only && !data.meter_changed && !system_start {
+                &data.heading_short
+            } else {
+                &data.heading
+            },
             font.clone(),
             palette.ink,
         );
@@ -379,12 +384,21 @@ impl Scene<'_> {
             let col = &measure.columns[col_idx];
             let source = &data.columns[col_idx];
             let x = left + col.x;
-            if let Some(tempo) = source.tempo {
-                painter.text(
-                    self.at(x, system.top + 30.0 * m.unit),
-                    Align2::CENTER_CENTER,
-                    tempo_text(tempo),
-                    font.clone(),
+            let tempo = if self.layout.options.changes_only {
+                source
+                    .tempo
+                    .filter(|_| source.tempo_changed)
+                    .or_else(|| (system_start && col_idx == 0).then_some(data.initial_tempo))
+            } else {
+                source.tempo
+            };
+            if let Some(tempo) = tempo {
+                self.paint_tempo(
+                    painter,
+                    x,
+                    system.top + 30.0 * m.unit,
+                    tempo,
+                    &font,
                     palette.accent,
                 );
             }
@@ -435,7 +449,7 @@ impl Scene<'_> {
                         Align2::CENTER_CENTER,
                         label,
                         FontId::proportional(if g.grace {
-                            m.fret_font * 0.8
+                            m.fret_font * GRACE_SCALE
                         } else {
                             m.fret_font
                         }),
@@ -488,6 +502,27 @@ impl Scene<'_> {
                 Stroke::new(2.4 * m.unit, palette.secondary),
             );
         }
+    }
+
+    fn paint_tempo(
+        &self,
+        painter: &Painter,
+        x: f32,
+        y: f32,
+        tempo: u32,
+        font: &FontId,
+        color: Color32,
+    ) {
+        let unit = self.layout.metrics.unit;
+        let text = format!("= {}", f64::from(tempo) / 1000.0);
+        let galley = painter.layout_no_wrap(text, font.clone(), color);
+        let p = self.at(x - (galley.size().x + 9.0 * unit) * 0.5, y);
+        painter.circle_filled(p + vec2(2.5, 2.5) * unit, 2.5 * unit, color);
+        painter.line_segment(
+            [p + vec2(4.5, 2.0) * unit, p + vec2(4.5, -6.0) * unit],
+            Stroke::new(unit, color),
+        );
+        painter.galley(p + vec2(9.0 * unit, -galley.size().y * 0.5), galley, color);
     }
 
     fn draw_mark(&self, painter: &Painter, mark: &Mark, rect: Rect, font: &FontId, color: Color32) {
@@ -621,9 +656,14 @@ impl Scene<'_> {
         if matches!(segment.mark.symbol, Symbol::Hammer | Symbol::Pull)
             && path.to.x - path.from.x >= 7.0 * unit
         {
+            let (offset, align) = if path.below {
+                (0.5, Align2::CENTER_TOP)
+            } else {
+                (-0.5, Align2::CENTER_BOTTOM)
+            };
             painter.text(
-                screen(path.middle() - vec2(0.0, 0.5 * unit)),
-                Align2::CENTER_BOTTOM,
+                screen(path.middle() + vec2(0.0, offset * unit)),
+                align,
                 segment.mark.symbol.info().0,
                 FontId::proportional(8.0 * unit),
                 palette.accent,
@@ -721,6 +761,7 @@ impl Scene<'_> {
                     eframe::egui::pos2(x1, staff + b_y),
                     link.mark.symbol,
                     link.descending,
+                    geom.below,
                     u,
                 );
                 return (x1 > x0).then_some(Segment {
@@ -860,15 +901,24 @@ pub(super) struct NoteLink {
     pub to: Pos2,
     pub control: Option<Pos2>,
     pub slide: bool,
+    pub below: bool,
 }
 
 impl NoteLink {
-    fn new(mut from: Pos2, mut to: Pos2, symbol: Symbol, descending: bool, unit: f32) -> Self {
+    fn new(
+        mut from: Pos2,
+        mut to: Pos2,
+        symbol: Symbol,
+        descending: bool,
+        below: bool,
+        unit: f32,
+    ) -> Self {
         let slide = matches!(symbol, Symbol::LegatoSlide | Symbol::ShiftSlide);
         let arch = match symbol {
             Symbol::ShiftSlide => 0.0,
             Symbol::LegatoSlide => -7.0,
             Symbol::Tie => 8.0,
+            _ if below => 6.0,
             _ => -8.0,
         };
         if slide {
@@ -876,7 +926,11 @@ impl NoteLink {
             from.y += rise;
             to.y -= rise;
         } else {
-            let inset = if symbol == Symbol::Tie { 3.0 } else { -3.0 } * unit;
+            let inset = if symbol == Symbol::Tie || below {
+                3.0
+            } else {
+                -3.0
+            } * unit;
             from.y += inset;
             to.y += inset;
         }
@@ -886,6 +940,7 @@ impl NoteLink {
             to,
             control,
             slide,
+            below,
         }
     }
 
@@ -964,8 +1019,13 @@ impl RhythmPaint<'_> {
                     .line_segment([p, p + vec2(0.0, 12.0) * u], stroke);
                 for flag in glyph.beam_flags..n.flags {
                     let y = 12.0 - f32::from(flag) * 3.0;
+                    let tip = if glyph.beam_flags > 0 {
+                        p + vec2(glyph.hook, y * u)
+                    } else {
+                        p + vec2(5.0, y - 4.0) * u
+                    };
                     self.painter
-                        .line_segment([p + vec2(0.0, y) * u, p + vec2(5.0, y - 4.0) * u], stroke);
+                        .line_segment([p + vec2(0.0, y) * u, tip], stroke);
                 }
             }
         }

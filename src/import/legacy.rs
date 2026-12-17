@@ -14,6 +14,7 @@ pub(super) fn parse(data: &[u8], format: Format) -> Result<gp::Song, ImportError
         Format::Gp3 => song.read_gp3(data),
         Format::Gp4 => song.read_gp4(data),
         Format::Gp5 => song.read_gp5(data),
+        Format::Gpx => return Err(ImportError::UnsupportedFormat),
     }
     .map_err(|error| ImportError::Malformed(error.to_string()))?;
     Ok(song)
@@ -82,6 +83,7 @@ fn check_prefix(data: &[u8], format: Format) -> Result<(), ImportError> {
                 Format::Gp3 => 8,
                 Format::Gp4 => 9,
                 Format::Gp5 => 51 + usize::from(later_gp5),
+                Format::Gpx => return Err(ImportError::UnsupportedFormat),
             },
     )?;
     let measures = integer(&mut bytes)?;
@@ -351,6 +353,7 @@ fn convert_track(
         report.warn(W::Instrument, "Source tone uses the available General MIDI patch in place of proprietary or invalid instrument settings.");
     }
     report.tracks.push(TrackSource {
+        source_id: None,
         name: name.clone(),
         strings: source.strings.clone(),
         frets: source.fret_count,
@@ -766,13 +769,7 @@ mod tests {
             tracks: vec![guitar, bass, drums],
             ..Default::default()
         };
-        let mut report = Report {
-            format: Format::Gp5,
-            measures: 0,
-            notes: 0,
-            tracks: Vec::new(),
-            warnings: Vec::new(),
-        };
+        let mut report = Report::new(Format::Gp5);
         let project = convert(source, &mut report).unwrap();
         project.validate().unwrap();
         let song = &project.song;

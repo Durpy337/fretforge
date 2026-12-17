@@ -10,6 +10,7 @@ use super::{
 use crate::music::Mixer;
 
 const QUANTUM: usize = 64;
+const SYNTH_BLOCK: usize = 8;
 const MIDI_CHANNELS: usize = 16;
 const DRUM_CHANNEL: usize = 9;
 
@@ -117,7 +118,7 @@ struct Layer {
 impl Layer {
     fn new(bank: &Arc<SoundFont>, rate: u32) -> Result<Self, String> {
         let mut settings = SynthesizerSettings::new(rate as i32);
-        settings.block_size = 8;
+        settings.block_size = SYNTH_BLOCK;
         settings.maximum_polyphony = 64;
         settings.enable_reverb_and_chorus = false;
         let synth = Synthesizer::new(bank, &settings)
@@ -199,30 +200,25 @@ impl Layer {
         stolen
     }
 
-    fn release(&mut self, id: usize, key: u8) {
+    fn release(&mut self, id: usize, note: &ScheduledNote, grace_end: Option<f64>) {
+        let key = note.key;
         if self.drums[key as usize] == Some(id) {
             self.drums[key as usize] = None;
             self.synth.note_off(DRUM_CHANNEL as i32, i32::from(key));
         }
-        if let Some((channel, voice)) = self
-            .voices
-            .iter_mut()
-            .enumerate()
-            .find(|(_, voice)| voice.id == Some(id))
-        {
+        if let Some(channel) = self.voices.iter().position(|voice| voice.id == Some(id)) {
+            // Leave the release at the written end pitch of a short glide.
+            if let Some(tick) = grace_end {
+                self.modulate(channel, note, tick);
+            }
+            let voice = &mut self.voices[channel];
             self.synth.note_off(channel as i32, i32::from(voice.key));
             voice.id = None;
         }
     }
 
     fn modulate(&mut self, channel: usize, note: &ScheduledNote, tick: f64) {
-        let (pitch, gain) = note
-            .modulation
-            .iter()
-            .map(|effect| effect.value(tick))
-            .fold((0.0, 1.0), |(pitch, gain), (offset, scale)| {
-                (pitch + offset, gain * scale)
-            });
+        let (pitch, gain) = note.modulation_at(tick);
         let bend = (8192.0 + pitch / 4800.0 * 8192.0)
             .round()
             .clamp(0.0, 16383.0) as i32;
@@ -295,9 +291,9 @@ impl Part {
             .is_some_and(|layer| layer.attack(id, note, tick, seek))
     }
 
-    fn release(&mut self, id: usize, key: u8) {
+    fn release(&mut self, id: usize, note: &ScheduledNote, grace_end: Option<f64>) {
         for layer in self.layers.iter_mut().flatten() {
-            layer.release(id, key);
+            layer.release(id, note, grace_end);
         }
     }
 
@@ -751,7 +747,14 @@ impl Renderer {
                     if event.attack {
                         self.steals += u64::from(part.attack(event.note, note, tick, false));
                     } else {
-                        part.release(event.note, note.key);
+                        let grace_end = note.short_grace_curve.then(|| {
+                            self.sequence
+                                .order
+                                .resolve(&self.sequence.timeline, event.seconds)
+                                .2
+                                .round()
+                        });
+                        part.release(event.note, note, grace_end);
                     }
                     self.event += 1;
                 }
@@ -783,6 +786,20 @@ impl Renderer {
                 } else {
                     len = len.min((end - self.frames) as usize);
                 }
+            }
+            if self.sequence.has_short_grace_curves
+                && self
+                    .parts
+                    .iter()
+                    .flat_map(|part| part.layers.iter().flatten())
+                    .flat_map(|layer| &layer.voices)
+                    .any(|voice| {
+                        voice
+                            .id
+                            .is_some_and(|id| self.sequence.notes[id].short_grace_curve)
+                    })
+            {
+                len = len.min(SYNTH_BLOCK);
             }
             let (mut left, mut right) = ([0.0_f32; QUANTUM], [0.0_f32; QUANTUM]);
             let (mut track_l, mut track_r) = ([0.0_f32; QUANTUM], [0.0_f32; QUANTUM]);

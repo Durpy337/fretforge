@@ -221,7 +221,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             period_ticks: 90,
                         }),
                     ),
-                    (third[0], A::GraceNote { target: third[1] }),
+                    (
+                        third[0],
+                        A::GraceNote {
+                            target: third[1],
+                            timing: None,
+                        },
+                    ),
                     (
                         third[2],
                         A::TremoloPicking {

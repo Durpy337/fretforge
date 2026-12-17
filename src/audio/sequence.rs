@@ -8,7 +8,7 @@ use super::{
     repeats::PlaybackMap,
 };
 use crate::{
-    music::{Articulation, EventKind, Note, Song, Tick, TransitionTechnique},
+    music::{Articulation, EventKind, Note, Song, TICKS_PER_QUARTER, Tick, TransitionTechnique},
     transport::Timeline,
 };
 
@@ -17,12 +17,27 @@ const MAX_NOTES: usize = 300_000;
 const MAX_MODULATION_POINTS: usize = 1_000_000;
 
 pub struct ScheduledNote {
+    /// Written note that starts this attack. A tie chain uses the first note's ID.
+    pub source_note: Uuid,
     pub track: usize,
     pub key: u8,
     pub velocity: u8,
     pub on: f64,
     pub off: f64,
+    pub(super) short_grace_curve: bool,
     pub(super) modulation: Vec<Modulation>,
+}
+
+impl ScheduledNote {
+    /// Pitch offset in cents and gain at a fractional tick in expanded playback order.
+    pub fn modulation_at(&self, tick: f64) -> (f32, f32) {
+        self.modulation
+            .iter()
+            .map(|effect| effect.value(tick))
+            .fold((0.0, 1.0), |(pitch, gain), (offset, scale)| {
+                (pitch + offset, gain * scale)
+            })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +55,7 @@ pub struct Sequence {
     seek_tree: Vec<f64>,
     pub skipped_pitches: usize,
     pub track_count: usize,
+    pub(super) has_short_grace_curves: bool,
 }
 
 struct Raw<'a> {
@@ -51,6 +67,7 @@ struct Raw<'a> {
 }
 
 struct Draft {
+    source_note: Uuid,
     track: usize,
     string: Option<u32>,
     key: u8,
@@ -58,6 +75,7 @@ struct Draft {
     on: Tick,
     off: Tick,
     attributes: Attributes,
+    short_grace_curve: bool,
     tied: bool,
 }
 
@@ -217,7 +235,18 @@ impl Sequence {
                         key
                     };
                     let index = drafts.len();
+                    // Refresh pitch at each synth block for ornament curves up to a 64th note.
+                    let short_grace_curve = duration <= Tick::from(TICKS_PER_QUARTER / 16)
+                        && n.note
+                            .articulations
+                            .iter()
+                            .any(|a| matches!(a, Articulation::GraceNote { .. }))
+                        && attributes
+                            .notes
+                            .iter()
+                            .any(|m| matches!(m.effect, Effect::Curve(_) | Effect::Ramp { .. }));
                     drafts.push(Draft {
+                        source_note: n.note.id,
                         track: n.track,
                         string: n.note.fingering.map(|f| f.string),
                         key,
@@ -225,6 +254,7 @@ impl Sequence {
                         on: n.on,
                         off: n.off,
                         attributes,
+                        short_grace_curve,
                         tied: false,
                     });
                     index
@@ -273,11 +303,13 @@ impl Sequence {
                         off
                     };
                     plans.push(ScheduledNote {
+                        source_note: draft.source_note,
                         track: draft.track,
                         key: draft.key,
                         velocity: draft.velocity,
                         on: order.seconds_at_expanded(&timeline, on),
                         off: order.seconds_at_expanded(&timeline, end),
+                        short_grace_curve: draft.short_grace_curve,
                         modulation: draft.attributes.notes.clone(),
                     });
                     if on != draft.on {
@@ -333,6 +365,7 @@ impl Sequence {
         for index in (1..base).rev() {
             seek_tree[index] = seek_tree[2 * index].max(seek_tree[2 * index + 1]);
         }
+        let has_short_grace_curves = plans.iter().any(|note| note.short_grace_curve);
         Ok(Self {
             timeline,
             order,
@@ -341,6 +374,7 @@ impl Sequence {
             seek_tree,
             skipped_pitches,
             track_count: song.tracks.len(),
+            has_short_grace_curves,
         })
     }
 

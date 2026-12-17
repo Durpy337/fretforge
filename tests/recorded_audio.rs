@@ -13,6 +13,11 @@ use fretforge::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+#[path = "fixtures/grace_audio.rs"]
+mod grace_audio;
+
+use grace_audio::{GRACE_NOTE, GRACE_TICK, Ornament, PRINCIPAL, PRINCIPAL_TICK, phrase, pitch_fit};
+
 fn sound(program: u8) -> Preset {
     Preset { bank: 0, program }
 }
@@ -43,6 +48,174 @@ fn play(engine: &mut Renderer) {
         speed: 1.0,
         revision: 1,
     });
+}
+
+fn render_blocks(engine: &mut Renderer, frames: usize, block: usize) -> Vec<f32> {
+    let mut wave = Vec::with_capacity(frames);
+    while wave.len() < frames {
+        engine.render(block.min(frames - wave.len()), |l, r| {
+            wave.push((l + r) * 0.5)
+        });
+    }
+    wave
+}
+
+#[test]
+fn short_recorded_hammer_preserves_velocity_and_attacking_pitch() -> TestResult {
+    let banks = recorded()?;
+    let song = phrase(Ornament::Hammer);
+    let mix = tracks(&song);
+    let seq = Arc::new(Sequence::new(&song)?);
+    let picked = Arc::new(Sequence::new(&phrase(Ornament::Picked))?);
+    let absent = Arc::new(Sequence::new(&phrase(Ornament::Absent))?);
+    let start = seq.timeline.seconds_at(f64::from(GRACE_TICK));
+    let beat = seq.timeline.seconds_at(f64::from(PRINCIPAL_TICK));
+    assert!((beat - start - 15.0 / 480.0 * 60.0 / 152.0).abs() < 1e-12);
+    let grace = seq
+        .notes
+        .iter()
+        .find(|n| n.source_note == GRACE_NOTE)
+        .unwrap();
+    assert_eq!(
+        (grace.key, grace.velocity, grace.on, grace.off),
+        (59, 95, start, beat)
+    );
+    for seq in [&seq, &picked, &absent] {
+        let n = seq
+            .notes
+            .iter()
+            .find(|n| n.source_note == PRINCIPAL)
+            .unwrap();
+        assert_eq!((n.on, n.key), (beat, 61));
+    }
+    for (rate, block) in [(44_100, 32), (48_000, 257), (96_000, 1024)] {
+        for speed in [0.25, 0.5, 0.75, 1.0, 2.0] {
+            let at = |time| Sequence::sample_at(time / speed, rate) as usize;
+            let mut pcm = Vec::new();
+            for seq in [&seq, &picked, &absent] {
+                let mut engine =
+                    Renderer::with_banks(seq.clone(), banks.clone(), rate, &mix, 0.65)?;
+                engine.command(Command::Play {
+                    seconds: 0.0,
+                    speed,
+                    revision: 1,
+                });
+                pcm.push(render_blocks(&mut engine, at(beat) + 1024, block));
+                assert_eq!((engine.active(), engine.steals), (1, 0));
+            }
+            let window = at(start)..at(beat);
+            assert!(pcm[0][..at(start)].iter().all(|&x| x == 0.0));
+            assert!(pcm[2][..at(beat)].iter().all(|&x| x == 0.0));
+            assert!(pcm[2][at(beat)..].iter().any(|x| x.abs() > 0.001));
+            assert!(pcm[0][window.clone()].iter().any(|x| x.abs() > 0.001));
+            assert_eq!(
+                pcm[0][window.clone()],
+                pcm[1][window],
+                "rate {rate}, speed {speed}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn recorded_short_bend_and_slide_follow_one_pitch_trajectory() -> TestResult {
+    let banks = recorded()?;
+    let song = phrase(Ornament::Picked);
+    let mix = tracks(&song);
+    let reference = Arc::new(Sequence::new(&song)?);
+    let rate = 48_000;
+    for (ornament, midpoint) in [(Ornament::Bend, 100.0), (Ornament::Slide, 0.0)] {
+        let seq = Arc::new(Sequence::new(&phrase(ornament))?);
+        let n = seq
+            .notes
+            .iter()
+            .find(|n| n.source_note == GRACE_NOTE)
+            .unwrap();
+        assert_eq!(
+            [465.0, 472.5, 480.0].map(|tick| n.modulation_at(tick).0),
+            [0.0, midpoint, 200.0]
+        );
+        let before = Sequence::sample_at(n.on, rate) as usize;
+        let beat = Sequence::sample_at(n.off, rate) as usize;
+        let measure = |seq: &Arc<Sequence>| -> Result<Vec<f32>, String> {
+            let mut engine = Renderer::with_banks(seq.clone(), banks.clone(), rate, &mix, 0.65)?;
+            play(&mut engine);
+            Ok(render_blocks(&mut engine, beat, 257))
+        };
+        let actual = measure(&seq)?;
+        let reference_pcm = measure(&reference)?;
+        let actual = &actual[before..];
+        let reference_pcm = &reference_pcm[before..];
+        let steady = pitch_fit(actual, reference_pcm, |_| 0.0);
+        let moving = pitch_fit(actual, reference_pcm, |fraction| match ornament {
+            Ornament::Bend => 200.0 * fraction,
+            _ => 200.0 * (fraction * 3.0 - 2.0).max(0.0),
+        });
+        assert!(
+            moving > 0.97 && moving > steady + 0.01,
+            "static {steady}, trajectory {moving}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn short_ornament_survives_repeat_seek_loop_and_speed_change() -> TestResult {
+    use fretforge::audio::practice::LoopRange;
+    let banks = recorded()?;
+    let mut song = phrase(Ornament::Bend);
+    song.measures[0].repeat_start = true;
+    song.measures[0].repeat_end = Some(2);
+    let seq = Arc::new(Sequence::new(&song)?);
+    let rate = 48_000;
+    let second = seq.order.occurrences()[1].seconds;
+    let start = seq.timeline.seconds_at(f64::from(GRACE_TICK));
+    let beat = seq.timeline.seconds_at(f64::from(PRINCIPAL_TICK));
+    let gates: Vec<_> = seq
+        .notes
+        .iter()
+        .filter(|n| n.source_note == GRACE_NOTE)
+        .collect();
+    assert_eq!(gates.len(), 2);
+    assert!((gates[1].on - second - start).abs() < 1e-12);
+    let mut renderer = Renderer::with_banks(seq.clone(), banks, rate, &tracks(&song), 0.65)?;
+    let loop_start = second + start - 0.02;
+    let loop_end = second + beat + 0.05;
+    renderer.command(Command::Loop(LoopRange::new(
+        loop_start,
+        loop_end,
+        seq.order.end(),
+    )));
+    renderer.command(Command::Play {
+        seconds: loop_start,
+        speed: 1.0,
+        revision: 1,
+    });
+    let into_grace = Sequence::sample_at(second + start + 0.006 - loop_start, rate) as usize;
+    let before = render_blocks(&mut renderer, into_grace, 127);
+    assert!(before.iter().any(|x| x.abs() > 0.001));
+    assert_eq!(renderer.active(), 1);
+    let position = renderer.position();
+    renderer.command(Command::Speed(2.0));
+    assert_eq!(position, renderer.position());
+    let after = render_blocks(&mut renderer, 64, 64);
+    assert!(after.iter().any(|x| x.abs() > 0.001));
+    assert_eq!(renderer.active(), 1);
+    let remaining = Sequence::sample_at((loop_end - renderer.position()) / 2.0, rate) as usize;
+    render_blocks(&mut renderer, remaining + 64, 127);
+    assert!(renderer.position() < second + start);
+    assert_eq!(renderer.active(), 0);
+    renderer.command(Command::Seek {
+        seconds: gates[1].on,
+        revision: 2,
+    });
+    let replay = render_blocks(&mut renderer, 256, 97);
+    assert!(replay.iter().any(|x| x.abs() > 0.001));
+    assert_eq!(renderer.active(), 1);
+    renderer.command(Command::Stop { revision: 3 });
+    assert_eq!(renderer.active(), 0);
+    Ok(())
 }
 
 #[test]

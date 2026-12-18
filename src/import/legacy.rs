@@ -1,4 +1,5 @@
 //! Conversion of the parser's legacy score into the native project model.
+use super::rhythm::{Groups, SourceRhythm, Time};
 use std::collections::{BTreeMap, HashMap};
 
 use guitarpro as gp;
@@ -144,9 +145,6 @@ pub(super) fn convert(source: gp::Song, report: &mut Report) -> Result<Project, 
     {
         return Err(ImportError::Limit("64 KiB per metadata field"));
     }
-    if source.triplet_feel != gp::TripletFeel::None {
-        report.warn(W::Timing, "Swing playback is unavailable.");
-    }
     report.warn(W::Metadata, "Page layout, lyrics, chord diagrams and engraving annotations are outside native format 2 import.");
     song.measures.clear();
     let mut starts = vec![0];
@@ -167,15 +165,41 @@ pub(super) fn convert(source: gp::Song, report: &mut Report) -> Result<Project, 
         if section.as_ref().is_some_and(|s| s.len() > 4096) {
             return Err(ImportError::Limit("4 KiB marker"));
         }
-        if h.repeat_alternative != 0 || !h.directions.is_empty() {
-            report.warn(W::Navigation, "Alternate endings and navigation jumps are unavailable; ordinary repeat bars are retained.");
+        let navigation: Vec<_> = h
+            .directions
+            .iter()
+            .map(|direction| format!("{direction:?}"))
+            .collect();
+        if !navigation.is_empty() {
+            report.warn_at(
+                W::Navigation,
+                "Legacy navigation kept as inert source instructions.",
+                || format!("M{} · {}", song.measures.len() + 1, navigation.join(", ")),
+            );
         }
-        if h.triplet_feel != gp::TripletFeel::None {
-            report.warn(W::Timing, "Swing playback is unavailable.");
+        let ending_passes = (1..=8)
+            .filter(|pass| h.repeat_alternative & (1 << (pass - 1)) != 0)
+            .collect();
+        let feel = if h.triplet_feel != gp::TripletFeel::None {
+            &h.triplet_feel
+        } else {
+            &source.triplet_feel
+        };
+        let triplet_feel = (*feel != gp::TripletFeel::None).then(|| format!("{feel:?}"));
+        if let Some(name) = &triplet_feel {
+            report.warn_at(
+                W::Timing,
+                "Legacy triplet feel is preserved as written metadata.",
+                || format!("M{} · {name}", song.measures.len() + 1),
+            );
         }
         song.measures.push(Measure {
             meter,
             section,
+            length_ticks: None,
+            navigation,
+            triplet_feel,
+            ending_passes,
             repeat_start: h.repeat_open,
             repeat_end: u8::try_from(i16::from(h.repeat_close) + 1)
                 .ok()
@@ -385,6 +409,7 @@ fn convert_track(
         },
         events: Vec::new(),
         articulation_spans: Vec::new(),
+        tuplets: Vec::new(),
     };
     let mut previous = HashMap::<(u16, i8), Previous>::new();
     let mut outgoing = BTreeMap::<u16, Vec<Outgoing>>::new();
@@ -394,7 +419,8 @@ fn convert_track(
         let length = (starts[measure + 1] - start) as u32;
         for (voice, part) in bar.voices.iter().enumerate() {
             let voice = voice as u16;
-            let mut clock = 0.0_f64;
+            let mut clock = Time::ZERO;
+            let mut groups = Groups::default();
             let whole_bar_rest = part
                 .beats
                 .iter()
@@ -405,18 +431,19 @@ fn convert_track(
                 if beat.status == gp::BeatStatus::Empty {
                     continue;
                 }
+                let rhythm = SourceRhythm::legacy(&beat.duration)?;
                 let exact = if whole_bar_rest
                     && beat.status == gp::BeatStatus::Rest
                     && beat.duration.value == 1
                 {
-                    f64::from(length)
+                    Time::new(i128::from(length), 1)
                 } else {
-                    duration(&beat.duration)?
+                    rhythm.time()
                 };
-                let offset = clock.round() as u32;
-                clock += exact;
-                let end = clock.round() as u32;
-                if exact.fract().abs() > 1e-8 && (1.0 - exact.fract()).abs() > 1e-8 {
+                let offset = clock.ticks();
+                clock = clock.add(exact)?;
+                let end = clock.ticks();
+                if exact.den != 1 || clock.den != 1 {
                     report.warn(
                         W::Timing,
                         "Fractional ticks rounded at cumulative beat boundaries.",
@@ -608,7 +635,7 @@ fn convert_track(
                         link.resolve(&mut track, destination, report);
                     }
                 }
-                track.events.push(Event {
+                let event = Event {
                     measure: measure as u32,
                     voice,
                     offset_ticks: offset,
@@ -618,8 +645,11 @@ fn convert_track(
                     } else {
                         EventKind::Chord(notes)
                     },
-                });
+                };
+                groups.visit(&mut track, &event, offset, end - offset, rhythm, report);
+                track.events.push(event);
             }
+            groups.finish(&track, report);
         }
     }
     for pending in outgoing.into_values() {
@@ -814,10 +844,10 @@ mod tests {
             Some("gm:128:0")
         );
         assert!(song.tracks[2].instrument.tuning.is_none());
-        assert!(report.warnings.iter().any(|w| w.kind == W::Navigation));
+        assert_eq!(song.measures[1].ending_passes, [1]);
         assert!(report.warnings.iter().any(|w| w.kind == W::Timing));
         let sequence = std::sync::Arc::new(Sequence::new(song).unwrap());
-        assert_eq!(sequence.order.occurrences().len(), 4);
+        assert_eq!(sequence.order.occurrences().len(), 3);
         let mixes = song
             .tracks
             .iter()

@@ -219,7 +219,9 @@ pub(super) fn markings(
     };
     if bend.from.is_some() || bend.middle.is_some() || bend.to.is_some() || enabled(note, "Bended")
     {
-        if let Some(curve) = bend.curve(duration, 0..=2400) {
+        if let Some(curve) = bend.curve(duration, 0..=2400)
+            && curve.0.iter().any(|p| p.cents > 0)
+        {
             let first = curve.0[0].cents;
             let kind = if first == 0 {
                 BendKind::Bend
@@ -250,7 +252,9 @@ pub(super) fn markings(
             mid2: whammy.middle_offset2,
             end: whammy.destination_offset,
         };
-        if let Some(curve) = shape.curve(duration, -4800..=4800) {
+        if let Some(curve) = shape.curve(duration, -4800..=4800)
+            && curve.0.iter().any(|p| p.cents != curve.0[0].cents)
+        {
             marks.push(A::TremoloBar {
                 kind: BarKind::Whammy,
                 curve,
@@ -381,7 +385,7 @@ struct Shape {
 impl Shape {
     fn curve(&self, duration: u32, range: std::ops::RangeInclusive<i16>) -> Option<PitchCurve> {
         let from = self.from.unwrap_or(0.0);
-        let to = self.to.unwrap_or(0.0);
+        let to = self.to.or(self.middle).unwrap_or(from);
         let mut source = vec![(0.0, from), (self.start.unwrap_or(0.0), from)];
         if let Some(value) = self.middle {
             if let Some(offset) = self.mid1.or(self.mid2) {
@@ -395,14 +399,16 @@ impl Shape {
         }
         source.push((self.end.unwrap_or(100.0), to));
         let mut points: Vec<PitchPoint> = Vec::new();
+        let mut previous = 0.0;
         for (offset, value) in source {
             // GPIF uses percent progress and 25 units per quarter-tone.
             let cents = (value * 2.0).round();
-            if !(0.0..=100.0).contains(&offset)
+            if !(previous..=100.0).contains(&offset)
                 || !(f64::from(*range.start())..=f64::from(*range.end())).contains(&cents)
             {
                 return None;
             }
+            previous = offset;
             let offset_ticks = (f64::from(duration) * offset / 100.0).round() as Tick;
             let point = PitchPoint {
                 offset_ticks,
@@ -414,9 +420,6 @@ impl Shape {
                 _ => points.push(point),
             }
         }
-        points
-            .iter()
-            .any(|p| p.cents != points[0].cents)
-            .then_some(PitchCurve(points))
+        Some(PitchCurve(points))
     }
 }

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use fretforge::{
     engraving::{Notation, grace_link},
-    music::{Articulation, EventKind, Note, Song, Tick, Track},
+    music::{Articulation, EventKind, Note, Song, Tick, Track, Tuplet, WrittenValue},
     transport::Timeline,
 };
 use uuid::Uuid;
@@ -29,8 +29,12 @@ pub(super) struct MeasureData {
     pub heading_short: String,
     pub repeat_start: bool,
     pub repeat_end: Option<u8>,
+    pub ending_passes: Vec<u8>,
+    pub ending_left: bool,
+    pub ending_right: bool,
     pub columns: Vec<ColumnData>,
     pub voices: Vec<u16>,
+    pub tuplets: Vec<Tuplet>,
 }
 
 #[derive(Default)]
@@ -44,6 +48,7 @@ pub(super) struct ColumnData {
 pub(super) struct EventData {
     pub voice: u16,
     pub duration: u32,
+    pub tuplet: Option<(u32, WrittenValue)>,
     pub notes: Vec<NoteData>,
 }
 
@@ -120,6 +125,12 @@ impl TabScore {
         let mut tempos = song.tempos.iter().peekable();
         let mut last_tempo = 120_000;
         let mut measures = Vec::with_capacity(song.measures.len());
+        let mut groups = vec![Vec::new(); song.measures.len()];
+        for group in &track.tuplets {
+            if let Some(measure) = groups.get_mut(group.measure as usize) {
+                measure.push(group.clone());
+            }
+        }
         for (index, (measure, starts)) in song
             .measures
             .iter()
@@ -144,6 +155,15 @@ impl TabScore {
                 }
             }
             let mut voices = Vec::new();
+            let tuplets = std::mem::take(&mut groups[index]);
+            let mut membership = HashMap::new();
+            for group in &tuplets {
+                if let Some((start, _)) = group.bounds() {
+                    for member in &group.members {
+                        membership.insert((group.voice, member.offset), (start, member.value));
+                    }
+                }
+            }
             for &(event_index, event) in &events[index] {
                 let written = notation.events[event_index];
                 let onset = start + Tick::from(event.offset_ticks);
@@ -151,6 +171,7 @@ impl TabScore {
                 let mut data = EventData {
                     voice: event.voice,
                     duration: written.duration,
+                    tuplet: membership.get(&(event.voice, written.offset)).copied(),
                     notes: Vec::new(),
                 };
                 if let EventKind::Chord(notes) = &event.kind {
@@ -252,6 +273,7 @@ impl TabScore {
                                 .push(EventData {
                                     voice: event.voice,
                                     duration: event.duration_ticks,
+                                    tuplet: None,
                                     notes: vec![glyph],
                                 });
                         } else {
@@ -266,7 +288,7 @@ impl TabScore {
             voices.sort_unstable();
             voices.dedup();
             let details = format!(
-                "{}{}",
+                "{}{}{}",
                 measure
                     .section
                     .as_ref()
@@ -274,7 +296,16 @@ impl TabScore {
                 measure
                     .repeat_end
                     .filter(|&count| count > 2)
-                    .map_or_else(String::new, |count| format!("   x{count}"))
+                    .map_or_else(String::new, |count| format!("   x{count}")),
+                if measure.length_ticks.is_some() {
+                    if index == 0 {
+                        "   Pickup"
+                    } else {
+                        "   Partial"
+                    }
+                } else {
+                    ""
+                }
             );
             let heading_short = format!("{}{details}", index + 1);
             let heading = format!(
@@ -302,6 +333,15 @@ impl TabScore {
                 initial_tempo,
                 repeat_start: measure.repeat_start,
                 repeat_end: measure.repeat_end,
+                ending_passes: measure.ending_passes.clone(),
+                ending_left: index == 0
+                    || measure.repeat_start
+                    || song.measures[index - 1].repeat_end.is_some()
+                    || song.measures[index - 1].ending_passes != measure.ending_passes,
+                ending_right: measure.repeat_end.is_some()
+                    || song.measures.get(index + 1).is_none_or(|next| {
+                        next.repeat_start || next.ending_passes != measure.ending_passes
+                    }),
                 columns: columns
                     .into_iter()
                     .map(|(offset, mut column)| {
@@ -311,6 +351,7 @@ impl TabScore {
                     })
                     .collect(),
                 voices,
+                tuplets,
             });
         }
 

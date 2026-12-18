@@ -4,12 +4,15 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::{
-    Beat, Graph, MAX_NOTES, MAX_VOICES, Time, instrument,
+    Beat, Graph, MAX_NOTES, MAX_VOICES, instrument,
     technique::{self, Links},
     xml,
 };
 use crate::{
-    import::{Format, ImportError, NoteSource, Report, WarningKind as W, malformed},
+    import::{
+        Format, ImportError, NoteSource, Report, WarningKind as W, malformed,
+        rhythm::{Groups, SourceRhythm, Time},
+    },
     music::{
         Articulation as A, Event, EventKind, GraceTiming, Note, Tick, Track,
         TransitionTechnique as T,
@@ -48,6 +51,8 @@ struct Slot<'a> {
     measure: usize,
     offset: u32,
     duration: u32,
+    rhythm: SourceRhythm,
+    groupable: bool,
     on: Tick,
     length: u32,
     velocity: u8,
@@ -113,7 +118,8 @@ pub(super) fn convert_track(
                         _ => Grace::Unknown,
                     });
                 let offset = clock.ticks();
-                let mut rhythm = Time::rhythm(beat.rhythm)?;
+                let source_rhythm = SourceRhythm::gpif(beat.rhythm)?;
+                let mut rhythm = source_rhythm.time();
                 if grace.is_none()
                     && beat.notes.is_empty()
                     && beats.len() == 1
@@ -149,12 +155,9 @@ pub(super) fn convert_track(
                         location,
                     );
                 }
-                if let Some(ratio) = &beat.rhythm.primary_tuplet {
-                    report.warn_at(
-                        W::Timing,
-                        "Tuplet timing is imported. Explicit tuplet groups are unavailable.",
-                        || format!("{} · {}:{}", location(), ratio.num, ratio.den),
-                    );
+                let nested = input.extras.secondary_tuplets.get(&beat.rhythm.id);
+                if let Some(nested) = nested {
+                    report.warn_at(W::Timing, "Secondary tuplet is unsupported. Primary rhythm timing is retained without a bracket.", || format!("{} · rhythm {} · secondary {:?}:{:?}", location(), beat.rhythm.id, nested.actual, nested.normal));
                 }
                 if let Some(dynamic) = &beat.source.dynamic {
                     match dynamic.trim().to_ascii_uppercase().as_str() {
@@ -184,6 +187,8 @@ pub(super) fn convert_track(
                     measure,
                     offset,
                     duration,
+                    rhythm: source_rhythm,
+                    groupable: nested.is_none(),
                     on: starts[measure] + Tick::from(offset),
                     length: if grace.is_some() { 0 } else { duration },
                     velocity: velocity[voice],
@@ -322,14 +327,15 @@ fn place_group(
         };
         (on, borrow)
     };
-    let bar = starts
-        .partition_point(|&start| start <= on)
-        .saturating_sub(1);
-    if starts
-        .get(bar + 1)
-        .is_none_or(|&end| on + Tick::from(duration) > end)
-    {
-        return false;
+    let mut position = on;
+    for &gate in &gates {
+        let bar = starts
+            .partition_point(|&start| start <= position)
+            .saturating_sub(1);
+        position += Tick::from(gate);
+        if starts.get(bar + 1).is_none_or(|&end| position > end) {
+            return false;
+        }
     }
     if let Some(previous) = trim {
         previous.length -= duration;
@@ -391,6 +397,7 @@ fn materialize(
         ..
     } = *input;
     let mut placed: Vec<Option<Placed>> = Vec::with_capacity(slots.len());
+    let mut groups = Groups::default();
     for slot in slots {
         if slot.length == 0 {
             placed.push(None);
@@ -494,7 +501,7 @@ fn materialize(
             event: track.events.len(),
             links,
         }));
-        track.events.push(Event {
+        let event = Event {
             measure: measure as u32,
             voice: voice as u16,
             offset_ticks: (slot.on - starts[measure]) as u32,
@@ -504,8 +511,22 @@ fn materialize(
             } else {
                 EventKind::Chord(notes)
             },
-        });
+        };
+        if !slot.groupable {
+            groups.finish(track, report);
+        } else if slot.grace.is_none() {
+            groups.visit(
+                track,
+                &event,
+                slot.offset,
+                slot.duration,
+                slot.rhythm,
+                report,
+            );
+        }
+        track.events.push(event);
     }
+    groups.finish(track, report);
     connect(track, slots, &placed, voice, report);
     Ok(())
 }

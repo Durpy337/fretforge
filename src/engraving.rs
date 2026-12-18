@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    music::{Articulation, EventKind, GraceTiming, Note, Tick, Track},
+    music::{Articulation, EventKind, GraceTiming, Note, Tick, Track, WrittenValue},
     transport::Timeline,
 };
 use uuid::Uuid;
@@ -174,6 +174,15 @@ pub struct Rhythm {
 }
 
 impl Rhythm {
+    pub fn from_value(value: WrittenValue) -> Self {
+        Self {
+            stem: value.power > 0,
+            flags: value.power.saturating_sub(2).max(0) as u8,
+            dots: value.dots,
+            exact: true,
+        }
+    }
+
     pub fn from_ticks(ticks: u32) -> Self {
         for (index, base) in [1920, 960, 480, 240, 120, 60, 30, 15]
             .into_iter()

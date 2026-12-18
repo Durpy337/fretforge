@@ -145,6 +145,157 @@ fn original_legacy_study_has_the_same_normalized_events_in_gp3_through_modern_zi
 }
 
 #[test]
+fn legacy_on_beat_grace_chord_preserves_its_authored_strings_and_velocities()
+-> Result<(), Box<dyn std::error::Error>> {
+    use fretforge::engraving::{Notation, grace_link};
+    use fretforge::transport::Timeline;
+    let mut source = study();
+    let principal = &mut source.tracks[0].measures[0].voices[0].beats[0];
+    principal.notes[0].effect.grace = Some(guitarpro::model::legacy::effects::GraceEffect {
+        fret: 1,
+        velocity: 79,
+        duration: 128,
+        is_on_beat: true,
+        transition: guitarpro::GraceEffectTransition::Hammer,
+        ..Default::default()
+    });
+    principal.notes[1].effect.grace = Some(guitarpro::model::legacy::effects::GraceEffect {
+        fret: 2,
+        velocity: 111,
+        duration: 128,
+        is_on_beat: true,
+        transition: guitarpro::GraceEffectTransition::Hammer,
+        ..Default::default()
+    });
+    let bytes = source.write((5, 0, 0), None)?;
+    let project = import::import(&bytes, None)?.project;
+    let track = &project.song.tracks[0];
+    let timeline = Timeline::new(&project.song);
+    let notation = Notation::new(track, &timeline);
+    let EventKind::Chord(graces) = &track.events[0].kind else {
+        panic!("expected a grace chord")
+    };
+    assert_eq!(track.events[0].duration_ticks, 15);
+    assert_eq!(track.events[1].offset_ticks, 15);
+    assert_eq!(
+        (notation.events[1].offset, notation.events[1].duration),
+        (0, 480)
+    );
+    assert_eq!(
+        graces
+            .iter()
+            .map(|note| (note.pitch.0, note.velocity))
+            .collect::<Vec<_>>(),
+        [(68, 111), (38, 79)]
+    );
+    for grace in graces {
+        let target = notation.note(grace_link(grace).unwrap().0).unwrap().1;
+        assert_eq!(
+            grace.fingering.unwrap().string,
+            target.fingering.unwrap().string
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn encoded_legacy_ending_masks_are_normalized_across_gp3_gp4_and_gp5()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut source = study();
+    source
+        .measure_headers
+        .resize(3, source.measure_headers[0].clone());
+    source.measure_headers[0].repeat_open = true;
+    source.measure_headers[1].repeat_alternative = 1;
+    source.measure_headers[1].repeat_close = 1;
+    source.measure_headers[2].repeat_alternative = 2;
+    let track = &mut source.tracks[0];
+    track.measures.resize(3, track.measures[0].clone());
+    for version in [3, 4, 5] {
+        let bytes = source.write((version, 0, 0), None)?;
+        let imported = import::import(&bytes, None)?;
+        let song = &imported.project.song;
+        assert_eq!(song.measures[1].ending_passes, [1], "GP{version}");
+        assert_eq!(song.measures[2].ending_passes, [2], "GP{version}");
+        let seq = Sequence::new(song)?;
+        assert_eq!(
+            seq.order
+                .occurrences()
+                .iter()
+                .map(|occ| occ.measure)
+                .collect::<Vec<_>>(),
+            [0, 1, 0, 2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn encoded_legacy_prebend_renders_one_semitone_above_the_written_note()
+-> Result<(), Box<dyn std::error::Error>> {
+    use fretforge::audio::{
+        bank::{BankSet, Library, Preset},
+        synth::{Command, Renderer, TrackMix},
+    };
+    use guitarpro::model::legacy::effects::{BendEffect, BendPoint};
+    use std::sync::Arc;
+
+    let mut source = study();
+    let beat = &mut source.tracks[0].measures[0].voices[0].beats[0];
+    beat.notes.remove(0);
+    beat.notes[0].effect.bend = Some(BendEffect {
+        points: [0, 12]
+            .map(|position| BendPoint {
+                position,
+                value: 2,
+                vibrato: false,
+            })
+            .into(),
+        ..Default::default()
+    });
+    let bytes = source.write((5, 0, 0), None)?;
+    let imported = import::import(&bytes, None)?;
+    let song = &imported.project.song;
+    let sequence = Arc::new(Sequence::new(song)?);
+    assert_eq!(sequence.notes[0].key, 66);
+    assert_eq!(sequence.notes[0].modulation_at(240.0).0, 100.0);
+    let track = &song.tracks[0];
+    let (banks, _) = BankSet::load(None, Library::Recorded)?;
+    let mut renderer = Renderer::with_banks(
+        sequence,
+        Arc::new(banks),
+        48_000,
+        &[TrackMix {
+            preset: Preset::for_track(track, 27),
+            mixer: (&track.mixer).into(),
+        }],
+        0.65,
+    )?;
+    renderer.command(Command::Play {
+        seconds: 0.0,
+        speed: 1.0,
+        revision: 1,
+    });
+    let mut pcm = Vec::new();
+    renderer.render(16_000, |l, r| pcm.push((l + r) * 0.5));
+    let steady = &pcm[4500..15500];
+    let fit = |lag: usize| {
+        let (a, b) = (&steady[..steady.len() - lag], &steady[lag..]);
+        let power = |samples: &[f32]| samples.iter().map(|x| x * x).sum::<f32>();
+        a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>() / (power(a) * power(b)).sqrt()
+    };
+    let lag = (109..138)
+        .max_by(|&a, &b| fit(a).total_cmp(&fit(b)))
+        .unwrap();
+    assert!(
+        fit(lag) > 0.5 && (48_000.0 / lag as f32 - 391.995).abs() < 5.0,
+        "lag {lag}, fit {}",
+        fit(lag)
+    );
+    Ok(())
+}
+
+#[test]
 fn legacy_versions_convert_original_notes_and_round_trip() {
     for (version, minor, format) in [
         (3, 0, Format::Gp3),
@@ -292,7 +443,7 @@ fn legacy_slide_flags_ties_and_bend_units_remain_distinct() {
                     .any(|mark| matches!(mark, Articulation::Transition { .. }))
             );
             let bend = on_string(2, 0);
-            assert!(bend.articulations.iter().any(|mark| matches!(mark, Articulation::StringBend { curve, .. } if curve.0.last().unwrap().cents == 200)));
+            assert!(bend.articulations.iter().any(|mark| matches!(mark, Articulation::StringBend { curve, .. } if curve.0.last().unwrap().cents == 100)));
         }
     }
 }

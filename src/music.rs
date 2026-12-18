@@ -2,6 +2,7 @@
 mod articulation;
 mod articulation_validation;
 mod instrument;
+mod rhythm;
 mod validation;
 
 pub use articulation::{
@@ -10,6 +11,7 @@ pub use articulation::{
     VibratoWidth,
 };
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
+pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};
 pub use validation::ValidationError;
 
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,8 @@ impl Meter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Measure {
     pub meter: Meter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_ticks: Option<u32>,
     #[serde(default)]
     pub section: Option<String>,
     #[serde(default)]
@@ -60,6 +64,24 @@ pub struct Measure {
     /// Total passes through the repeat, including the initial pass.
     #[serde(default)]
     pub repeat_end: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ending_passes: Vec<u8>,
+    /// Uninterpreted source navigation instructions such as D.S. or Fine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub navigation: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triplet_feel: Option<String>,
+}
+
+impl Measure {
+    pub fn duration_ticks(&self) -> Option<u32> {
+        let nominal = self.meter.measure_ticks()?;
+        match self.length_ticks {
+            Some(length) if length > 0 && length < nominal => Some(length),
+            Some(_) => None,
+            None => Some(nominal),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +152,8 @@ pub struct Track {
     pub events: Vec<Event>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub articulation_spans: Vec<ArticulationSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tuplets: Vec<Tuplet>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +192,10 @@ impl Song {
                     denominator: 4,
                 },
                 section: None,
+                length_ticks: None,
+                ending_passes: Vec::new(),
+                navigation: Vec::new(),
+                triplet_feel: None,
                 repeat_start: false,
                 repeat_end: None,
             }],

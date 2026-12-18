@@ -279,6 +279,12 @@ impl eframe::App for FretForge {
                             ));
                         }
                     }
+                    if report.tuplets + report.partial_measures + report.ending_measures != 0 {
+                        ui.small(format!(
+                            "{} tuplet groups · {} partial measures · {} measures with alternate endings",
+                            report.tuplets, report.partial_measures, report.ending_measures
+                        ));
+                    }
                     egui::ScrollArea::vertical()
                         .max_height(360.0)
                         .show(ui, |ui| {

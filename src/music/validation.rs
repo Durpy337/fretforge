@@ -60,12 +60,37 @@ impl Song {
         let mut measure_starts = vec![0];
         let mut end = 0;
         for (index, measure) in self.measures.iter().enumerate() {
-            let length = measure.meter.measure_ticks().ok_or_else(|| {
-                ValidationError(format!("Invalid meter in measure {}.", index + 1))
+            let length = measure.duration_ticks().ok_or_else(|| {
+                ValidationError(format!(
+                    "Invalid meter or partial length in measure {}.",
+                    index + 1
+                ))
             })?;
             require(measure.repeat_end.is_none_or(|passes| passes >= 2), || {
                 format!("Invalid repeat count in measure {}.", index + 1)
             })?;
+            require(
+                measure.ending_passes.first().is_none_or(|&pass| pass > 0)
+                    && measure
+                        .ending_passes
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                    && measure
+                        .triplet_feel
+                        .as_ref()
+                        .is_none_or(|name| !name.trim().is_empty() && name.len() <= 256)
+                    && measure.navigation.len() <= 64
+                    && measure
+                        .navigation
+                        .iter()
+                        .all(|sign| !sign.trim().is_empty() && sign.len() <= 1024),
+                || {
+                    format!(
+                        "Invalid ending passes or navigation in measure {}.",
+                        index + 1
+                    )
+                },
+            )?;
             end += Tick::from(length);
             measure_starts.push(end);
         }
@@ -169,6 +194,9 @@ impl Song {
             }
             validate_lanes(&mut voices, "voice")?;
             validate_lanes(&mut strings, "string")?;
+            if !track.tuplets.is_empty() {
+                super::rhythm::validate(track, &index)?;
+            }
         }
 
         let mut targets = HashSet::new();

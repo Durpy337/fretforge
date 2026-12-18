@@ -395,30 +395,34 @@ impl Audition {
         let beat = i64::from(pos.beat) + i64::from(direction);
         let order = self.transport.order();
         let timeline = self.timeline();
+        let Some(current) = order.occurrences().get(index) else {
+            return;
+        };
+        let unit = Tick::from(pos.meter.beat_ticks().unwrap_or(1));
         let target = if beat < 0 {
             let previous = index.saturating_sub(1);
             let occ = &order.occurrences()[previous];
             let unit = timeline
                 .position(occ.written_start as f64)
                 .and_then(|p| p.meter.beat_ticks())
-                .unwrap_or(0);
+                .unwrap_or(1);
             order.at_written_tick(
                 timeline,
                 previous,
                 if previous == index {
                     0
                 } else {
-                    occ.written_start + occ.length - Tick::from(unit)
+                    occ.written_start
+                        + (occ.length.saturating_sub(1) / Tick::from(unit)) * Tick::from(unit)
                 },
             )
-        } else if beat >= i64::from(pos.meter.beats) {
+        } else if beat as Tick * unit >= current.length {
             order
                 .occurrences()
                 .get(index + 1)
                 .map_or(order.end(), |occ| occ.seconds)
         } else {
-            let tick = timeline.starts()[pos.measure]
-                + (beat as Tick) * Tick::from(pos.meter.beat_ticks().unwrap_or(0));
+            let tick = current.written_start + beat as Tick * unit;
             order.at_written_tick(timeline, index, tick)
         };
         self.seek_seconds(target, now);

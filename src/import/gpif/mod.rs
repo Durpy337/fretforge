@@ -5,13 +5,15 @@ mod modern;
 mod technique;
 mod xml;
 
+use super::rhythm::{SourceRhythm, Time};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use guitarpro::io::gpif as gp;
 
 use crate::{
     import::{Format, ImportError, Report, WarningKind as W, malformed},
-    music::{Contributor, Measure, Meter, Song, TICKS_PER_QUARTER, Tempo, Tick},
+    music::{Contributor, Measure, Meter, Song, Tempo, Tick},
     project::Project,
 };
 
@@ -102,10 +104,7 @@ pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, Impo
             });
         }
     }
-    if extras.anacrusis {
-        report.warn(W::Timing, "The pickup is padded to its declared meter because native measures have no separate pickup length.");
-    }
-    let (measures, starts) = measures(&source, report)?;
+    let (measures, starts) = measures(&source, &graph, &extras, report)?;
     if modern {
         modern::report_metadata(&source, &extras, report);
     }
@@ -372,6 +371,8 @@ impl<'a> Graph<'a> {
 
 fn measures(
     source: &gp::Gpif,
+    graph: &Graph<'_>,
+    extras: &xml::Extras,
     report: &mut Report,
 ) -> Result<(Vec<Measure>, Vec<Tick>), ImportError> {
     let mut starts = vec![0];
@@ -420,13 +421,51 @@ fn measures(
                     })
             })
             .transpose()?;
-        if bar
+        let mut ending_passes = Vec::new();
+        for pass in bar
             .alternate_endings
             .as_deref()
-            .is_some_and(|s| !s.trim().is_empty() && s != "0")
-            || bar.directions.is_some()
+            .unwrap_or("")
+            .split_whitespace()
         {
-            report.warn_at(W::Navigation, "Alternate endings or navigation jumps are unsupported. Ordinary repeats are retained.", || format!("M{}", index + 1));
+            if pass == "0"
+                && bar
+                    .alternate_endings
+                    .as_deref()
+                    .is_some_and(|value| value.trim() == "0")
+            {
+                break;
+            }
+            let pass = pass
+                .parse::<u8>()
+                .ok()
+                .filter(|&pass| pass > 0)
+                .ok_or_else(|| malformed(format!("invalid alternate ending at M{}", index + 1)))?;
+            if ending_passes.len() == 255 || ending_passes.contains(&pass) {
+                return Err(malformed(format!(
+                    "duplicate or excessive ending passes at M{}",
+                    index + 1
+                )));
+            }
+            ending_passes.push(pass);
+        }
+        ending_passes.sort_unstable();
+        let navigation: Vec<_> = bar
+            .directions
+            .iter()
+            .flat_map(|directions| &directions.signs)
+            .map(|direction| match direction {
+                gp::Direction::Target(name) => format!("Target {name}"),
+                gp::Direction::Jump(name) => format!("Jump {name}"),
+                gp::Direction::Other => "Unknown direction".into(),
+            })
+            .collect();
+        if !navigation.is_empty() {
+            report.warn_at(
+                W::Navigation,
+                "GPIF navigation kept as inert source instructions.",
+                || format!("M{} · {}", index + 1, navigation.join(", ")),
+            );
         }
         if bar.fermatas.is_some() || bar.free_time.is_some() {
             report.warn_at(
@@ -435,15 +474,90 @@ fn measures(
                 || format!("M{}", index + 1),
             );
         }
-        starts.push(starts.last().unwrap() + Tick::from(meter.measure_ticks().unwrap()));
+        let nominal = meter.measure_ticks().unwrap();
+        let triplet_feel = extras
+            .triplet_feel
+            .get(index)
+            .and_then(|feel| feel.as_deref())
+            .map(str::trim)
+            .filter(|feel| !matches!(*feel, "" | "None" | "NoTripletFeel"))
+            .map(str::to_owned);
+        if let Some(name) = &triplet_feel {
+            report.warn_at(
+                W::Timing,
+                "GPIF triplet feel is preserved as written metadata.",
+                || format!("M{} · {name}", index + 1),
+            );
+        }
+        let length_ticks = if index == 0 && extras.anacrusis {
+            pickup_length(graph, nominal, report)?
+        } else {
+            None
+        };
+        starts.push(starts.last().unwrap() + Tick::from(length_ticks.unwrap_or(nominal)));
         measures.push(Measure {
             meter,
+            length_ticks,
             repeat_start,
             repeat_end,
+            ending_passes,
+            navigation,
+            triplet_feel,
             section,
         });
     }
     Ok((measures, starts))
+}
+
+/// The explicit Anacrusis flag permits shortening. Empty voices and the
+/// conventional whole-bar rest placeholder provide no evidence of its length.
+fn pickup_length(
+    graph: &Graph<'_>,
+    nominal: u32,
+    report: &mut Report,
+) -> Result<Option<u32>, ImportError> {
+    let mut longest = 0;
+    let mut fractional_boundary = false;
+    for bars in &graph.track_bars {
+        for voice in graph.bars.get(&bars[0]).into_iter().flatten() {
+            let Some(beats) = graph.voices.get(voice) else {
+                continue;
+            };
+            let mut clock = Time::ZERO;
+            for id in beats {
+                let beat = &graph.beats[id];
+                if beat
+                    .source
+                    .grace_notes
+                    .as_deref()
+                    .is_some_and(|grace| !matches!(grace, "" | "None"))
+                    || (beats.len() == 1
+                        && beat.notes.is_empty()
+                        && beat.rhythm.note_value == "Whole")
+                {
+                    continue;
+                }
+                clock = clock.add(SourceRhythm::gpif(beat.rhythm)?.time())?;
+            }
+            if clock.ticks() >= longest && clock.ticks() != 0 {
+                fractional_boundary =
+                    clock.den != 1 || (clock.ticks() == longest && fractional_boundary);
+                longest = clock.ticks();
+            }
+        }
+    }
+    if longest == 0 || longest >= nominal {
+        report.warn_at(W::Timing, "Anacrusis has no verifiable shorter written span. The declared meter supplies its length.", || "M1".into());
+        return Ok(None);
+    }
+    if fractional_boundary {
+        report.warn_at(
+            W::Timing,
+            "Anacrusis endpoint rounded to the nearest native tick.",
+            || "M1".into(),
+        );
+    }
+    Ok(Some(longest))
 }
 
 fn tempos(
@@ -527,89 +641,4 @@ fn tempos(
         .into_iter()
         .map(|(tick, milli_bpm)| Tempo { tick, milli_bpm })
         .collect())
-}
-
-#[derive(Clone, Copy)]
-struct Time {
-    num: i128,
-    den: i128,
-}
-
-impl Time {
-    const ZERO: Self = Self { num: 0, den: 1 };
-
-    fn new(num: i128, den: i128) -> Self {
-        let mut a = num;
-        let mut b = den;
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        Self {
-            num: num / a,
-            den: den / a,
-        }
-    }
-
-    fn rhythm(source: &gp::Rhythm) -> Result<Self, ImportError> {
-        let whole = i128::from(TICKS_PER_QUARTER) * 4;
-        let base = match source.note_value.as_str() {
-            "Long" => return Ok(Self::new(whole * 4, 1)),
-            "DoubleWhole" | "Breve" => return Ok(Self::new(whole * 2, 1)),
-            "Whole" => 1,
-            "Half" => 2,
-            "Quarter" => 4,
-            "Eighth" => 8,
-            "16th" => 16,
-            "32nd" => 32,
-            "64th" => 64,
-            "128th" => 128,
-            "256th" => 256,
-            _ => {
-                return Err(malformed(format!(
-                    "unknown GPIF note value {}",
-                    source.note_value
-                )));
-            }
-        };
-        let dots = source
-            .augmentation_dot
-            .as_ref()
-            .map_or(0, |dots| dots.count);
-        let (num, den) = source
-            .primary_tuplet
-            .as_ref()
-            .map_or((1, 1), |t| (t.num, t.den));
-        if !(0..=3).contains(&dots) || !(1..=64).contains(&num) || !(1..=64).contains(&den) {
-            return Err(malformed("invalid GPIF augmentation or tuplet ratio"));
-        }
-        Ok(Self::new(
-            whole * ((2 << dots) - 1) * i128::from(den),
-            base * (1 << dots) * i128::from(num),
-        ))
-    }
-
-    fn add(self, other: Self) -> Result<Self, ImportError> {
-        let invalid = || malformed("GPIF rhythm arithmetic overflow");
-        let gcd = self.den / Self::new(self.den, other.den).num;
-        let scale = other.den / gcd;
-        let den = self.den.checked_mul(scale).ok_or_else(invalid)?;
-        let num = self
-            .num
-            .checked_mul(scale)
-            .and_then(|a| {
-                other
-                    .num
-                    .checked_mul(self.den / gcd)
-                    .and_then(|b| a.checked_add(b))
-            })
-            .ok_or_else(invalid)?;
-        Ok(Self::new(num, den))
-    }
-
-    fn ticks(self) -> u32 {
-        let round = self.num % self.den >= self.den / 2 + self.den % 2;
-        (self.num / self.den + i128::from(round))
-            .try_into()
-            .unwrap_or(u32::MAX)
-    }
 }

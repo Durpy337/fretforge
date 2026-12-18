@@ -44,6 +44,7 @@ fn fixture() -> Song {
         mixer: Mixer::default(),
         events,
         articulation_spans: Vec::new(),
+        tuplets: Vec::new(),
     };
     let bend = Articulation::StringBend {
         kind: BendKind::Bend,
@@ -150,6 +151,10 @@ fn expanded_repeats_restore_written_tempo_and_seek_the_current_pass() -> TestRes
     song.measures[1].repeat_end = Some(3);
     song.measures.push(Measure {
         repeat_start: false,
+        length_ticks: None,
+        ending_passes: Vec::new(),
+        navigation: Vec::new(),
+        triplet_feel: None,
         repeat_end: None,
         ..song.measures[0].clone()
     });
@@ -170,11 +175,72 @@ fn expanded_repeats_restore_written_tempo_and_seek_the_current_pass() -> TestRes
     assert_eq!(order.seek(&timeline, 120, third + 0.1), third + 0.125);
     let capped = Measure {
         repeat_start: true,
+        length_ticks: None,
+        ending_passes: Vec::new(),
+        navigation: Vec::new(),
+        triplet_feel: None,
         repeat_end: Some(255),
         ..Song::blank().measures.remove(0)
     };
     song.measures = vec![capped; 400];
     assert!(PlaybackMap::expanded(&song, &Timeline::new(&song)).is_err());
+    Ok(())
+}
+
+#[test]
+fn nested_repeats_keep_independent_ending_passes_and_bound_invalid_forms() -> TestResult {
+    let mut song = Song::blank();
+    song.measures.resize(7, song.measures[0].clone());
+    song.measures[0].repeat_start = true;
+    song.measures[1].repeat_start = true;
+    song.measures[2].repeat_end = Some(2);
+    song.measures[2].ending_passes = vec![1];
+    song.measures[3].ending_passes = vec![2];
+    song.measures[4].repeat_end = Some(2);
+    song.measures[4].ending_passes = vec![1];
+    song.measures[5].ending_passes = vec![2];
+    let order = PlaybackMap::expanded(&song, &Timeline::new(&song))?;
+    assert_eq!(
+        order
+            .occurrences()
+            .iter()
+            .map(|occ| occ.measure)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 1, 3, 4, 0, 1, 2, 1, 3, 5, 6]
+    );
+    song.measures[3].ending_passes = vec![5];
+    assert!(PlaybackMap::expanded(&song, &Timeline::new(&song)).is_err());
+    Ok(())
+}
+
+#[test]
+fn pickup_uses_nominal_count_in_and_its_own_playback_length() -> TestResult {
+    use fretforge::audio::practice::Options;
+    let mut song = Song::blank();
+    song.measures.resize(2, song.measures[0].clone());
+    song.measures[0].length_ticks = Some(240);
+    let seq = Arc::new(Sequence::new(&song)?);
+    assert_eq!(seq.order.occurrences()[1].seconds, 0.25);
+    let mut renderer = Renderer::new(seq, bank::load(None)?, 8000, &[], 0.85)?;
+    renderer.command(Command::Practice(Options {
+        metronome: true,
+        count_measures: 1,
+        ..Options::default()
+    }));
+    renderer.command(Command::Play {
+        seconds: 0.0,
+        speed: 1.0,
+        revision: 1,
+    });
+    renderer.command(Command::CountIn);
+    let count_peak = render_peak(&mut renderer, 15_999);
+    assert!(count_peak.0 > 0.025 && renderer.waiting().0);
+    assert_eq!(renderer.position(), 0.0);
+    renderer.render(2, |_, _| {});
+    assert!(!renderer.waiting().0);
+    assert!(render_peak(&mut renderer, 160).0 > 0.025);
+    renderer.render(1840, |_, _| {});
+    assert!(render_peak(&mut renderer, 160).0 > 0.025);
     Ok(())
 }
 

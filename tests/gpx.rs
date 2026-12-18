@@ -2,6 +2,8 @@
 mod fixture;
 #[path = "fixtures/gp_modern.rs"]
 mod modern;
+#[path = "fixtures/timing.rs"]
+mod timing;
 
 use std::sync::Arc;
 
@@ -19,6 +21,72 @@ use fretforge::{
 };
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn encoded_pickup_and_multi_measure_endings_preserve_playback_order() -> Result {
+    let zip = modern::archive(
+        &[
+            ("VERSION", b"7.0"),
+            (modern::SCORE, timing::STUDY.as_bytes()),
+        ],
+        zip::CompressionMethod::Deflated,
+    );
+    let gpx = timing::STUDY.replace("<GPVersion>7.5.0</GPVersion>", "<GPVersion>6</GPVersion>");
+    let gp8 = timing::STUDY.replace(
+        "<GPVersion>7.5.0</GPVersion>",
+        "<GPVersion>8.1.3</GPVersion><Encoding><EncodingDescription>GP8</EncodingDescription></Encoding>",
+    );
+    let zip8 = modern::archive(
+        &[("VERSION", b"7.0"), (modern::SCORE, gp8.as_bytes())],
+        zip::CompressionMethod::Stored,
+    );
+    for bytes in [zip, zip8, fixture::bcfs(&gpx)] {
+        let imported = import::import(&bytes, None)?;
+        let song = &imported.project.song;
+        let timeline = Timeline::new(song);
+        assert_eq!(timeline.starts(), [0, 480, 2400, 4320, 6240, 7680, 9120]);
+        assert_eq!(
+            (song.measures[0].length_ticks, song.measures[0].meter.beats),
+            (Some(480), 4)
+        );
+        assert_eq!(song.tempos[1].tick, 480);
+        assert_eq!(song.measures[5].navigation, ["Jump DaCapo", "Target Fine"]);
+        let seq = Sequence::new(song)?;
+        let order = &seq.order;
+        let playback: Vec<_> = order.occurrences().iter().map(|occ| occ.measure).collect();
+        assert_eq!(playback, [0, 1, 2, 3, 1, 2, 3, 1, 4, 5]);
+        let occurrence = &order.occurrences()[5];
+        assert_eq!(
+            order.seek(
+                &timeline,
+                occurrence.written_start,
+                occurrence.seconds + 0.05
+            ),
+            occurrence.seconds
+        );
+        let phrase = order
+            .practice_range(&timeline, 2400, 7680, occurrence.seconds)
+            .unwrap();
+        assert_eq!(
+            (phrase.start, phrase.end),
+            (occurrence.seconds, order.occurrences()[9].seconds)
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("timing.ffsong");
+        imported.project.save_new(&path)?;
+        assert_eq!(Project::load(&path)?, imported.project);
+    }
+    let nominal = timing::STUDY.replace("<Anacrusis/>", "");
+    let bytes = modern::archive(
+        &[(modern::SCORE, nominal.as_bytes())],
+        zip::CompressionMethod::Stored,
+    );
+    assert_eq!(
+        import::import(&bytes, None)?.project.song.measures[0].length_ticks,
+        None
+    );
+    Ok(())
+}
 
 fn chord(event: &Event) -> &[Note] {
     match &event.kind {
@@ -137,6 +205,7 @@ fn gpx_variants_resolve_written_order_tunings_and_instruments() -> Result {
         );
         assert!(song.measures[0].repeat_start);
         assert_eq!(song.measures[1].repeat_end, Some(2));
+        assert_eq!(song.measures[1].ending_passes, [1]);
         assert_eq!(
             song.tempos
                 .iter()
@@ -147,7 +216,6 @@ fn gpx_variants_resolve_written_order_tunings_and_instruments() -> Result {
         for kind in [
             WarningKind::Assets,
             WarningKind::Timing,
-            WarningKind::Navigation,
             WarningKind::Instrument,
             WarningKind::Technique,
         ] {
@@ -171,6 +239,19 @@ fn check_graces_ties_and_bends(imported: &import::Imported) -> Result {
     let track = &song.tracks[0];
     let timeline = Timeline::new(song);
     let notation = Notation::new(track, &timeline);
+    assert_eq!(
+        track
+            .tuplets
+            .iter()
+            .map(|group| (
+                group.voice,
+                group.ratio.actual,
+                group.ratio.normal,
+                group.bounds()
+            ))
+            .collect::<Vec<_>>(),
+        [(0, 3, 2, Some((720, 1200))), (1, 7, 4, Some((0, 960)))]
+    );
     let note = |source_id| {
         let source = imported
             .report
@@ -288,7 +369,7 @@ fn check_graces_ties_and_bends(imported: &import::Imported) -> Result {
             .iter()
             .map(|o| o.measure)
             .collect::<Vec<_>>(),
-        [0, 1, 0, 1]
+        [0, 1, 0]
     );
     assert_eq!(
         sequence
@@ -306,6 +387,72 @@ fn check_graces_ties_and_bends(imported: &import::Imported) -> Result {
             .count(),
         0
     );
+    Ok(())
+}
+
+#[test]
+fn gpif_quintuplet_rest_and_dots_round_trip() -> Result {
+    let score = fixture::study()
+        .replace("34 34 34 34 34 34 34", "34 34 34 34 34")
+        .replace("num=\"7\" den=\"4\"", "num=\"5\" den=\"4\"")
+        .replace("<Notes>134</Notes>", "<Notes/>");
+    let project = import::import(&modern::gp8(&score), None)?.project;
+    let quint = &project.song.tracks[0].tuplets[1];
+    assert_eq!(
+        (quint.ratio.actual, quint.ratio.normal, quint.bounds()),
+        (5, 4, Some((0, 960)))
+    );
+    assert!(
+        quint
+            .members
+            .iter()
+            .all(|member| member.note.is_none() && member.duration == 192)
+    );
+    assert!(
+        project.song.tracks[0]
+            .events
+            .iter()
+            .any(|event| event.duration_ticks == 720)
+    );
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("tuplets.ffsong");
+    project.save_new(&path)?;
+    assert_eq!(Project::load(&path)?, project);
+    let mut bad = project;
+    bad.song.tracks[0].tuplets[1].members[1].offset += 1;
+    assert!(bad.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn gpif_flat_prebend_holds_its_authored_pitch_and_swing_is_inert() -> Result {
+    let xml = fixture::study()
+        .replace(
+            r#"<Property name="PalmMuted"><Enable/></Property>"#,
+            r#"<Property name="Bended"><Enable/></Property><Property name="BendOriginValue"><Float>25</Float></Property><Property name="BendDestinationValue"><Float>25</Float></Property>"#,
+        )
+        .replace("</Time><Section>", "</Time><TripletFeel>Triplet8th</TripletFeel><Section>");
+    let imported = import::import(&modern::gp8(&xml), None)?;
+    let song = &imported.project.song;
+    assert_eq!(song.measures[0].triplet_feel.as_deref(), Some("Triplet8th"));
+    let note = &chord(&song.tracks[0].events[0])[0];
+    assert!(note.articulations.iter().any(|mark| matches!(mark,
+        A::StringBend { kind: fretforge::music::BendKind::PreBend, curve } if curve.0.iter().all(|point| point.cents == 50)
+    )));
+    let seq = Sequence::new(song)?;
+    let scheduled = seq
+        .notes
+        .iter()
+        .find(|plan| plan.source_note == note.id)
+        .unwrap();
+    let other = seq
+        .notes
+        .iter()
+        .find(|plan| plan.track == 0 && plan.source_note != note.id && plan.on == scheduled.on)
+        .unwrap();
+    assert_eq!(scheduled.modulation_at(0.0).0, 50.0);
+    assert_eq!(scheduled.modulation_at(240.0).0, 50.0);
+    assert_ne!(other.modulation_at(0.0).0, 50.0);
     Ok(())
 }
 
@@ -535,6 +682,7 @@ fn check_short_grace_audio(imported: import::Imported) -> Result {
     let (grace, principal) = (source_id(111), source_id(112));
     let mut song = imported.project.song;
     song.tracks.truncate(1);
+    song.tracks[0].tuplets.clear();
     song.tracks[0]
         .events
         .retain(|e| chord(e).iter().any(|n| n.id == grace || n.id == principal));

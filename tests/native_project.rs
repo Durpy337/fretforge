@@ -38,6 +38,10 @@ fn open_string_study() -> Project {
         },
         section: Some("Turnaround".into()),
         repeat_start: false,
+        length_ticks: None,
+        ending_passes: Vec::new(),
+        navigation: Vec::new(),
+        triplet_feel: None,
         repeat_end: Some(2),
     });
     song.tempos.push(Tempo {
@@ -162,6 +166,7 @@ fn preset_track(preset: InstrumentPreset) -> Track {
         mixer: Mixer::default(),
         events: Vec::new(),
         articulation_spans: Vec::new(),
+        tuplets: Vec::new(),
         instrument: Instrument {
             library: None,
             name: preset.label().into(),

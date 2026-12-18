@@ -45,6 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => None,
             },
             repeat_start: index == 8,
+            length_ticks: None,
+            ending_passes: Vec::new(),
+            navigation: Vec::new(),
+            triplet_feel: None,
             repeat_end: (index == 11).then_some(2),
         })
         .collect();
@@ -280,6 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             mixer: Mixer::default(),
             events,
             articulation_spans: spans,
+            tuplets: Vec::new(),
         });
     }
     let mut project = Project::new(song);

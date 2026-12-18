@@ -654,6 +654,45 @@ mod import_repair;
 #[path = "../../../tests/fixtures/gpx.rs"]
 mod gpx_study;
 
+#[path = "../../../tests/fixtures/timing.rs"]
+mod timing_study;
+
+#[test]
+fn pickup_heading_and_ending_brackets_follow_written_systems() -> TestResult {
+    let xml =
+        timing_study::STUDY.replace("<GPVersion>7.5.0</GPVersion>", "<GPVersion>6</GPVersion>");
+    let imported = fretforge::import::import(&gpx_study::bcfs(&xml), None)?;
+    let song = &imported.project.song;
+    let timeline = Timeline::new(song);
+    let score = TabScore::new(song, &song.tracks[0], &timeline).ok_or("tab score")?;
+    assert!(score.measures[0].heading.starts_with("1   4/4"));
+    assert!(score.measures[0].heading.contains("Pickup"));
+    assert!(score.measures[2].ending_left && !score.measures[2].ending_right);
+    assert!(!score.measures[3].ending_left && score.measures[3].ending_right);
+    for mode in [Mode::Wrapped, Mode::Horizontal] {
+        let layout = Layout::new(&score, options(130.0, mode), measure_text);
+        let system = &layout.systems[layout.measures[3].system];
+        let measure = &layout.measures[3];
+        let scene = Scene {
+            score: &score,
+            layout: &layout,
+            origin: Pos2::ZERO,
+            bounds: Rect::from_min_size(Pos2::ZERO, vec2(10_000.0, 10_000.0)),
+        };
+        assert!(system.ending_space > 0.0);
+        assert_eq!(
+            scene
+                .link_tooltip(pos2(measure.x + 10.0, system.top + 6.0))
+                .as_deref(),
+            Some("Alternate ending · passes 1, 2")
+        );
+        if mode == Mode::Wrapped {
+            assert_ne!(layout.measures[2].system, measure.system);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn gpx_grace_chords_and_tie_use_native_tablature_geometry() -> TestResult {
     use super::symbols::Symbol;
@@ -690,6 +729,11 @@ fn gpx_grace_chords_and_tie_use_native_tablature_geometry() -> TestResult {
                 .iter()
                 .any(|g| score.links[g.index].mark.symbol == Symbol::Tie && g.endpoints.is_some())
         );
+        let brackets = &layout.measures[1].tuplets;
+        assert_eq!(brackets.len(), 2);
+        assert!(brackets.iter().all(|group| group.left < group.right));
+        assert_eq!((brackets[0].ratio.actual, brackets[1].ratio.actual), (3, 7));
+        assert_ne!(brackets[0].lane, brackets[1].lane);
     }
     assert!(TabScore::new(song, &song.tracks[4], &Timeline::new(song)).is_none());
     assert!(TabScore::new(song, &song.tracks[5], &Timeline::new(song)).is_none());

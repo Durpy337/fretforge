@@ -88,3 +88,10 @@
 - Preserved modern staff and voice order, authored starting sound, supported percussion maps, concert pitch and authoritative fretted positions. Additional staves use separate native tracks.
 - Added inert embedded recording and synchronization diagnostics, with warnings for unsupported automation, proprietary patches and timing approximations.
 - Extended the local inspector and added original encoded GP7 and GP8 fixtures, cross-format event comparisons, native round trips and offline short-grace and extended-range PCM checks.
+
+### Milestone 006-B.3
+
+- Added written tuplet groups, exact cumulative rhythm conversion and tablature brackets with authored note values.
+- Added explicit GPIF pickup lengths and alternate-ending playback and engraving.
+- Preserved unsupported navigation and swing as written metadata. Corrected legacy bend units, retained held GPIF pre-bends and imported compatible legacy grace chords.
+- Extended the import report, local inspector and encoded timing regressions. Native format 2 remains writable and format 1 remains readable.

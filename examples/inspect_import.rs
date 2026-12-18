@@ -83,14 +83,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         let start = timeline.starts()[measure];
         let end = timeline.starts()[measure + 1];
         println!(
-            "Written M{} ticks {}..{} meter {:?} repeat start={} passes={:?}",
+            "Written M{} ticks {}..{} meter {:?} partial={:?} repeat start={} passes={:?} endings={:?}",
             measure + 1,
             start,
             end,
             m.meter,
+            m.length_ticks,
             m.repeat_start,
-            m.repeat_end
+            m.repeat_end,
+            m.ending_passes
         );
+        if !m.navigation.is_empty() || m.triplet_feel.is_some() {
+            println!(
+                "  Source navigation {:?} triplet feel {:?}",
+                m.navigation, m.triplet_feel
+            );
+        }
+        for group in native.tuplets.iter().filter(|group| {
+            group.measure as usize == measure && include_voice(usize::from(group.voice))
+        }) {
+            println!(
+                "  V{} tuplet {}:{} written {:?} {:?}",
+                group.voice + 1,
+                group.ratio.actual,
+                group.ratio.normal,
+                group.bounds(),
+                group.members
+            );
+        }
         for tempo in song
             .tempos
             .iter()
@@ -222,7 +242,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    println!("{:#?}", imported.report.warnings);
     let seq = Sequence::new(&reopened.song)?;
+    for (occurrence, entry) in seq
+        .order
+        .occurrences()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| (first..last).contains(&entry.measure))
+    {
+        println!(
+            "Occurrence {} M{} expanded {}..{} at {:.6}s",
+            occurrence + 1,
+            entry.measure + 1,
+            entry.expanded_start,
+            entry.expanded_start + entry.length,
+            entry.seconds
+        );
+    }
     for n in seq
         .notes
         .iter()
@@ -244,6 +281,5 @@ fn main() -> Result<(), Box<dyn Error>> {
             [on.round(), middle, off.round()].map(|tick| n.modulation_at(tick).0)
         );
     }
-    println!("{:#?}", imported.report.warnings);
     Ok(())
 }

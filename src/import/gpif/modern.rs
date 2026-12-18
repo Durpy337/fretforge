@@ -7,18 +7,6 @@ use super::xml;
 use crate::import::{RecordingSource, Report, SyncPoint, WarningKind as W};
 
 pub(super) fn report_metadata(source: &gp::Gpif, extras: &xml::Extras, report: &mut Report) {
-    for (bar, feel) in extras.triplet_feel.iter().enumerate() {
-        if let Some(feel) = feel
-            .as_deref()
-            .filter(|feel| !matches!(*feel, "" | "None" | "NoTripletFeel"))
-        {
-            report.warn_at(
-                W::Timing,
-                "Swing or triplet feel is reported without changing timing.",
-                || format!("M{}: {feel}", bar + 1),
-            );
-        }
-    }
     for bar in &extras.linear_tempos {
         report.warn_at(
             W::Timing,

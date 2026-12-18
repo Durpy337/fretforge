@@ -2,6 +2,7 @@
 use super::{ImportError, Report, WarningKind, technique::opaque_reason};
 use crate::music::*;
 use guitarpro::{GraceEffectTransition as G, model::legacy::effects::GraceEffect};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub(super) struct Request {
@@ -26,52 +27,70 @@ pub(super) fn materialize(
         .events
         .iter()
         .all(|event| event.voice == track.events[0].voice);
+    let incoming: HashSet<_> = track
+        .events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::Chord(notes) => Some(notes),
+            EventKind::Rest => None,
+        })
+        .flatten()
+        .filter_map(|note| note.tie_to)
+        .collect();
     let mut added = Vec::new();
-    for request in requests {
-        match place(track, starts, &request, monophonic_voice) {
-            Ok((grace, borrowed)) => {
-                if report.notes >= 100_000 {
+    for requests in requests.chunk_by(|a, b| a.event == b.event) {
+        match plan_chord(track, starts, requests, monophonic_voice, &incoming) {
+            Ok((mut grace, trim)) => {
+                let EventKind::Chord(notes) = &mut grace.kind else {
+                    unreachable!()
+                };
+                if report.notes + notes.len() > 100_000 {
                     return Err(ImportError::Limit("100,000 notes including grace notes"));
                 }
-                report.notes += 1;
-                if let EventKind::Chord(notes) = &grace.kind
-                    && notes[0]
-                        .articulations
+                report.notes += notes.len();
+                if notes.iter().any(|note| {
+                    note.articulations
                         .iter()
                         .any(|a| matches!(a, Articulation::Imported(_)))
-                {
-                    let event = &track.events[request.event];
+                }) {
+                    let event = &track.events[requests[0].event];
                     report.technique_at("Grace transition retained as metadata because it does not match the interval.", || {
-                        format!("{} · M{} V{} · beat offset {} ticks · {:?}", track.name, event.measure + 1,
-                            event.voice + 1, event.offset_ticks, request.effect.transition)
+                        format!("{} · M{} V{} · beat offset {} ticks", track.name, event.measure + 1, event.voice + 1, event.offset_ticks)
                     });
                 }
                 added.push(grace);
-                if borrowed {
+                if let Some(trim) = trim {
+                    let event = &mut track.events[trim.event];
+                    if trim.delay {
+                        event.offset_ticks += trim.ticks;
+                    }
+                    event.duration_ticks -= trim.ticks;
                     report.warn(WarningKind::Timing, "Grace timing borrows a short slot from a neighboring event. The source grace duration and frets are retained.");
                 }
             }
             Err(reason) => {
-                let event = &mut track.events[request.event];
+                let event = &mut track.events[requests[0].event];
                 let EventKind::Chord(notes) = &mut event.kind else {
                     unreachable!()
                 };
-                let note = &mut notes[request.note];
-                report.technique_at(
-                    &format!("Grace note retained as metadata: {reason}"),
-                    || {
-                        format!(
-                            "{} · M{} V{} · beat offset {} ticks · note {}",
-                            track.name,
-                            event.measure + 1,
-                            event.voice + 1,
-                            event.offset_ticks,
-                            note.id
-                        )
-                    },
-                );
-                note.articulations
-                    .push(opaque_reason("grace note", &request.effect, reason));
+                for request in requests {
+                    let note = &mut notes[request.note];
+                    report.technique_at(
+                        &format!("Grace note retained as metadata: {reason}"),
+                        || {
+                            format!(
+                                "{} · M{} V{} · beat offset {} ticks · note {}",
+                                track.name,
+                                event.measure + 1,
+                                event.voice + 1,
+                                event.offset_ticks,
+                                note.id
+                            )
+                        },
+                    );
+                    note.articulations
+                        .push(opaque_reason("grace note", &request.effect, reason));
+                }
             }
         }
     }
@@ -82,20 +101,63 @@ pub(super) fn materialize(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Trim {
+    event: usize,
+    ticks: u32,
+    delay: bool,
+}
+
+fn plan_chord(
+    track: &Track,
+    starts: &[Tick],
+    requests: &[Request],
+    single_voice: bool,
+    incoming: &HashSet<Uuid>,
+) -> Result<(Event, Option<Trim>), &'static str> {
+    let first = &requests[0];
+    let (mut planned, trim) = place(track, starts, first, single_voice, incoming)?;
+    for request in &requests[1..] {
+        if request.effect.is_on_beat != first.effect.is_on_beat
+            || request.effect.duration != first.effect.duration
+        {
+            return Err(
+                "The source grace chord has conflicting written placements or gate lengths.",
+            );
+        }
+        let (member, adjustment) = place(track, starts, request, single_voice, incoming)?;
+        if adjustment != trim {
+            return Err("The grace chord requires incompatible changes to its principal beat.");
+        }
+        if let EventKind::Chord(notes) = &mut planned.kind
+            && let EventKind::Chord(mut member) = member.kind
+        {
+            if notes.iter().any(|note| {
+                note.fingering.map(|f| f.string) == member[0].fingering.map(|f| f.string)
+            }) {
+                return Err("More than one simultaneous ornament uses the same guitar string.");
+            }
+            notes.append(&mut member);
+        }
+    }
+    Ok((planned, trim))
+}
+
 fn place(
-    track: &mut Track,
+    track: &Track,
     starts: &[Tick],
     request: &Request,
     single_voice: bool,
-) -> Result<(Event, bool), &'static str> {
+    incoming: &HashSet<Uuid>,
+) -> Result<(Event, Option<Trim>), &'static str> {
     let effect = &request.effect;
     let event = &track.events[request.event];
     let EventKind::Chord(notes) = &event.kind else {
         unreachable!()
     };
     let target = &notes[request.note];
-    if !single_voice || notes.len() != 1 || request.tied {
-        return Err("Chord, polyphonic, and tied grace timing requires additional source context.");
+    if !single_voice || request.tied {
+        return Err("Polyphonic or tied grace timing requires additional source context.");
     }
     let mut fingering = target
         .fingering
@@ -114,7 +176,7 @@ fn place(
     };
     let onset = starts[event.measure as usize] + Tick::from(event.offset_ticks);
     let (position, trim) = if effect.is_on_beat {
-        if !can_trim(event, length) || target.tie_to.is_some() {
+        if !can_trim(event, length) || notes.iter().any(|note| incoming.contains(&note.id)) {
             return Err("The principal beat cannot be shortened safely.");
         }
         (onset, Some(request.event))
@@ -198,16 +260,11 @@ fn place(
             "The source transition does not match the interval.",
         )),
     }
-    if let Some(index) = trim {
-        let trimmed = &mut track.events[index];
-        if effect.is_on_beat {
-            trimmed.offset_ticks += length;
-            trimmed.duration_ticks -= length;
-        } else {
-            let start = starts[trimmed.measure as usize] + Tick::from(trimmed.offset_ticks);
-            trimmed.duration_ticks = (position - start) as u32;
-        }
-    }
+    let trim = trim.map(|event| Trim {
+        event,
+        ticks: borrowed_ticks,
+        delay: effect.is_on_beat,
+    });
     Ok((
         Event {
             measure: measure as u32,
@@ -223,7 +280,7 @@ fn place(
                 articulations,
             }]),
         },
-        trim.is_some(),
+        trim,
     ))
 }
 
@@ -231,21 +288,18 @@ fn can_trim(event: &Event, ticks: u32) -> bool {
     event.duration_ticks > ticks
         && match &event.kind {
             EventKind::Rest => true,
-            EventKind::Chord(notes) => {
-                notes.len() == 1
-                    && notes.iter().all(|note| {
-                        note.tie_to.is_none()
-                            && !note.articulations.iter().any(|mark| {
-                                matches!(
-                                    mark,
-                                    Articulation::StringBend { .. }
-                                        | Articulation::Transition { .. }
-                                        | Articulation::TremoloBar { .. }
-                                        | Articulation::Trill { .. }
-                                        | Articulation::TremoloPicking { .. }
-                                )
-                            })
+            EventKind::Chord(notes) => notes.iter().all(|note| {
+                note.tie_to.is_none()
+                    && !note.articulations.iter().any(|mark| {
+                        matches!(
+                            mark,
+                            Articulation::StringBend { .. }
+                                | Articulation::Transition { .. }
+                                | Articulation::TremoloBar { .. }
+                                | Articulation::Trill { .. }
+                                | Articulation::TremoloPicking { .. }
+                        )
                     })
-            }
+            }),
         }
 }

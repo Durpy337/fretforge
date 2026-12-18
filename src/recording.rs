@@ -209,5 +209,9 @@ fn measure_tick(
     let beat_ticks = meter
         .beat_ticks()
         .ok_or_else(|| ValidationError("Invalid marker meter.".into()))?;
-    Ok(index.measure_starts[measure] + Tick::from(beat_ticks) * Tick::from(beat))
+    let tick = index.measure_starts[measure] + Tick::from(beat_ticks) * Tick::from(beat);
+    require(tick < index.measure_starts[measure + 1], || {
+        "Marker beat is outside the partial measure.".into()
+    })?;
+    Ok(tick)
 }

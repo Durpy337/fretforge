@@ -145,6 +145,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Gpif, Extras), ImportError> {
                 .map(|bar| bar.triplet_feel)
                 .collect(),
             words_and_music: extra.score.words_and_music,
+            secondary_tuplets: extra
+                .rhythms
+                .values
+                .into_iter()
+                .filter_map(|rhythm| Some((rhythm.id, rhythm.secondary_tuplet?)))
+                .collect(),
             tracks: extra
                 .tracks
                 .values
@@ -176,6 +182,7 @@ pub(super) struct Extras {
     pub linear_tempos: Vec<i32>,
     pub triplet_feel: Vec<Option<String>>,
     pub words_and_music: Option<String>,
+    pub secondary_tuplets: HashMap<i32, SecondaryTuplet>,
     pub tracks: HashMap<i32, Track>,
     pub beats: HashMap<i32, Beat>,
     pub notes: HashMap<i32, Note>,
@@ -194,6 +201,29 @@ struct ExtraDocument {
     tracks: Tracks,
     beats: Beats,
     notes: Notes,
+    rhythms: Rhythms,
+}
+
+#[derive(Deserialize)]
+struct Rhythms {
+    #[serde(rename = "Rhythm", default)]
+    values: Vec<Rhythm>,
+}
+
+#[derive(Deserialize)]
+struct Rhythm {
+    #[serde(rename = "@id")]
+    id: i32,
+    #[serde(rename = "SecondaryTuplet")]
+    secondary_tuplet: Option<SecondaryTuplet>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SecondaryTuplet {
+    #[serde(rename = "@num")]
+    pub actual: Option<i32>,
+    #[serde(rename = "@den")]
+    pub normal: Option<i32>,
 }
 
 #[derive(Deserialize)]

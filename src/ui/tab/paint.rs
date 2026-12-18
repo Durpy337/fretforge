@@ -333,8 +333,35 @@ impl Scene<'_> {
             self.repeat(painter, palette, right - 4.0 * m.unit, top, bottom, -1.0);
         }
         let system_start = index == system.range.start;
+        if !data.ending_passes.is_empty() {
+            let y = system.top + 5.0 * m.unit;
+            let a = self.at(left, y);
+            let b = self.at(right, y);
+            painter.line_segment([a, b], staff_line);
+            for (edge, closed) in [(a, data.ending_left), (b, data.ending_right)] {
+                if closed {
+                    painter.line_segment([edge, edge + vec2(0.0, 9.0 * m.unit)], staff_line);
+                }
+            }
+            if data.ending_left || system_start {
+                let label = data
+                    .ending_passes
+                    .iter()
+                    .map(u8::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                painter.text(
+                    a + vec2(6.0, 1.0) * m.unit,
+                    Align2::LEFT_TOP,
+                    format!("{label}."),
+                    font.clone(),
+                    palette.ink,
+                );
+            }
+        }
+        let heading_top = system.top + system.ending_space;
         painter.text(
-            self.at(left + 8.0 * m.unit, system.top + 12.0 * m.unit),
+            self.at(left + 8.0 * m.unit, heading_top + 12.0 * m.unit),
             Align2::LEFT_CENTER,
             if self.layout.options.changes_only && !data.meter_changed && !system_start {
                 &data.heading_short
@@ -361,7 +388,7 @@ impl Scene<'_> {
         if overlay.selected == Some((data.start, None)) {
             painter.hline(
                 self.at(left + 7.0 * m.unit, 0.0).x..=self.at(right - 7.0 * m.unit, 0.0).x,
-                self.at(0.0, system.top + 21.0 * m.unit).y,
+                self.at(0.0, heading_top + 21.0 * m.unit).y,
                 Stroke::new(2.0_f32, palette.accent),
             );
         }
@@ -396,7 +423,7 @@ impl Scene<'_> {
                 self.paint_tempo(
                     painter,
                     x,
-                    system.top + 30.0 * m.unit,
+                    heading_top + 30.0 * m.unit,
                     tempo,
                     &font,
                     palette.accent,
@@ -485,7 +512,9 @@ impl Scene<'_> {
                     self.at(x, y),
                     rhythm,
                     event.notes.is_empty(),
-                    event.duration,
+                    event.tuplet.map_or(event.duration, |(_, value)| {
+                        value.units().unwrap_or(0) * 1920 / 2048
+                    }),
                 );
             }
         }
@@ -500,6 +529,29 @@ impl Scene<'_> {
             painter.line_segment(
                 [self.at(left + beam.left, y), self.at(left + beam.right, y)],
                 Stroke::new(2.4 * m.unit, palette.secondary),
+            );
+        }
+        for tuplet in &measure.tuplets {
+            let y = system.top + system.rhythm + tuplet.lane as f32 * m.rhythm_step + 20.0 * m.unit;
+            let a = self.at(left + tuplet.left, y);
+            let b = self.at(left + tuplet.right, y);
+            let center = a.lerp(b, 0.5);
+            let label = tuplet.ratio.actual.to_string();
+            let gap = (label.len() as f32 * 3.5 + 2.0) * m.unit;
+            let stroke = Stroke::new(m.unit, palette.secondary);
+            if center.x - gap > a.x {
+                painter.line_segment([a, center - vec2(gap, 0.0)], stroke);
+                painter.line_segment([center + vec2(gap, 0.0), b], stroke);
+                for edge in [a, b] {
+                    painter.line_segment([edge, edge - vec2(0.0, 3.0 * m.unit)], stroke);
+                }
+            }
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(m.text_font),
+                palette.secondary,
             );
         }
     }
@@ -697,6 +749,36 @@ impl Scene<'_> {
         let visible = self
             .layout
             .visible_measures(system, Rect::from_min_max(point, point));
+        let m = self.layout.metrics;
+        for index in visible.clone() {
+            let measure = &self.layout.measures[index];
+            let passes = &self.score.measures[index].ending_passes;
+            if !passes.is_empty()
+                && (system.top..system.top + system.ending_space).contains(&point.y)
+                && (measure.x..measure.x + measure.width).contains(&point.x)
+            {
+                return Some(format!(
+                    "Alternate ending · passes {}",
+                    passes
+                        .iter()
+                        .map(u8::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            for group in &measure.tuplets {
+                let y =
+                    system.top + system.rhythm + group.lane as f32 * m.rhythm_step + 20.0 * m.unit;
+                if (point.y - y).abs() <= 5.0 * m.unit
+                    && (measure.x + group.left..=measure.x + group.right).contains(&point.x)
+                {
+                    return Some(format!(
+                        "Tuplet · {} in the time of {}",
+                        group.ratio.actual, group.ratio.normal
+                    ));
+                }
+            }
+        }
         self.segments(system, visible)
             .find(|segment| {
                 if let Some(path) = segment.path {

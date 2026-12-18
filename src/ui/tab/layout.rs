@@ -116,12 +116,20 @@ pub(super) struct Beam {
     pub level: u8,
 }
 
+pub(super) struct TupletGeometry {
+    pub left: f32,
+    pub right: f32,
+    pub lane: usize,
+    pub ratio: fretforge::music::TupletRatio,
+}
+
 pub(super) struct Measure {
     pub x: f32,
     pub width: f32,
     pub system: usize,
     pub columns: Vec<Column>,
     pub beams: Vec<Beam>,
+    pub tuplets: Vec<TupletGeometry>,
     marks: usize,
     unresolved: usize,
     voices: usize,
@@ -158,6 +166,7 @@ pub(super) struct System {
     pub staff: f32,
     pub rhythm: f32,
     pub link_y: f32,
+    pub ending_space: f32,
 }
 
 pub(super) struct LinkGeometry {
@@ -238,7 +247,15 @@ impl Layout {
                 .map(|link| link.lane + 1)
                 .max()
                 .unwrap_or(0);
-            let link_y = 44.0 * metrics.unit;
+            let ending_space = if score.measures[start..end]
+                .iter()
+                .any(|measure| !measure.ending_passes.is_empty())
+            {
+                20.0 * metrics.unit
+            } else {
+                0.0
+            };
+            let link_y = 44.0 * metrics.unit + ending_space;
             let staff =
                 link_y + ((lane_count + marks) as f32 * metrics.mark_step) + 10.0 * metrics.unit;
             let rhythm =
@@ -253,6 +270,7 @@ impl Layout {
                 staff,
                 rhythm,
                 link_y,
+                ending_space,
             });
             top += height + 15.0 * metrics.unit;
             start = end;
@@ -367,7 +385,10 @@ fn engrave(
         let mut unresolved = 0;
         let mut has_link = false;
         for (event_index, event) in column.events.iter().enumerate() {
-            let notation = Rhythm::from_ticks(event.duration);
+            let notation = event.tuplet.map_or_else(
+                || Rhythm::from_ticks(event.duration),
+                |(_, value)| Rhythm::from_value(value),
+            );
             if (options.rhythm || event.notes.is_empty()) && !event.grace_only() {
                 let lane = measure
                     .voices
@@ -567,12 +588,35 @@ fn engrave(
     } else {
         Vec::new()
     };
+    let tuplets = if options.rhythm {
+        let column_x = |offset| {
+            columns
+                .binary_search_by_key(&(measure.start + Tick::from(offset)), |column| column.tick)
+                .ok()
+                .map(|index| columns[index].x)
+        };
+        measure
+            .tuplets
+            .iter()
+            .filter_map(|group| {
+                Some(TupletGeometry {
+                    left: column_x(group.members.first()?.offset)? - 3.0 * m.unit,
+                    right: column_x(group.members.last()?.offset)? + 3.0 * m.unit,
+                    lane: measure.voices.binary_search(&group.voice).ok()?,
+                    ratio: group.ratio,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     Measure {
         x: 0.0,
         width: measure_width,
         system: 0,
         columns,
         beams,
+        tuplets,
         marks: max_marks,
         unresolved: max_unresolved,
         voices: if options.rhythm
@@ -610,7 +654,13 @@ fn beams(data: &MeasureData, columns: &mut [Column], unit: f32) -> Vec<Beam> {
             let beat = Tick::from(data.beam_ticks);
             if !prior_event.notes.is_empty()
                 && prior.tick + Tick::from(prior_event.duration) == col.tick
-                && (prior.tick - data.start) / beat == (col.tick - data.start) / beat
+                && match (prior_event.tuplet, event.tuplet) {
+                    (Some((a, _)), Some((b, _))) => a == b,
+                    (None, None) => {
+                        (prior.tick - data.start) / beat == (col.tick - data.start) / beat
+                    }
+                    _ => false,
+                }
             {
                 let flags = rhythm.notation.flags.min(prior_geom.notation.flags);
                 for level in 0..flags {

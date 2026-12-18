@@ -37,7 +37,7 @@ impl Timeline {
         let mut end = 0;
         for measure in &song.measures {
             timeline.meters.push(measure.meter);
-            end += Tick::from(measure.meter.measure_ticks().unwrap_or(0));
+            end += Tick::from(measure.duration_ticks().unwrap_or(0));
             timeline.starts.push(end);
         }
         let mut previous = TempoSegment {
@@ -112,8 +112,9 @@ impl Timeline {
             .min(self.meters.len().saturating_sub(1));
         let meter = *self.meters.get(measure)?;
         let beat_ticks = f64::from(meter.beat_ticks()?);
-        let beat = (((tick - self.starts[measure] as f64) / beat_ticks) as u32)
-            .min(u32::from(meter.beats) - 1);
+        let offset = (tick - self.starts[measure] as f64)
+            .min(self.starts[measure + 1].saturating_sub(self.starts[measure] + 1) as f64);
+        let beat = ((offset / beat_ticks) as u32).min(u32::from(meter.beats) - 1);
         let tempo = self
             .tempos
             .partition_point(|tempo| tempo.tick as f64 <= tick)

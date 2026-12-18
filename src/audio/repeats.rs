@@ -16,6 +16,115 @@ pub struct Occurrence {
     pub written_seconds: f64,
 }
 
+#[derive(Clone, Copy)]
+struct RepeatSpan {
+    start: usize,
+    tail: usize,
+    passes: u8,
+}
+
+struct RepeatPlan {
+    spans: Vec<RepeatSpan>,
+    close: Vec<Option<usize>>,
+    tail: Vec<Option<usize>>,
+    ending: Vec<Option<usize>>,
+}
+
+impl RepeatPlan {
+    fn new(song: &Song) -> Result<Self, &'static str> {
+        let len = song.measures.len();
+        let mut spans: Vec<RepeatSpan> = Vec::new();
+        let mut close = vec![None; len];
+        let mut starts = Vec::new();
+        let mut implicit = 0;
+        let mut trailing = None::<usize>;
+        for (index, measure) in song.measures.iter().enumerate() {
+            if !measure.repeat_start
+                && !measure.ending_passes.is_empty()
+                && let Some(owner) = trailing
+                && (starts.is_empty()
+                    || song.measures[index - 1].ending_passes == measure.ending_passes
+                    || song.measures[index - 1]
+                        .ending_passes
+                        .last()
+                        .is_some_and(|last| measure.ending_passes[0] > *last))
+            {
+                let span = &mut spans[owner];
+                span.tail = index;
+                if let Some(count) = measure.repeat_end {
+                    if count != span.passes {
+                        return Err("Alternate endings disagree about their repeat count.");
+                    }
+                    close[index] = Some(owner);
+                }
+                if starts.is_empty() {
+                    implicit = index + 1;
+                }
+                continue;
+            }
+            trailing = None;
+            if measure.repeat_start {
+                starts.push(index);
+            }
+            if let Some(passes) = measure.repeat_end.filter(|&passes| passes >= 2) {
+                let start = starts.pop().unwrap_or(implicit);
+                let owner = spans.len();
+                spans.push(RepeatSpan {
+                    start,
+                    tail: index,
+                    passes,
+                });
+                close[index] = Some(owner);
+                trailing = Some(owner);
+                if starts.is_empty() {
+                    implicit = index + 1;
+                }
+            }
+        }
+        let mut opens = vec![Vec::new(); len];
+        let mut tail = vec![None; len];
+        for (id, span) in spans.iter().enumerate().rev() {
+            opens[span.start].push(id);
+            if tail[span.tail].replace(id).is_some() {
+                return Err("More than one repeat uses the same ending boundary.");
+            }
+        }
+        let mut active = Vec::<usize>::new();
+        let mut ending = vec![None; len];
+        for (index, measure) in song.measures.iter().enumerate() {
+            while active.last().is_some_and(|&id| spans[id].tail < index) {
+                active.pop();
+            }
+            for &id in &opens[index] {
+                if active
+                    .last()
+                    .is_some_and(|&parent| spans[id].tail > spans[parent].tail)
+                {
+                    return Err("Repeat endings cross incompatible repeat scopes.");
+                }
+                active.push(id);
+            }
+            if !measure.ending_passes.is_empty() {
+                let &owner = active.last().ok_or("An alternate ending has no repeat.")?;
+                if measure
+                    .ending_passes
+                    .iter()
+                    .any(|&pass| pass == 0 || pass > spans[owner].passes)
+                {
+                    return Err("An alternate ending refers to a nonexistent repeat pass.");
+                }
+                ending[index] = Some(owner);
+            }
+        }
+        Ok(Self {
+            spans,
+            close,
+            tail,
+            ending,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct PlaybackMap {
     occurrences: Vec<Occurrence>,
@@ -25,38 +134,38 @@ pub struct PlaybackMap {
 
 impl PlaybackMap {
     pub fn expanded(song: &Song, timeline: &Timeline) -> Result<Self, &'static str> {
-        let mut starts = Vec::new();
-        let mut anchors = vec![None; song.measures.len()];
-        let mut implicit_start = 0;
-        for (index, measure) in song.measures.iter().enumerate() {
-            if measure.repeat_start {
-                starts.push(index);
-            }
-            if let Some(passes) = measure.repeat_end.filter(|&passes| passes >= 2) {
-                let start = starts.pop().unwrap_or(implicit_start);
-                anchors[index] = Some((start, passes));
-                if starts.is_empty() {
-                    implicit_start = index + 1;
-                }
-            }
-        }
-        let mut count = vec![0u8; anchors.len()];
+        let plan = RepeatPlan::new(song)?;
+        let mut passes = vec![1; plan.spans.len()];
         let mut order = Vec::new();
         let mut index = 0;
-        while index < anchors.len() {
-            if order.len() == MAX_OCCURRENCES {
-                return Err("Repeat expansion exceeds 100,000 measure occurrences.");
+        let mut steps = 0;
+        while index < song.measures.len() {
+            steps += 1;
+            if order.len() == MAX_OCCURRENCES || steps > MAX_OCCURRENCES * 2 {
+                return Err("Repeat expansion exceeds its measure occurrence budget.");
             }
-            order.push(index);
-            if let Some((start, passes)) = anchors[index] {
-                count[index] += 1;
-                if count[index] < passes {
-                    index = start;
+            let included = plan.ending[index]
+                .is_none_or(|owner| song.measures[index].ending_passes.contains(&passes[owner]));
+            if included {
+                order.push(index);
+            }
+            let boundary =
+                plan.tail[index].or_else(|| included.then_some(plan.close[index]).flatten());
+            if let Some(owner) = boundary {
+                let span = &plan.spans[owner];
+                if passes[owner] < span.passes {
+                    passes[owner] += 1;
+                    index = span.start;
                     continue;
                 }
-                count[index] = 0;
+                if plan.tail[index] == Some(owner) {
+                    passes[owner] = 1;
+                }
             }
             index += 1;
+        }
+        if order.is_empty() {
+            return Err("Repeat endings leave no playable measures.");
         }
         Ok(Self::from_order(song, timeline, order))
     }
@@ -156,6 +265,10 @@ impl PlaybackMap {
         current: f64,
     ) -> Option<super::practice::LoopRange> {
         if a >= b || b > timeline.end() {
+            return None;
+        }
+        let a_measure = timeline.position(a as f64)?.measure;
+        if self.passes.get(a_measure)?.is_empty() {
             return None;
         }
         let start = self.seek(timeline, a, current);

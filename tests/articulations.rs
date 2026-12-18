@@ -66,6 +66,7 @@ fn study() -> (Project, Uuid) {
             })
             .collect(),
         articulation_spans: Vec::new(),
+        tuplets: Vec::new(),
     });
     (Project::new(song), target)
 }

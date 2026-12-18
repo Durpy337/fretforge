@@ -1,5 +1,5 @@
 //! Translate legacy markings and preserve unsupported source parameters.
-use super::{Report, WarningKind};
+use super::{Format, Report, WarningKind};
 use crate::music::*;
 use guitarpro as gp;
 
@@ -117,12 +117,26 @@ pub(super) fn map(
     for (curve, bar) in [(e.bend.as_ref(), false), (beat.tremolo_bar.as_ref(), true)] {
         if let Some(bend) = curve {
             let mut points = std::collections::BTreeMap::new();
-            for p in &bend.points {
-                let time = (f64::from(p.position) * f64::from(ticks)
-                    / f64::from(bend.max_position.max(1)))
-                .round() as Tick;
-                let cents = i16::from(p.value) * 100 / i16::from(bend.semitone_length.max(1));
-                points.insert(time.min(Tick::from(ticks)), cents);
+            let gp3_dip = bar && report.format == Format::Gp3;
+            if gp3_dip {
+                let raw =
+                    (-i32::from(bend.value) * 2).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                points.extend([
+                    (0, 0),
+                    (Tick::from(ticks.div_ceil(2)), raw as i16),
+                    (Tick::from(ticks), 0),
+                ]);
+            } else {
+                report.warn(
+                    WarningKind::Technique,
+                    "The legacy decoder rounds bend points to quarter tones and twelfths of the gate.",
+                );
+                let divisor = Tick::from(bend.max_position.max(1));
+                for p in &bend.points {
+                    let time = (Tick::from(p.position) * Tick::from(ticks) + divisor / 2) / divisor;
+                    let cents = i16::from(p.value) * 50 / i16::from(bend.semitone_length.max(1));
+                    points.insert(time.min(Tick::from(ticks)), cents);
+                }
             }
             if let Some((_, &first)) = points.first_key_value() {
                 points.entry(0).or_insert(first);

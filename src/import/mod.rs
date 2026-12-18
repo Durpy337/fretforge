@@ -3,6 +3,7 @@ mod gpif;
 mod gpx;
 mod legacy;
 mod modern;
+mod rhythm;
 
 use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
@@ -120,6 +121,9 @@ pub struct Report {
     pub major_version: Option<u8>,
     pub voices: usize,
     pub rests: usize,
+    pub tuplets: usize,
+    pub partial_measures: usize,
+    pub ending_measures: usize,
     pub skipped_files: usize,
     pub assets: Vec<Asset>,
     pub sync_points: Vec<SyncPoint>,
@@ -140,6 +144,9 @@ impl Report {
             major_version: None,
             voices: 0,
             rests: 0,
+            tuplets: 0,
+            partial_measures: 0,
+            ending_measures: 0,
             skipped_files: 0,
             assets: Vec::new(),
             sync_points: Vec::new(),
@@ -331,7 +338,28 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
     project
         .validate()
         .map_err(|error| ImportError::InvalidScore(error.to_string()))?;
+    if project
+        .song
+        .measures
+        .iter()
+        .any(|measure| !measure.ending_passes.is_empty())
+        && let Err(reason) = crate::audio::repeats::PlaybackMap::expanded(
+            &project.song,
+            &crate::transport::Timeline::new(&project.song),
+        )
+    {
+        report.warn_at(
+            WarningKind::Navigation,
+            "Alternate ending playback is unavailable for this repeat structure.",
+            || reason.into(),
+        );
+    }
+    for measure in &project.song.measures {
+        report.partial_measures += usize::from(measure.length_ticks.is_some());
+        report.ending_measures += usize::from(!measure.ending_passes.is_empty());
+    }
     for track in &project.song.tracks {
+        report.tuplets += track.tuplets.len();
         report.voices += track
             .events
             .iter()

@@ -308,6 +308,7 @@ pub(super) fn track(
             mixer,
             events: Vec::new(),
             articulation_spans: Vec::new(),
+            tuplets: Vec::new(),
         },
         Route {
             percussion,

@@ -81,3 +81,10 @@
 - Added GP6 GPX import through the existing native picker, with bounded BCFS and BCFZ decoding and a GPIF reference adapter.
 - Preserved GPIF track and voice order, tuning, rhythmic timing, ties, supported grace notes and guitar techniques. Added diagnostics for substitutions, unsupported timing and embedded files.
 - Extended the local inspector with GPIF object IDs and added original encoded GPX, tablature geometry and offline synthesis regression tests.
+
+### Milestone 006-B.2
+
+- Added local GP7 and GP8 ZIP imports, GPIF-based version detection and bounded archive validation. The picker identifies supported scores by content.
+- Preserved modern staff and voice order, authored starting sound, supported percussion maps, concert pitch and authoritative fretted positions. Additional staves use separate native tracks.
+- Added inert embedded recording and synchronization diagnostics, with warnings for unsupported automation, proprietary patches and timing approximations.
+- Extended the local inspector and added original encoded GP7 and GP8 fixtures, cross-format event comparisons, native round trips and offline short-grace and extended-range PCM checks.

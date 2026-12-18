@@ -9,7 +9,7 @@ use super::{
     xml,
 };
 use crate::{
-    import::{ImportError, NoteSource, Report, WarningKind as W, malformed},
+    import::{Format, ImportError, NoteSource, Report, WarningKind as W, malformed},
     music::{
         Articulation as A, Event, EventKind, GraceTiming, Note, Tick, Track,
         TransitionTechnique as T,
@@ -27,7 +27,8 @@ pub(super) struct Work {
 }
 
 pub(super) struct TrackInput<'a> {
-    pub percussion: bool,
+    pub route: instrument::Route,
+    pub drum_map: &'a [Option<i16>],
     pub index: usize,
     pub bars: &'a [i32],
     pub graph: &'a Graph<'a>,
@@ -382,7 +383,8 @@ fn materialize(
     report: &mut Report,
 ) -> Result<(), ImportError> {
     let TrackInput {
-        percussion,
+        route,
+        drum_map,
         index: track_index,
         extras,
         starts,
@@ -404,7 +406,9 @@ fn materialize(
                 source_note,
                 extra,
                 track.instrument.tuning.as_ref(),
-                percussion,
+                route,
+                drum_map,
+                report.format == Format::Gp,
             );
             let Some(pitch) = pitch else {
                 report.warn_at(W::Fingering, "A GPIF note has neither a supported sounding pitch nor a mapped percussion key. It was skipped.", || format!("{location} · note {}", source_note.id));
@@ -444,6 +448,13 @@ fn materialize(
                 return Err(ImportError::Limit("240,000 GPIF articulation instances"));
             }
             let id = Uuid::new_v4();
+            let property = |name| {
+                source_note
+                    .properties
+                    .properties
+                    .iter()
+                    .find(|p| p.name == name)
+            };
             report.notes += 1;
             report.note_sources.push(NoteSource {
                 track: track_index,
@@ -455,6 +466,16 @@ fn materialize(
                 native: id,
                 written_offset: slot.offset,
                 written_duration: slot.duration,
+                fret: property("Fret").and_then(|p| p.fret),
+                string: property("String").and_then(|p| p.string),
+                midi: property("Midi")
+                    .or_else(|| property("MidiPitch"))
+                    .and_then(|p| p.number),
+                velocity: extra.velocity,
+                slide_flags: property("Slide").and_then(|p| p.flags),
+                tie_in: link.tie_in,
+                tie_out: link.tie_out,
+                hammer_origin: link.hammer,
             });
             notes.push(Note {
                 id,

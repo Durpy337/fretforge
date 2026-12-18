@@ -5,7 +5,7 @@ use fretforge::{
     music::{Articulation, EventKind, Pitch},
 };
 
-fn fixture(version: u8, minor: u8) -> Vec<u8> {
+fn study() -> guitarpro::Song {
     let mut score = guitarpro::Song {
         name: "Copper Interval Study".into(),
         artist: "FretForge test fixtures".into(),
@@ -63,8 +63,85 @@ fn fixture(version: u8, minor: u8) -> Vec<u8> {
     track.measures.push(bar);
     score.tracks.push(track);
     score
+}
+
+fn fixture(version: u8, minor: u8) -> Vec<u8> {
+    study()
         .write((version, minor, 0), None)
         .expect("original test score must serialize")
+}
+
+#[test]
+fn original_legacy_study_has_the_same_normalized_events_in_gp3_through_modern_zip() {
+    let source = study();
+    let scores = [
+        fixture(3, 0),
+        fixture(4, 0),
+        fixture(5, 0),
+        fixture(5, 1),
+        source.write_gpx().unwrap(),
+        source.write_gp().unwrap(),
+    ];
+    for data in scores {
+        let imported = import::import(&data, None).unwrap();
+        let song = &imported.project.song;
+        let track = &song.tracks[0];
+        assert_eq!(song.tempos[0].milli_bpm, 110_000);
+        assert_eq!(
+            (
+                song.measures[0].meter.beats,
+                song.measures[0].meter.denominator
+            ),
+            (4, 4)
+        );
+        let tuning = track.instrument.tuning.as_ref().unwrap();
+        let mut strings = tuning
+            .open_strings()
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>();
+        strings.sort_unstable();
+        assert_eq!(strings, [37, 42, 47, 52, 57, 61, 66]);
+        let event = &track.events[0];
+        assert_eq!(
+            (
+                event.measure,
+                event.voice,
+                event.offset_ticks,
+                event.duration_ticks
+            ),
+            (0, 0, 0, 480)
+        );
+        let EventKind::Chord(notes) = &event.kind else {
+            panic!("expected the first event to be a chord");
+        };
+        let mut normalized = notes
+            .iter()
+            .map(|note| {
+                let f = note.fingering.unwrap();
+                (
+                    note.pitch.0,
+                    tuning.open_strings()[f.string as usize].0,
+                    f.fret,
+                    note.velocity,
+                )
+            })
+            .collect::<Vec<_>>();
+        normalized.sort_unstable();
+        assert_eq!(normalized, [(40, 37, 3, 95), (66, 66, 0, 95)]);
+        let rest = &track.events[1];
+        assert!(matches!(rest.kind, EventKind::Rest));
+        assert_eq!((rest.offset_ticks, rest.duration_ticks), (480, 480));
+        let scheduled = Sequence::new(song).unwrap();
+        assert_eq!(
+            scheduled
+                .notes
+                .iter()
+                .map(|n| (n.key, n.on, n.off))
+                .collect::<Vec<_>>(),
+            [(40, 0.0, 60.0 / 110.0), (66, 0.0, 60.0 / 110.0)]
+        );
+    }
 }
 
 #[test]

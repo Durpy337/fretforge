@@ -1,52 +1,105 @@
-//! GP6 instrument, mixer and pitch conventions.
+//! GPIF instrument, mixer and sounding pitch conventions.
 use guitarpro::io::gpif as gp;
 use uuid::Uuid;
 
-use super::xml;
+use super::{Lane, fallback, xml};
 use crate::{
-    import::{ImportError, Report, TrackSource, WarningKind as W, malformed},
+    import::{Format, ImportError, Report, TrackSource, WarningKind as W, malformed},
     music::{Fingering, Instrument, Mixer, Pitch, Track, Tuning},
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct Route {
+    percussion: bool,
+    partial_capo: bool,
+}
 
 pub(super) fn track(
     source: &gp::Track,
     extra: &xml::Track,
-    name: String,
+    lane: Lane,
     report: &mut Report,
-) -> Result<(Track, bool), ImportError> {
+) -> Result<(Track, Route), ImportError> {
+    let modern = report.format == Format::Gp;
+    let mut name = fallback(&source.name, "Imported Guitar Pro track");
+    if lane.staff_count > 1 {
+        name.push_str(&format!(" (staff {})", lane.staff + 1));
+    }
     if name.len() > 4096 {
         return Err(ImportError::Limit("4 KiB GPIF track names"));
+    }
+    if source.sounds.as_ref().is_some_and(|s| s.sounds.len() > 128)
+        || source
+            .automations
+            .as_ref()
+            .is_some_and(|a| a.automations.len() > 4096)
+    {
+        return Err(ImportError::Limit(
+            "128 GPIF sounds or 4,096 track automations",
+        ));
     }
     let midi = source
         .general_midi
         .as_ref()
         .or(source.midi_connection.as_ref());
-    let percussion = extra
+    let midi_settings = extra
         .general_midi
         .as_ref()
-        .and_then(|m| m.table.as_deref())
-        .is_some_and(|table| table.eq_ignore_ascii_case("Percussion"))
-        || source
-            .instrument_set
-            .as_ref()
-            .and_then(|i| i.kind.as_deref())
-            == Some("drumKit")
-        || (extra
-            .general_midi
-            .as_ref()
-            .and_then(|m| m.table.as_ref())
-            .is_none()
+        .or(extra.midi_connection.as_ref());
+    let table = midi_settings.and_then(|m| m.table.as_deref());
+    let instrument_type = source
+        .instrument_set
+        .as_ref()
+        .and_then(|set| set.kind.as_deref());
+    let percussion = table.is_some_and(|table| table.eq_ignore_ascii_case("Percussion"))
+        || instrument_type == Some("drumKit")
+        || (table.is_none()
+            && (!modern || instrument_type.is_none())
             && midi.and_then(|m| m.primary_channel) == Some(9));
-    let sound = source.sounds.as_ref().and_then(|s| s.sounds.first());
-    let program = midi
-        .and_then(|m| m.program)
-        .or_else(|| sound.and_then(|s| s.midi.as_ref()?.program));
+    let sound_index = if modern {
+        initial_sound(source, extra, &name, report)
+    } else {
+        0
+    };
+    let sound = source
+        .sounds
+        .as_ref()
+        .and_then(|s| s.sounds.get(sound_index));
+    let sound_program = sound.and_then(|s| s.midi.as_ref()?.program);
+    let route_program = midi.and_then(|m| m.program);
+    let program = if modern {
+        sound_program.or(route_program)
+    } else {
+        route_program.or(sound_program)
+    };
+    let bank = extra
+        .sounds
+        .as_ref()
+        .and_then(|sounds| sounds.values.get(sound_index))
+        .and_then(|sound| sound.midi.as_ref())
+        .and_then(|midi| {
+            if midi.msb.is_none() && midi.lsb.is_none() {
+                return None;
+            }
+            let (msb, lsb) = (midi.msb.unwrap_or_default(), midi.lsb.unwrap_or_default());
+            if msb > 127 || lsb > 127 {
+                report.warn_at(W::Instrument, "Invalid GPIF MIDI bank is ignored.", || {
+                    name.clone()
+                });
+                return None;
+            }
+            Some(u16::from(msb) * 128 + u16::from(lsb))
+        });
+    if let Some(bank) = bank.filter(|&bank| bank != 0 && (bank != 128 || !percussion)) {
+        report.warn_at(W::Instrument, "Source MIDI bank has no guaranteed bundled equivalent. The equivalent GM program or standard drum kit is used.", || format!("{name}: bank {bank}"));
+    }
     if extra.rse.is_some()
         || sound.is_some()
-        || source
-            .automations
-            .as_ref()
-            .is_some_and(|a| !a.automations.is_empty())
+        || (!modern
+            && source
+                .automations
+                .as_ref()
+                .is_some_and(|a| !a.automations.is_empty()))
         || (percussion && program.is_some_and(|program| program != 0))
     {
         report.warn_at(W::Instrument, "Proprietary tones, alternate drum kits or track automation are replaced by a stationary General MIDI route.", || name.clone());
@@ -68,11 +121,14 @@ pub(super) fn track(
     let staff_props = source
         .staves
         .as_ref()
-        .and_then(|s| s.staves.first()?.properties.as_ref());
+        .and_then(|s| s.staves.get(lane.staff)?.properties.as_ref());
     let property = |key: &str| {
         staff_props
             .and_then(|props| props.properties.iter().find(|p| p.name == key))
             .or_else(|| {
+                if lane.staff_count > 1 {
+                    return None;
+                }
                 source
                     .properties
                     .as_ref()?
@@ -81,12 +137,50 @@ pub(super) fn track(
                     .find(|p| p.name == key)
             })
     };
+    let keyboard = modern
+        && instrument_type.is_some_and(|kind| {
+            let kind = kind.to_ascii_lowercase();
+            [
+                "piano",
+                "keyboard",
+                "organ",
+                "harpsichord",
+                "clavinet",
+                "synth",
+            ]
+            .iter()
+            .any(|instrument| kind.contains(instrument))
+        });
     let capo = property("CapoFret").and_then(|p| p.fret).unwrap_or(0);
     if !(0..=36).contains(&capo) {
         return Err(malformed("GPIF capo is outside 0–36"));
     }
+    let partial_capo = property("PartialCapoFret")
+        .and_then(|p| p.fret)
+        .filter(|&fret| modern && fret > 0);
+    if partial_capo.is_some() {
+        report.warn_at(W::Instrument, "Partial capo has no native mapping. Explicit sounding pitches are kept and contradictory fingerings are omitted.", || name.clone());
+    }
+    if modern
+        && source.transpose.as_ref().is_some_and(|t| {
+            t.chromatic.unwrap_or_default() != 0 || t.octave.unwrap_or_default() != 0
+        })
+    {
+        report.warn_at(
+            W::Instrument,
+            "Display transposition is omitted. Concert playback pitches are preserved.",
+            || name.clone(),
+        );
+    }
     let mut open = Vec::new();
-    if !percussion && let Some(pitches) = property("Tuning").and_then(|p| p.pitches.as_deref()) {
+    let source_tuning = property("Tuning").and_then(|p| p.pitches.as_deref());
+    if keyboard && source_tuning.is_some_and(|pitches| !pitches.trim().is_empty()) {
+        report.warn_at(W::Instrument, "Keyboard track contains guitar display fingering. Its sounding pitches use a non-fretted instrument.", || name.clone());
+    }
+    if !percussion
+        && !keyboard
+        && let Some(pitches) = source_tuning
+    {
         for pitch in pitches.split_whitespace() {
             if open.len() == 12 {
                 return Err(ImportError::Limit("12 GPIF strings"));
@@ -139,7 +233,6 @@ pub(super) fn track(
             || name.clone(),
         );
     }
-    let midi_settings = extra.general_midi.as_ref();
     let mut mixer = Mixer {
         volume: midi_settings
             .and_then(|m| m.volume)
@@ -176,6 +269,8 @@ pub(super) fn track(
     }
     report.tracks.push(TrackSource {
         source_id: Some(source.id),
+        staff: modern.then_some(lane.staff),
+        bank,
         name: name.clone(),
         strings: open
             .iter()
@@ -186,12 +281,14 @@ pub(super) fn track(
         capo,
         program: program.unwrap_or(-1),
         percussion,
+        partial_capo,
     });
     let instrument_name = extra
         .instrument
         .as_ref()
         .and_then(|i| i.name.as_ref().or(i.reference.as_ref()))
         .or_else(|| sound.and_then(|s| s.name.as_ref()))
+        .or_else(|| extra.instrument_set.as_ref()?.name.as_ref())
         .filter(|s| !s.trim().is_empty())
         .cloned()
         .unwrap_or_else(|| name.clone());
@@ -212,15 +309,88 @@ pub(super) fn track(
             events: Vec::new(),
             articulation_spans: Vec::new(),
         },
-        percussion,
+        Route {
+            percussion,
+            partial_capo: partial_capo.is_some(),
+        },
     ))
+}
+
+fn initial_sound(source: &gp::Track, extra: &xml::Track, name: &str, report: &mut Report) -> usize {
+    let mut initial = 0;
+    for automation in source.automations.iter().flat_map(|a| &a.automations) {
+        let kind = automation.automation_type.as_str();
+        if kind == "Sound" && automation.bar == 0 && automation.position == 0.0 {
+            let index = automation
+                .value
+                .as_ref()
+                .and_then(|value| value.items.first())
+                .and_then(|key| {
+                    let mut parts = key.trim().splitn(3, ';');
+                    let (path, name, role) = (parts.next()?, parts.next()?, parts.next()?);
+                    source
+                        .sounds
+                        .as_ref()?
+                        .sounds
+                        .iter()
+                        .enumerate()
+                        .position(|(i, sound)| {
+                            sound.path.as_deref().unwrap_or("") == path
+                                && sound.name.as_deref().unwrap_or("") == name
+                                && extra
+                                    .sounds
+                                    .as_ref()
+                                    .and_then(|sounds| sounds.values.get(i))
+                                    .and_then(|sound| sound.role.as_deref())
+                                    .unwrap_or("")
+                                    == role
+                        })
+                });
+            if let Some(index) = index {
+                initial = index;
+            } else {
+                report.warn_at(
+                    W::Reference,
+                    "Initial sound automation does not reference a declared GPIF sound.",
+                    || name.into(),
+                );
+            }
+        } else {
+            report.warn_at(W::Instrument, "Track automation is reported without changing the native mixer or instrument route.", || {
+                format!("{name} · M{} at {} · {kind}", i64::from(automation.bar) + 1, automation.position)
+            });
+        }
+    }
+    initial
+}
+
+pub(super) fn drum_map(extra: &xml::Track) -> Result<Vec<Option<i16>>, ImportError> {
+    let values = extra
+        .instrument_set
+        .iter()
+        .flat_map(|set| &set.elements)
+        .flat_map(|elements| &elements.values)
+        .flat_map(|element| &element.articulations)
+        .flat_map(|articulations| &articulations.values);
+    let mut map = Vec::new();
+    for articulation in values {
+        if map.len() == 1024 {
+            return Err(ImportError::Limit(
+                "1,024 GPIF percussion articulations per track",
+            ));
+        }
+        map.push(articulation.key.filter(|key| (0..=127).contains(key)));
+    }
+    Ok(map)
 }
 
 pub(super) fn note(
     source: &gp::Note,
     extra: &xml::Note,
     tuning: Option<&Tuning>,
-    percussion: bool,
+    route: Route,
+    drum_map: &[Option<i16>],
+    modern: bool,
 ) -> (Option<Pitch>, Option<Fingering>, bool) {
     let property = |name| source.properties.properties.iter().find(|p| p.name == name);
     let supplement = |name| {
@@ -236,15 +406,22 @@ pub(super) fn note(
         .and_then(|p| p.number)
         .filter(|p| (0..=127).contains(p))
         .map(|p| Pitch(p as i16));
-    if percussion {
+    if route.percussion {
         let pair = supplement("Element")
             .and_then(|p| p.element)
             .zip(supplement("Variation").and_then(|p| p.variation));
         let mapped = pair.and_then(|(element, variation)| drum(element, variation));
+        let mapped_key = extra
+            .instrument_articulation
+            .and_then(|id| usize::try_from(id).ok())
+            .and_then(|index| drum_map.get(index).copied().flatten())
+            .map(Pitch);
         return (
-            midi.or(mapped.map(|(key, _)| Pitch(key))),
+            midi.or(mapped_key).or(mapped.map(|(key, _)| Pitch(key))),
             None,
-            midi.is_none() && mapped.is_some_and(|(_, approximate)| approximate),
+            midi.is_none()
+                && mapped_key.is_none()
+                && mapped.is_some_and(|(_, approximate)| approximate),
         );
     }
     let string = property("String")
@@ -261,7 +438,7 @@ pub(super) fn note(
         .and_then(|(f, tuning)| tuning.pitch_at(f).ok());
     let concert = property("ConcertPitch")
         .and_then(|p| p.pitch.as_ref())
-        .and_then(concert_pitch);
+        .and_then(|pitch| concert_pitch(pitch, modern));
     let octave = property("Octave").and_then(|p| p.number);
     let tone = supplement("Tone")
         .and_then(|p| p.step)
@@ -271,7 +448,13 @@ pub(super) fn note(
         .and_then(|(octave, tone)| octave.checked_mul(12)?.checked_add(tone))
         .filter(|p| (0..=127).contains(p))
         .map(|p| Pitch(p as i16));
-    let pitch = midi.or(concert).or(fretted).or(octave_tone);
+    let pitch = if modern {
+        midi.or(octave_tone)
+            .or(concert)
+            .or(fretted.filter(|_| !route.partial_capo))
+    } else {
+        midi.or(concert).or(fretted).or(octave_tone)
+    };
     (
         pitch,
         fingering.filter(|_| fretted.is_some() && pitch == fretted),
@@ -279,7 +462,7 @@ pub(super) fn note(
     )
 }
 
-fn concert_pitch(pitch: &gp::Pitch) -> Option<Pitch> {
+fn concert_pitch(pitch: &gp::Pitch, modern: bool) -> Option<Pitch> {
     let step = match pitch.step.as_str() {
         "C" => 0,
         "D" => 2,
@@ -300,7 +483,7 @@ fn concert_pitch(pitch: &gp::Pitch) -> Option<Pitch> {
     };
     let value = pitch
         .octave
-        .checked_add(1)?
+        .checked_add(i32::from(!modern))?
         .checked_mul(12)?
         .checked_add(step + accidental)?;
     (0..=127).contains(&value).then_some(Pitch(value as i16))

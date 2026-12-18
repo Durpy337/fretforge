@@ -124,6 +124,27 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Gpif, Extras), ImportError> {
         source,
         Extras {
             anacrusis: extra.master_track.anacrusis.is_some(),
+            encoding: extra
+                .encoding
+                .and_then(|encoding| encoding.encoding_description),
+            backing_track: extra.backing_track,
+            audio_tracks: extra.audio_tracks,
+            assets: extra.assets.map_or_else(Vec::new, |assets| assets.values),
+            linear_tempos: extra
+                .master_track
+                .automations
+                .into_iter()
+                .flat_map(|automations| automations.values)
+                .filter(|a| a.kind == "Tempo" && a.linear.as_deref() == Some("true"))
+                .map(|a| a.bar)
+                .collect(),
+            triplet_feel: extra
+                .master_bars
+                .values
+                .into_iter()
+                .map(|bar| bar.triplet_feel)
+                .collect(),
+            words_and_music: extra.score.words_and_music,
             tracks: extra
                 .tracks
                 .values
@@ -148,6 +169,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Gpif, Extras), ImportError> {
 
 pub(super) struct Extras {
     pub anacrusis: bool,
+    pub encoding: Option<String>,
+    pub backing_track: Option<BackingTrack>,
+    pub audio_tracks: Option<AudioTracks>,
+    pub assets: Vec<AssetReference>,
+    pub linear_tempos: Vec<i32>,
+    pub triplet_feel: Vec<Option<String>>,
+    pub words_and_music: Option<String>,
     pub tracks: HashMap<i32, Track>,
     pub beats: HashMap<i32, Beat>,
     pub notes: HashMap<i32, Note>,
@@ -156,6 +184,12 @@ pub(super) struct Extras {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ExtraDocument {
+    encoding: Option<Encoding>,
+    backing_track: Option<BackingTrack>,
+    audio_tracks: Option<AudioTracks>,
+    assets: Option<Assets>,
+    score: Score,
+    master_bars: MasterBars,
     master_track: Master,
     tracks: Tracks,
     beats: Beats,
@@ -163,9 +197,85 @@ struct ExtraDocument {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Encoding {
+    encoding_description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Score {
+    words_and_music: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct BackingTrack {
+    pub source: Option<String>,
+    pub asset_id: Option<String>,
+    pub frame_padding: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct AudioTracks {
+    #[serde(rename = "AudioTrack", default)]
+    pub tracks: Vec<AudioTrack>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct AudioTrack {
+    pub asset_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Assets {
+    #[serde(rename = "Asset", default)]
+    values: Vec<AssetReference>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct AssetReference {
+    #[serde(rename = "@id")]
+    pub id: Option<String>,
+    #[serde(rename = "EmbeddedFilePath")]
+    pub path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MasterBars {
+    #[serde(rename = "MasterBar", default)]
+    values: Vec<MasterBar>,
+}
+
+#[derive(Deserialize)]
+struct MasterBar {
+    #[serde(rename = "TripletFeel")]
+    triplet_feel: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Master {
     #[serde(rename = "Anacrusis")]
     anacrusis: Option<String>,
+    #[serde(rename = "Automations")]
+    automations: Option<Automations>,
+}
+
+#[derive(Deserialize)]
+struct Automations {
+    #[serde(rename = "Automation", default)]
+    values: Vec<Automation>,
+}
+
+#[derive(Deserialize)]
+struct Automation {
+    #[serde(rename = "Type", default)]
+    kind: String,
+    #[serde(rename = "Bar", default)]
+    bar: i32,
+    #[serde(rename = "Linear")]
+    linear: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +290,9 @@ pub(super) struct Track {
     #[serde(rename = "@id")]
     pub id: i32,
     pub general_midi: Option<Midi>,
+    pub midi_connection: Option<Midi>,
+    pub sounds: Option<Sounds>,
+    pub instrument_set: Option<InstrumentSet>,
     pub instrument: Option<Instrument>,
     pub fret_count: Option<u16>,
     #[serde(rename = "RSE")]
@@ -195,6 +308,60 @@ pub(super) struct Midi {
     pub volume: Option<u8>,
     #[serde(rename = "Pan")]
     pub pan: Option<u8>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Sounds {
+    #[serde(rename = "Sound", default)]
+    pub values: Vec<Sound>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Sound {
+    #[serde(rename = "Role")]
+    pub role: Option<String>,
+    #[serde(rename = "MIDI")]
+    pub midi: Option<SoundMidi>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SoundMidi {
+    #[serde(rename = "MSB")]
+    pub msb: Option<u8>,
+    #[serde(rename = "LSB")]
+    pub lsb: Option<u8>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct InstrumentSet {
+    #[serde(rename = "Name")]
+    pub name: Option<String>,
+    #[serde(rename = "Elements")]
+    pub elements: Option<Elements>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Elements {
+    #[serde(rename = "Element", default)]
+    pub values: Vec<Element>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Element {
+    #[serde(rename = "Articulations")]
+    pub articulations: Option<Articulations>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Articulations {
+    #[serde(rename = "Articulation", default)]
+    pub values: Vec<DrumMapping>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DrumMapping {
+    #[serde(rename = "OutputMidiNumber")]
+    pub key: Option<i16>,
 }
 
 #[derive(Deserialize)]
@@ -267,6 +434,7 @@ pub(super) struct Note {
     pub duration: Option<f64>,
     pub offset: Option<i32>,
     pub relative_velocity: Option<f64>,
+    pub instrument_articulation: Option<i32>,
     pub properties: Option<Properties>,
 }
 

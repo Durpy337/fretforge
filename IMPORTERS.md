@@ -1,12 +1,12 @@
 # FretForge importers
 
-The GUI-independent import entry point accepts bytes and an optional filename hint. It selects a reader by its binary version header and returns a validated native project plus structured compatibility information. The local file wrapper bounds reading before parsing. The desktop picker passes successful results through the normal unsaved-changes guard. Saving uses the existing native project path and retains format 2.
+The GUI-independent import entry point accepts bytes and an optional filename hint. It selects a reader from the file contents and returns a validated native project plus structured compatibility information. The local file wrapper bounds reading before parsing. The desktop picker passes successful results through the normal unsaved-changes guard. Saving uses the existing native project path and retains format 2.
 
 See [IMPORT_FIDELITY.md](IMPORT_FIDELITY.md) for the standards applied to this and future adapters. The accepted legacy headers are GP 3.00, 4.00, 4.06, 5.00 and 5.10.
 
 ## Legacy parser
 
-The adapter uses the legacy byte readers of [guitarpro 0.6.3](https://crates.io/crates/guitarpro/0.6.3), under MIT. The release uses Rust edition 2024 and depends on encoding_rs, fraction, quick-xml, serde, thiserror, twox-hash, and zip. The crate exposes modern readers and writer and MIDI APIs as well. FretForge calls the GP3, GP4, and GP5 byte readers only. [Ruxguitar](https://github.com/agourlay/ruxguitar) is an Apache-2.0 reference player with its own UI and playback stack.
+The legacy adapter uses the GP3, GP4 and GP5 byte readers from guitarpro 0.6.3 under MIT. The release uses Rust edition 2024 and depends on encoding_rs, fraction, quick-xml, serde, thiserror, twox-hash, and zip. The shared modern adapter uses its typed GPIF schema. Ruxguitar is an Apache-2.0 reference player with its own UI and playback stack. [guitarpro 0.6.3](https://crates.io/crates/guitarpro/0.6.3) · [Ruxguitar](https://github.com/agourlay/ruxguitar)
 
 ## Conversion
 
@@ -42,7 +42,7 @@ The local `inspect_import` command accepts a track, written measure range and op
 
 ## Guitar Pro 6 GPX
 
-GP6 accepts raw BCFS and BCFZ-compressed BCFS. The BCFZ reader handles GP6's offset-limited copies and the overlapping copies emitted by the pinned Rust writer. Container recognition uses magic bytes. The loader validates the directory and sector references, materializes only the `score.gpif` member, and reports other members as skipped. GP7 and GP8 ZIP containers are reserved for 006-B.2.
+GP6 accepts raw BCFS and BCFZ-compressed BCFS. The BCFZ reader handles GP6's offset-limited copies and the overlapping copies emitted by the pinned Rust writer. Container recognition uses magic bytes. The loader validates the directory and sector references, materializes only the `score.gpif` member, and reports other members as skipped.
 
 The installed MIT-licensed guitarpro 0.6.3 provides the `io::gpif::Gpif` schema used for XML decoding. Its stock GPX reader can allocate from file lengths and accept incomplete bit tokens. Its high-level GPIF reader converts through the legacy score representation, which loses modern references, some playback settings, and fractional bend values. The GPX adapter therefore uses a bounded container reader, a streaming XML guard, the upstream typed schema and a small companion schema for fields it omits. `quick-xml` 0.42.0 is now a direct dependency and was already locked for guitarpro. [guitarpro source](https://github.com/slundi/guitarpro) · [Related parser documentation](https://slundi.codeberg.page/pages/guitarpro/) · [alphaTab GPX reader](https://github.com/CoderLine/alphaTab/blob/develop/packages/alphatab/src/importer/GpxFileSystem.ts)
 
@@ -59,3 +59,38 @@ Limits include 2 MiB compressed input, 16 MiB raw or expanded disk, 512:1 expans
 Harbor Signal is an original CC0-1.0 GPIF study in `tests/fixtures/gpx.rs`. Tests build real BCFS and BCFZ bytes. The literal-token BCFZ writer is independent, and a second test uses guitarpro's overlapping encoder. Its written reference order, grace behaviors, meter, tuning and pitch expectations are asserted directly from the authored fixture definition. `inspect_import` shows modern written object IDs and their native relationships, timing, playback attacks and warnings.
 
 For development verification, alphaTab 1.9.0 (MPL-2.0) read both original containers locally. The two implementations agreed on the track order and melodic programs, capo, fretted pitches, meter changes, tempo points, repeat counts, lead voice order, key ties and grace placement after normalizing alphaTab's 960 PPQ and reverse display string order. On the single grace beats in this fixture, alphaTab rendered 120 of its ticks while FretForge honored the explicit short `128th` rhythm at 15 native ticks. alphaTab showed the bend endpoints, and FretForge kept the authored intermediate point as well. These are observed differences in rendering and available data. The alphaTab tooling lives under the ignored build directory.
+
+## Guitar Pro 7 and 8 ZIP
+
+The GP importer requires the exact `Content/score.gpif` entry and validates the GPIF score tables. It identifies the major release from `GPVersion` or a GP7 or GP8 encoding description. Contradictory markers and explicit unsupported majors fail with diagnostics. Without a reliable marker, the version is reported as unknown. The ZIP `VERSION` value can be 7.0 in both generations.
+
+The existing MIT-licensed `zip` 9.9.0 dependency indexes members after a bounded single-disk directory check. The adapter rejects inconsistent headers, overlapping data, duplicates including case variants, unsafe paths, special entries, encryption and unsupported compression. Stored and Deflate members are supported. Limits are 64 MiB input, 256 entries, a 2 MiB central directory, 128 MiB expanded per member, 256 MiB expanded in total, a 512:1 ratio per member and 4 MiB score XML. ZIP64 directories and split archives are unsupported. Only the score is decompressed and checked against its length and CRC. Skipped asset CRCs are unchecked. GPIF XML nesting, object, reference and event limits also apply to ZIP scores.
+
+Both ZIP dialects share GPX's typed GPIF reference, rhythm and articulation converter. Master-bar slots follow master-track and authored staff order. Distinct staves become native tracks with separate mixer controls and preserve each staff's voices and bar slots. The report retains the source track ID and staff index. Standard notation and tablature views of one staff produce one track. Contradictory assignments of a populated bar to two staves of the same track are rejected. A unified grand staff and linked mixer controls are unsupported.
+
+Modern string positions index the authored tuning array. The converter retains this order and applies full capo once. It uses direct MIDI pitch first, then sounding octave and tone, then concert-pitch spelling, and finally tuning and fret where supported. Modern GPIF concert spelling uses MIDI octave buckets. C in octave 5 represents MIDI 60. Display transposition is excluded from concert playback. Conflicting pitches retain their source pitch and receive a fingering warning. Partial capo is reported, and fret positions alone are insufficient to infer sounding pitch on those staves. Keyboard instrument sets stay non-fretted even when an exporter attaches guitar display fingerings. Percussion uses bank 128 and direct MIDI keys or the instrument-set articulation's `OutputMidiNumber`.
+
+The adapter selects the declared sound at the beginning of the first bar, falling back to the first sound. It reports the zero-based program and 14-bit source bank and maps playback to supported GM programs or the standard percussion kit. Initial MIDI and RSE mix values are supported. Other sound changes, sustain-pedal and mixer automation, proprietary tones, and non-GM bank substitutions are reported. Tempo points schedule at written positions. Native playback represents linear ramps by step changes. Swing and triplet feel are reported without altering timing. Explicit tuplet groups, exact pickup lengths and alternate endings remain 006-B.3 work.
+
+GPIF note `Tapped` and `LeftHandTapped` share FretForge's tap marking. Beat `Slapped` and `Popped` flags map to the existing bass articulations. These mappings use the same SoundFont approximations as native articulations.
+
+The report inventories non-score ZIP members by path and declared size. An audio extension or a matching GPIF recording asset reference identifies embedded audio. Backing track source, asset ID, padding and valid synchronization points are available in the report and local CLI. A point retains written bar, repeat occurrence, fractional position and source frame offset. These are import-session diagnostics. Native recordings require an authorized media source and playable map. The adapter creates no native recording and uses no ZIP bytes besides the score for conversion or playback. A future recording milestone needs an authorized means to obtain the media and map its repeat-aware GPIF anchors into the recording transport.
+
+### Format compatibility
+
+**Full** covers the named feature in the tested subset. **Partial** indicates a documented limit. **Metadata** is inert. **Unsupported** denotes unavailable conversion. **Unverified** denotes coverage still needed.
+
+| Feature | GP3/4/5 | GP6 GPX | GP7 ZIP | GP8 ZIP |
+| --- | --- | --- | --- | --- |
+| Tested versions | Full, GP3, GP4, GP 5.00 and 5.10 fixtures | Full, BCFS and BCFZ | Full, encoded 7.5.0 profile | Full, encoded 8.1.3 profile |
+| Notes, rests, chords, meters, step tempos and ordinary repeats | Full | Full | Full | Full |
+| Multiple staves within one source track | Unsupported | Unsupported | Partial, separate native tracks | Partial, separate native tracks |
+| Full capo, tunings and melodic GM | Full | Full | Full | Full |
+| Drum mappings and custom banks | Partial | Partial | Partial | Partial |
+| Grace performance and advanced articulations | Partial | Partial | Partial | Partial |
+| Tuplet duration, grouping, pickups and alternate endings | Partial | Partial | Partial | Partial |
+| Continuous automation, swing and proprietary effects | Partial | Partial | Partial | Partial |
+| Embedded audio and synchronization | Unsupported | Unsupported | Metadata when present | Metadata |
+| Guitar Pro 7/8 application exports | Outside scope | Outside scope | Unverified | Unverified |
+
+The original Copper Interval Study compares normalized pitch, open string, fret, velocity, rests and attacks across GP3, GP4, GP5, GPX and modern ZIP. Harbor Signal compares a richer GPX/GP7/GP8 sequence, written events and offline PCM. Local alphaTab comparison agreed on both Harbor profiles' track order, tunings, capo, fretted pitches, tempo and repeat structure. Its 1.9.0 track default shows the first declared sound where FretForge resolves the initial Sound event. Breakwater's pitches and onsets matched after normalizing timebase and string order. Guitar Pro application exports were unavailable for this verification. Both binary fixtures have documented provenance and original CC0-1.0 notation. [Fixture provenance](tests/fixtures/MODERN_GP.md) · [alphaTab GPIF reader](https://github.com/CoderLine/alphaTab/blob/develop/packages/alphatab/src/importer/GpifParser.ts)

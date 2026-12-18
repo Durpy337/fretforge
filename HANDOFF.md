@@ -1,5 +1,17 @@
 # FretForge handoff
 
+## Milestone 006-B.2 complete
+
+The starting checkout was clean on `master` at `24d4904` and `cargo test --locked` passed all 82 baseline tests. FretForge reuses the pinned guitarpro 0.6.3 GPIF types, quick-xml 0.42.0, and the existing zip 9.9.0 dependency. A separate bounded ZIP reader inventories entries and opens only the score. GPIF markers identify verified GP7 7.5.0 and GP8 8.1.3 profiles, and unknown modern versions remain labeled as such. No dependencies were added. The executable is `C:/RustProjects/fretforge/target/modern-gp/debug/fretforge.exe`. Application v0.1.0 reads native formats 1 and 2 and saves 2.
+
+GP7 and GP8 share GP6 event conversion. The modern extensions preserve explicit staff slots, initial sound, GM source banks, drum articulation maps, authored concert pitch and existing grace, tie and slide semantics. Each distinct staff has its own native track and mixer route. The adapter recognizes the modern left-hand tap, slap and pop representations. Recording descriptors and sync points are import report data. An early Breakwater run showed that its alphaTab exporter had added guitar display fingering to a keyboard staff. The adapter now preserves the keyboard's pitches as non-fretted notes.
+
+Final Windows verification passed `cargo fmt`, `cargo check --locked`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` (90 passed, seven opt-in tests ignored), and `cargo build --locked`. Encoded tests compare legacy, GPX and ZIP events, check native round trips and archive rejection, and verify short-grace PCM at 25%, 100% and 200% and the eight-string E1 fundamental. Local alphaTab 1.9.0 compared both Harbor ZIP profiles and independently exported Breakwater. See [IMPORTERS.md](IMPORTERS.md) and the [fixture provenance](tests/fixtures/MODERN_GP.md).
+
+Native Windows 10 UI automation used an isolated harness with the application UI and scratch preferences. The file picker opened GP7, both GP8 fixture types, GP3, GP4, GP5 and BCFZ GP6. The smoke exercised six-, seven- and eight-string views, wrapped and horizontal notation, synthesized playback controls, 50% speed, a measure loop, mute and solo, and saving and reopening a native project. The GP8 report displayed audio and sync metadata. Rejection of a truncated ZIP left the score active. Four screenshots, three source-to-native event traces and local alphaTab comparisons are under `target/modern-gp`. Human listening, subjective scrolling and engraving review, Guitar Pro application exports and Windows 11 were outside this verification.
+
+The isolated 006-B.2 checkpoint was verified again with `cargo test --locked`. The next implementation stage is Milestone 006-B.3, with explicit tuplet groups, exact pickup lengths, alternate endings, advanced navigation, swing and finer timing and articulation fidelity. GP8 asset playback and repeat-aware recording synchronization depend on the later recording milestones.
+
 ## Completed milestones
 
 - 001 delivered the native egui/eframe desktop shell, preferences, and workspaces.

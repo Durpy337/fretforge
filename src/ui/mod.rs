@@ -258,8 +258,12 @@ impl eframe::App for FretForge {
                         report.notes
                     ));
                     if let Some(container) = report.container {
+                        let format = report.major_version.map_or_else(
+                            || "Modern Guitar Pro (unknown version)".to_owned(),
+                            |version| format!("Guitar Pro {version}"),
+                        );
                         ui.label(format!(
-                            "Guitar Pro 6 · {container:?} · {} voices · {} rests",
+                            "{format} · {container:?} · {} voices · {} rests",
                             report.voices, report.rests
                         ));
                         if let Some(version) = &report.version {
@@ -267,6 +271,12 @@ impl eframe::App for FretForge {
                         }
                         if report.skipped_files != 0 {
                             ui.small(format!("{} embedded files skipped", report.skipped_files));
+                        }
+                        if !report.sync_points.is_empty() {
+                            ui.small(format!(
+                                "{} recording sync points retained in the report",
+                                report.sync_points.len()
+                            ));
                         }
                     }
                     egui::ScrollArea::vertical()
@@ -287,6 +297,18 @@ impl eframe::App for FretForge {
                                 ));
                             }
                             ui.separator();
+                            for asset in &report.assets {
+                                ui.small(format!(
+                                    "{} · {} bytes · {}",
+                                    asset.path,
+                                    asset.bytes,
+                                    if asset.audio {
+                                        "Embedded audio"
+                                    } else {
+                                        "Skipped asset"
+                                    }
+                                ));
+                            }
                             for warning in &report.warnings {
                                 ui.label(format!(
                                     "{:?} · {} ({})",

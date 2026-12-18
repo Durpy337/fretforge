@@ -99,7 +99,7 @@ Practice shortcuts yield to text and numeric editors and project dialogs.
 
 ## Guitar Pro import foundation
 
-Import Song accepts local GP3, GP4, GP5, and GP6 GPX scores and creates a validated unsaved project. GP6 resolves GPIF master bars, tracks, voices, beats, rhythms, and notes by their source references. The compatibility report summarizes the container, original instruments, conversion warnings, and score counts. Practice and audio use the normal native project pipeline. See [IMPORTERS.md](IMPORTERS.md) for the supported subset and conversion rules.
+Import Song accepts local GP3, GP4, GP5, GP6 GPX, and supported GP7 and GP8 ZIP scores. It creates a validated unsaved project through the project replacement guard. Modern scores resolve master bars, staff slots, voices, beats, rhythms and notes using GPIF references. Each explicit staff of a multi-staff GP7 or GP8 track receives its own native track. The compatibility report includes the format version when available, original instrument configuration, conversion warnings, and any skipped embedded recordings or other assets. Recording metadata remains inert. Practice and audio use the usual native project pipeline. See [IMPORTERS.md](IMPORTERS.md) for the compatibility matrix.
 
 ## Note-anchored engraving and horizontal following
 

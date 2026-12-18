@@ -2,11 +2,11 @@
 use fretforge::{
     audio::sequence::Sequence,
     engraving::{Notation, grace_link},
-    import::{self, Format, MAX_UNCOMPRESSED_GPX_BYTES},
+    import::{self, Format},
     music::EventKind,
     transport::Timeline,
 };
-use std::{collections::HashSet, error::Error, io::Read, path::Path};
+use std::{collections::HashSet, error::Error, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -33,10 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .checked_sub(1)
         .ok_or("measure must be positive")?;
     let last: usize = last.parse()?;
-    let mut data = Vec::new();
-    std::fs::File::open(file)?
-        .take(MAX_UNCOMPRESSED_GPX_BYTES as u64 + 1)
-        .read_to_end(&mut data)?;
+    let data = import::read_input(Path::new(file))?;
     let imported = import::import(&data, Path::new(file).file_name().and_then(|n| n.to_str()))?;
     let song = &imported.project.song;
     let native = song.tracks.get(track).ok_or("track out of range")?;
@@ -47,12 +44,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let notation = Notation::new(native, &timeline);
     for (i, t) in imported.report.tracks.iter().enumerate() {
         println!(
-            "Track {}: {} {:?} {:?} GM {} capo {}",
+            "Track {}: {} source {:?} staff {:?} strings {:?} GM {} bank {:?} capo {}",
             i + 1,
             t.name,
             t.source_id,
+            t.staff.map(|staff| staff + 1),
             t.strings,
             t.program,
+            t.bank,
             t.capo
         );
     }
@@ -61,10 +60,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         Format::Gp3 => legacy.read_gp3(&data)?,
         Format::Gp4 => legacy.read_gp4(&data)?,
         Format::Gp5 => legacy.read_gp5(&data)?,
-        Format::Gpx => println!(
-            "GPX {:?} {:?}",
+        Format::Gpx | Format::Gp => println!(
+            "GPIF container {:?} version {:?}",
             imported.report.container, imported.report.version
         ),
+    }
+    for asset in &imported.report.assets {
+        println!("Skipped asset: {asset:?}");
+    }
+    for recording in &imported.report.recordings {
+        println!("Recording metadata: {recording:?}");
+    }
+    for point in &imported.report.sync_points {
+        println!("Recording sync: {point:?}");
     }
     println!(
         "Format {:?}, title {:?}, native timing 480 ticks per quarter",
@@ -147,6 +155,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 note.written_offset,
                 note.written_duration,
                 note.native
+            );
+            println!(
+                "  Source string {:?} fret {:?} MIDI {:?} velocity {:?} slide {:?} tie origin={} destination={} hammer origin={}",
+                note.string,
+                note.fret,
+                note.midi,
+                note.velocity,
+                note.slide_flags,
+                note.tie_out,
+                note.tie_in,
+                note.hammer_origin
             );
         }
     }

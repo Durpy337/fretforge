@@ -43,6 +43,8 @@ __pycache__/
 !/assets/copper-switchyard.ffsong
 !/assets/fretforge-compact-gm.sf2
 !/assets/libraries/fretforge-recorded-gm.sf2
+!/tests/fixtures/breakwater-gp8.gp
+!/tests/fixtures/harbor-gp7.gp
 
 # Local secrets and machine credentials
 .env

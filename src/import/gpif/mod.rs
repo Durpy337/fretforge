@@ -1,6 +1,7 @@
 //! Convert the pinned GPIF schema directly to the native model.
 mod events;
 mod instrument;
+mod modern;
 mod technique;
 mod xml;
 
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use guitarpro::io::gpif as gp;
 
 use crate::{
-    import::{ImportError, Report, WarningKind as W, malformed},
+    import::{Format, ImportError, Report, WarningKind as W, malformed},
     music::{Contributor, Measure, Meter, Song, TICKS_PER_QUARTER, Tempo, Tick},
     project::Project,
 };
@@ -20,20 +21,61 @@ const MAX_NOTES: usize = 100_000;
 const MAX_OBJECTS: usize = 150_000;
 const MAX_VOICES: usize = 16;
 
-pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, ImportError> {
+pub(super) fn probe(bytes: &[u8]) -> Result<(), ImportError> {
     let (source, extras) = xml::parse(bytes)?;
-    if source
+    version(&source, &extras, Format::Gp)?;
+    if source.tracks.tracks.is_empty() || source.master_bars.master_bars.is_empty() {
+        return Err(malformed("GPIF contains no tracks or written measures"));
+    }
+    Ok(())
+}
+
+fn version(
+    source: &gp::Gpif,
+    extras: &xml::Extras,
+    format: Format,
+) -> Result<(Option<u8>, Option<String>), ImportError> {
+    let explicit = source
         .version
         .as_deref()
-        .and_then(|s| s.trim().split('.').next())
-        .is_some_and(|major| major != "6")
-    {
-        return Err(ImportError::UnsupportedFormat);
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let number = explicit.and_then(|v| v.split('.').next()?.parse::<u8>().ok());
+    let encoding = extras.encoding.as_deref().and_then(|s| match s.trim() {
+        "GP6" => Some(6),
+        "GP7" => Some(7),
+        "GP8" => Some(8),
+        _ => None,
+    });
+    if number.zip(encoding).is_some_and(|(a, b)| a != b) {
+        return Err(malformed(
+            "contradictory GPIF version and encoding description",
+        ));
     }
-    report.version = source.version.clone().or(source.revision.clone());
+    let major = number.or(encoding);
+    match format {
+        Format::Gp if major.is_none_or(|version| matches!(version, 7 | 8)) => {
+            let version = explicit
+                .filter(|_| number.is_some())
+                .map(str::to_owned)
+                .or_else(|| major.map(|version| version.to_string()));
+            Ok((major, version))
+        }
+        Format::Gpx if major.is_none_or(|version| version == 6) => Ok((
+            Some(6),
+            source.version.clone().or_else(|| source.revision.clone()),
+        )),
+        _ => Err(ImportError::UnsupportedFormat),
+    }
+}
+
+pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, ImportError> {
+    let (source, extras) = xml::parse(bytes)?;
+    (report.major_version, report.version) = version(&source, &extras, report.format)?;
+    let modern = report.format == Format::Gp;
     let graph = Graph::new(&source, report)?;
     let mut song = Song::blank();
-    song.title = fallback(&source.score.title, "Imported GPX score");
+    song.title = fallback(&source.score.title, "Imported Guitar Pro score");
     song.artist = source.score.artist.clone();
     song.album = source.score.album.clone();
     song.attribution.copyright = source.score.copyright.clone();
@@ -47,10 +89,11 @@ pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, Impo
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join("\n");
+    let words_and_music = extras.words_and_music.as_deref().unwrap_or_default();
     for (role, name) in [
-        ("Lyrics", &source.score.words),
-        ("Music", &source.score.music),
-        ("Transcription", &source.score.tabber),
+        ("Lyrics", fallback(&source.score.words, words_and_music)),
+        ("Music", fallback(&source.score.music, words_and_music)),
+        ("Transcription", source.score.tabber.clone()),
     ] {
         if !name.trim().is_empty() {
             song.contributors.push(Contributor {
@@ -63,19 +106,23 @@ pub(super) fn convert(bytes: &[u8], report: &mut Report) -> Result<Project, Impo
         report.warn(W::Timing, "The pickup is padded to its declared meter because native measures have no separate pickup length.");
     }
     let (measures, starts) = measures(&source, report)?;
+    if modern {
+        modern::report_metadata(&source, &extras, report);
+    }
     song.measures = measures;
     song.tempos = tempos(&source, &starts, report)?;
     report.measures = song.measures.len();
     let mut work = events::Work::default();
-    for (index, (&id, bars)) in graph.track_order.iter().zip(&graph.track_bars).enumerate() {
-        let source_track = graph.tracks[&id];
-        let name = fallback(&source_track.name, "Imported GPX track");
-        let (mut track, percussion) =
-            instrument::track(source_track, &extras.tracks[&id], name, report)?;
+    for (index, (lane, bars)) in graph.lanes.iter().zip(&graph.track_bars).enumerate() {
+        let source_track = graph.tracks[&lane.track];
+        let extra = &extras.tracks[&lane.track];
+        let (mut track, route) = instrument::track(source_track, extra, *lane, report)?;
+        let drum_map = instrument::drum_map(extra)?;
         events::convert_track(
             &mut track,
             events::TrackInput {
-                percussion,
+                route,
+                drum_map: &drum_map,
                 index,
                 bars,
                 graph: &graph,
@@ -143,12 +190,19 @@ struct Beat<'a> {
 }
 
 struct Graph<'a> {
-    track_order: Vec<i32>,
+    lanes: Vec<Lane>,
     tracks: HashMap<i32, &'a gp::Track>,
     track_bars: Vec<Vec<i32>>,
     bars: HashMap<i32, Vec<i32>>,
     voices: HashMap<i32, Vec<i32>>,
     beats: HashMap<i32, Beat<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Lane {
+    track: i32,
+    staff: usize,
+    staff_count: usize,
 }
 
 impl<'a> Graph<'a> {
@@ -172,17 +226,33 @@ impl<'a> Graph<'a> {
         {
             return Err(malformed("contradictory GPIF master track list"));
         }
+        let mut lanes = Vec::new();
         for id in &track_order {
             let track = tracks.get(id).ok_or_else(|| reference("track", *id))?;
-            if track
+            let staff_count = track
                 .staves
                 .as_ref()
-                .is_some_and(|staves| staves.staves.len() > 1)
-            {
+                .map_or(1, |staves| staves.staves.len().max(1));
+            if staff_count > 1 && report.format != Format::Gp {
                 return Err(ImportError::InvalidScore(
                     "Multiple staves per GPIF track require a staff-aware importer.".into(),
                 ));
             }
+            if staff_count + lanes.len() > MAX_TRACKS {
+                return Err(ImportError::Limit("32 GPIF track/staff routes"));
+            }
+            if staff_count > 1 {
+                report.warn_at(
+                    W::Instrument,
+                    "Separate source staves use separate native tracks and mixer routes.",
+                    || track.name.clone(),
+                );
+            }
+            lanes.extend((0..staff_count).map(|staff| Lane {
+                track: *id,
+                staff,
+                staff_count,
+            }));
         }
         let rhythms = map("rhythm", &source.rhythms.rhythms, |r| r.id)?;
         let notes = map("note", &source.notes.notes, |n| n.id)?;
@@ -260,25 +330,37 @@ impl<'a> Graph<'a> {
             }
             bars.insert(id, keys);
         }
-        let mut track_bars = vec![Vec::new(); tracks.len()];
+        let mut track_bars = vec![Vec::new(); lanes.len()];
         for (index, master) in source.master_bars.master_bars.iter().enumerate() {
             let refs = ids(&master.bars, MAX_TRACKS)?;
             check(refs.len())?;
-            if refs.len() != tracks.len() {
+            if refs.len() != lanes.len() {
                 return Err(malformed(format!(
-                    "GPIF measure {} bar slots do not match its tracks",
+                    "GPIF measure {} bar slots do not match its track/staff routes",
                     index + 1
                 )));
             }
-            for (&key, track) in refs.iter().zip(&mut track_bars) {
+            let mut staff_bars = HashSet::new();
+            for ((&key, track), lane) in refs.iter().zip(&mut track_bars).zip(&lanes) {
                 if key != -1 && !bars.contains_key(&key) {
                     return Err(reference("bar", key));
+                }
+                if lane.staff_count > 1
+                    && key != -1
+                    && !bars[&key].iter().all(|voice| *voice == -1)
+                    && !staff_bars.insert((lane.track, key))
+                {
+                    return Err(malformed(format!(
+                        "GPIF measure {} assigns the same populated bar to multiple staves of track {}",
+                        index + 1,
+                        lane.track
+                    )));
                 }
                 track.push(key);
             }
         }
         Ok(Self {
-            track_order,
+            lanes,
             tracks,
             track_bars,
             bars,
@@ -377,6 +459,9 @@ fn tempos(
         .flat_map(|a| &a.automations)
     {
         if automation.automation_type != "Tempo" {
+            if report.format == Format::Gp && automation.automation_type == "SyncPoint" {
+                continue;
+            }
             report.warn(W::Metadata, "Non-tempo master automation is unsupported.");
             continue;
         }

@@ -73,7 +73,10 @@ pub(super) fn markings(
         ),
         (flags & 3 != 0, A::Staccato),
         (flags & 12 != 0, A::Accent),
-        (enabled(note, "Tapped"), A::Tapping),
+        (
+            enabled(note, "Tapped") || enabled(note, "LeftHandTapped"),
+            A::Tapping,
+        ),
     ] {
         if present {
             marks.push(mark);
@@ -333,6 +336,8 @@ pub(super) fn markings(
                     direction: Direction::Down,
                 }),
                 ("Rasgueado", _) => marks.push(A::Rasgueado),
+                ("Slapped", _) if p.enable.is_some() => marks.push(A::BassSlap),
+                ("Popped", _) if p.enable.is_some() => marks.push(A::BassPop),
                 _ if p.enable.is_some()
                     || p.direction.is_some()
                     || p.flags.is_some()

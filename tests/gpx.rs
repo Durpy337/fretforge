@@ -1,5 +1,7 @@
 #[path = "fixtures/gpx.rs"]
 mod fixture;
+#[path = "fixtures/gp_modern.rs"]
+mod modern;
 
 use std::sync::Arc;
 
@@ -161,6 +163,10 @@ fn gpx_variants_resolve_written_order_tunings_and_instruments() -> Result {
 #[test]
 fn gpx_graces_ties_exact_intermediate_timing_and_bend_points_survive_import() -> Result {
     let imported = import::import(&fixture::bcfs(&fixture::study()), None)?;
+    check_graces_ties_and_bends(&imported)
+}
+
+fn check_graces_ties_and_bends(imported: &import::Imported) -> Result {
     let song = &imported.project.song;
     let track = &song.tracks[0];
     let timeline = Timeline::new(song);
@@ -397,10 +403,12 @@ fn gpx_tempo_automation_at_bar_end_lands_on_the_next_boundary() -> Result {
 
 #[test]
 fn gpx_eight_string_low_e_drives_the_recorded_bank_at_the_source_pitch() -> Result {
-    let mut song = import::import(&fixture::bcfs(&fixture::study()), None)?
-        .project
-        .song;
-    song.tracks = vec![song.tracks.remove(2)];
+    let imported = import::import(&fixture::bcfs(&fixture::study()), None)?;
+    check_low_e_audio(imported.project.song, 2)
+}
+
+fn check_low_e_audio(mut song: fretforge::music::Song, track: usize) -> Result {
+    song.tracks = vec![song.tracks.remove(track)];
     let seq = Arc::new(Sequence::new(&song)?);
     assert_eq!((seq.notes[0].key, seq.notes[0].on), (28, 0.0));
     let (banks, warning) = BankSet::load(None, Library::Recorded)?;
@@ -503,7 +511,18 @@ fn gpx_cross_bar_and_on_beat_grace_groups_recover_the_written_rhythm() -> Result
 
 #[test]
 fn gpx_authored_short_grace_matches_a_recorded_attack_at_its_original_pitch() -> Result {
-    let imported = import::import(&fixture::bcfs(&fixture::study()), None)?;
+    check_short_grace_audio(import::import(&fixture::bcfs(&fixture::study()), None)?)
+}
+
+#[test]
+fn gp8_short_grace_pcm_and_extended_string_pitch_are_preserved() -> Result {
+    let data = modern::gp8(&fixture::study());
+    let imported = import::import(&data, None)?;
+    check_low_e_audio(imported.project.song.clone(), 2)?;
+    check_short_grace_audio(imported)
+}
+
+fn check_short_grace_audio(imported: import::Imported) -> Result {
     let source_id = |id| {
         imported
             .report
@@ -537,24 +556,336 @@ fn gpx_authored_short_grace_matches_a_recorded_attack_at_its_original_pitch() ->
         mixer: (&track.mixer).into(),
     }];
     let gate = seq.notes.iter().find(|n| n.source_note == grace).unwrap();
-    let start = Sequence::sample_at(gate.on, 48_000) as usize;
-    let end = Sequence::sample_at(gate.off, 48_000) as usize;
     assert_eq!((gate.key, gate.velocity), (47, 105));
-    let play = |sequence| -> std::result::Result<Vec<f32>, String> {
+    let play = |sequence, speed, end| -> std::result::Result<Vec<f32>, String> {
         let mut renderer = Renderer::with_banks(sequence, banks.clone(), 48_000, &mix, 0.65)?;
         renderer.command(Command::Play {
             seconds: 0.0,
-            speed: 1.0,
+            speed,
             revision: 1,
         });
         let mut pcm = Vec::with_capacity(end);
         renderer.render(end, |l, r| pcm.push((l + r) * 0.5));
         Ok(pcm)
     };
-    let rendered = play(seq)?;
-    let picked = play(control)?;
-    assert!(rendered[..start].iter().all(|&v| v == 0.0));
-    assert!(rendered[start..end].iter().any(|v| v.abs() > 0.001));
-    assert_eq!(rendered[start..end], picked[start..end]);
+    for speed in [0.25, 1.0, 2.0] {
+        let start = Sequence::sample_at(gate.on / speed, 48_000) as usize;
+        let end = Sequence::sample_at(gate.off / speed, 48_000) as usize;
+        let rendered = play(seq.clone(), speed, end)?;
+        let picked = play(control.clone(), speed, end)?;
+        assert!(
+            rendered[..start.saturating_sub(1)]
+                .iter()
+                .all(|&v| v == 0.0)
+        );
+        assert!(rendered[start..end].iter().any(|v| v.abs() > 0.001));
+        assert_eq!(rendered[start..end], picked[start..end]);
+    }
     Ok(())
+}
+
+#[test]
+fn modern_zip_profiles_preserve_common_gpif_content_and_report_assets() -> Result {
+    let study = fixture::study();
+    let legacy_container = import::import(&fixture::bcfs(&study), None)?;
+    for (major, version, data) in [
+        (
+            7,
+            "7.5.0",
+            include_bytes!("fixtures/harbor-gp7.gp").to_vec(),
+        ),
+        (8, "8.1.3", modern::gp8(&study)),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("harbor.gp");
+        std::fs::write(&file, &data)?;
+        assert_eq!(Format::detect(&data)?, Format::Gp);
+        let imported = import::load(&file)?;
+        check_graces_ties_and_bends(&imported)?;
+        let report = &imported.report;
+        assert_eq!(report.container, Some(Container::Zip));
+        assert_eq!(report.major_version, Some(major));
+        assert_eq!(report.version.as_deref(), Some(version));
+        assert_eq!((report.notes, report.rests, report.voices), (27, 2, 7));
+        assert_eq!(report.tracks[0].program, 30);
+        assert_eq!(report.tracks[0].bank, Some(1));
+        assert!(report.warnings.iter().any(|warning| {
+            warning
+                .examples
+                .iter()
+                .any(|example| example.contains("SustainPedal"))
+        }));
+        let legacy = &legacy_container.project.song;
+        let song = &imported.project.song;
+        assert_eq!(song.measures, legacy.measures);
+        assert_eq!(song.tempos, legacy.tempos);
+        assert_eq!(song.tracks.len(), legacy.tracks.len());
+        let notes = |track: &fretforge::music::Track| {
+            let mut result = Vec::new();
+            for event in &track.events {
+                result.push((
+                    event.measure,
+                    event.voice,
+                    event.offset_ticks,
+                    event.duration_ticks,
+                    chord(event)
+                        .iter()
+                        .map(|n| (n.pitch, n.fingering, n.velocity))
+                        .collect::<Vec<_>>(),
+                ));
+            }
+            result
+        };
+        for (track, other) in song.tracks.iter().zip(&legacy.tracks) {
+            assert_eq!(track.instrument.tuning, other.instrument.tuning);
+            assert_eq!(track.instrument.preset, other.instrument.preset);
+            assert_eq!(track.mixer, other.mixer);
+            assert_eq!(notes(track), notes(other));
+        }
+        let performance = |song| {
+            Sequence::new(song)
+                .unwrap()
+                .notes
+                .iter()
+                .map(|note| (note.track, note.key, note.velocity, note.on, note.off))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(performance(song), performance(legacy));
+        let native = dir.path().join("study.ffsong");
+        imported.project.save_new(&native)?;
+        assert_eq!(Project::load(&native)?, imported.project);
+        assert!(imported.project.recordings.is_empty() && imported.project.assets.is_empty());
+        assert_eq!(report.assets.len(), usize::from(major == 8));
+        if major == 8 {
+            assert_eq!(report.assets[0].path, modern::AUDIO);
+            assert!(report.assets[0].audio);
+            let point = &report.sync_points[0];
+            assert_eq!(
+                (point.measure, point.occurrence, point.frame, point.position),
+                (1, 1, 44100, 0.25)
+            );
+            assert_eq!(point.modified_tempo, Some(150.0));
+            assert_eq!(report.recordings[0].frame_padding, Some(200));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn independent_alpha_tab_gp8_preserves_actual_low_notes_and_keyboard() -> Result {
+    let data = include_bytes!("fixtures/breakwater-gp8.gp");
+    let imported = import::import(data, Some("breakwater.gp"))?;
+    assert_eq!(imported.report.version.as_deref(), Some("8.1.3"));
+    assert_eq!(imported.report.assets.len(), 3);
+    let song = &imported.project.song;
+    assert_eq!(song.title, "Breakwater Test");
+    let track = &song.tracks[0];
+    let tuning = track.instrument.tuning.as_ref().unwrap();
+    assert_eq!(
+        tuning
+            .open_strings()
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        [28, 35, 40, 45, 50, 55, 59, 64]
+    );
+    assert_eq!(
+        chord(&track.events[0])
+            .iter()
+            .map(|n| (
+                n.pitch.0,
+                n.fingering.unwrap().string,
+                n.fingering.unwrap().fret
+            ))
+            .collect::<Vec<_>>(),
+        [(28, 0, 0), (37, 1, 2)]
+    );
+    let keys = &song.tracks[1];
+    assert!(keys.instrument.tuning.is_none());
+    assert_eq!(chord(&keys.events[0])[0].pitch.0, 60);
+    assert!(
+        keys.events
+            .iter()
+            .flat_map(chord)
+            .all(|n| n.fingering.is_none())
+    );
+    assert_eq!(song.tempos[0].milli_bpm, 152_000);
+    assert_eq!(song.measures[1].meter.denominator, 8);
+    Ok(())
+}
+
+#[test]
+fn modern_taps_slaps_and_pops_map_to_native_marks() -> Result {
+    let score = fixture::study()
+        .replace(
+            r#"<Note id="132"><Properties>"#,
+            r#"<Note id="132"><Properties><Property name="LeftHandTapped"><Enable/></Property><Property name="Tapped"><Enable/></Property>"#,
+        )
+        .replace(
+            r#"<Beat id="32">"#,
+            r#"<Beat id="32"><Properties><Property name="Slapped"><Enable/></Property></Properties>"#,
+        )
+        .replace(
+            r#"<Beat id="31">"#,
+            r#"<Beat id="31"><Properties><Property name="Popped"><Enable/></Property></Properties>"#,
+        );
+    let imported = import::import(&modern::gp8(&score), None)?;
+    let bass = &chord(&imported.project.song.tracks[3].events[0])[0];
+    assert_eq!(bass.articulations, [A::Tapping, A::BassSlap]);
+    let eight = &chord(&imported.project.song.tracks[2].events[0])[0];
+    assert_eq!(eight.articulations, [A::BassPop]);
+    Ok(())
+}
+
+#[test]
+fn modern_staves_follow_master_bar_slots_and_preserve_independent_voices() -> Result {
+    let xml = fixture::study().replace(
+        "<Name>Keys</Name><Instrument ref=\"Keys\"/>",
+        "<Name>Keys</Name><Staves><Staff/><Staff/></Staves><Instrument ref=\"Keys\"/>",
+    )
+    .replace("108 103 104 105 106 107", "108 103 104 105 106 107 99")
+    .replace("109 -1 -1 -1 -1 -1", "109 -1 -1 -1 -1 -1 -1")
+    .replace("<Bars>\n<Bar", "<Bars>\n<Bar id=\"99\"><Voices>-1 99</Voices></Bar><Bar")
+    .replace("</Voices><Beats>", "<Voice id=\"99\"><Beats>37</Beats></Voice></Voices><Beats><Beat id=\"37\"><Rhythm ref=\"60\"/><Notes>139</Notes></Beat>")
+    .replace("</Notes><Rhythms>", "<Note id=\"139\"><Properties><Property name=\"Midi\"><Number>48</Number></Property></Properties></Note></Notes><Rhythms>");
+    let imported = import::import(&modern::gp7(&xml), None)?;
+    let tracks = &imported.project.song.tracks;
+    assert_eq!(tracks.len(), 7);
+    assert_eq!(
+        (&*tracks[5].name, &*tracks[6].name),
+        ("Keys (staff 1)", "Keys (staff 2)")
+    );
+    assert_eq!(
+        (
+            chord(&tracks[5].events[0])[0].pitch.0,
+            chord(&tracks[6].events[0])[0].pitch.0
+        ),
+        (60, 48)
+    );
+    assert_eq!(
+        (tracks[5].events[0].voice, tracks[6].events[0].voice),
+        (0, 1)
+    );
+    assert_eq!(imported.report.tracks[6].staff, Some(1));
+    assert!(
+        import::import(
+            &modern::gp7(&xml.replace("106 107 99", "106 107 107")),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        import::import(
+            &modern::gp7(&xml.replace("106 107 99", "106 107 100")),
+            None
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn modern_detection_checks_container_and_version_evidence() -> Result {
+    use zip::CompressionMethod::Stored;
+    let xml = fixture::study();
+    let unknown = modern::archive(
+        &[("VERSION", b"7.0"), (modern::SCORE, xml.as_bytes())],
+        Stored,
+    );
+    let imported = import::import(&unknown, Some("unversioned.gp"))?;
+    assert_eq!(imported.report.major_version, None);
+    assert_eq!(imported.report.version, None);
+    assert!(Format::detect(&modern::archive(&[("VERSION", b"7.0")], Stored)).is_err());
+    assert!(
+        Format::detect(&modern::archive(
+            &[(modern::SCORE, b"<unrelated/>")],
+            Stored
+        ))
+        .is_err()
+    );
+    assert!(import::import(&modern::gp7(&xml)[..96], None).is_err());
+    let conflict = modern::study(&xml, "8.1.3", 7);
+    assert!(
+        import::import(
+            &modern::archive(&[(modern::SCORE, conflict.as_bytes())], Stored),
+            None
+        )
+        .is_err()
+    );
+    let future = modern::study(&xml, "9.0", 9);
+    assert!(matches!(
+        import::import(
+            &modern::archive(&[(modern::SCORE, future.as_bytes())], Stored),
+            None
+        ),
+        Err(ImportError::UnsupportedFormat)
+    ));
+    Ok(())
+}
+
+#[test]
+fn modern_zip_rejects_unsafe_entries_size_and_corrupt_score_data() {
+    use zip::CompressionMethod::{Deflated, Stored};
+    let xml = fixture::study();
+    let score = (modern::SCORE, xml.as_bytes());
+    for path in [
+        "../score.gpif",
+        "Content/../../f",
+        "Content\\score.gpif",
+        "CONTENT/SCORE.GPIF",
+        "C:/tune",
+        "/Content/note",
+    ] {
+        let data = modern::archive(&[score, (path, b"opaque")], Stored);
+        assert!(import::import(&data, None).is_err(), "{path}");
+    }
+    let placeholder = "Content/score.back";
+    let mut duplicate = modern::archive(&[score, (placeholder, b"duplicate")], Stored);
+    let offsets: Vec<_> = duplicate
+        .windows(placeholder.len())
+        .enumerate()
+        .filter(|(_, p)| *p == placeholder.as_bytes())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(offsets.len(), 2);
+    for i in offsets {
+        duplicate[i..i + placeholder.len()].copy_from_slice(modern::SCORE.as_bytes());
+    }
+    assert!(import::import(&duplicate, None).is_err());
+    let huge = vec![0; 5 * 1024 * 1024];
+    for (name, method) in [
+        (modern::SCORE, Stored),
+        ("Content/Assets/silent.wav", Deflated),
+    ] {
+        let entries = if name == modern::SCORE {
+            vec![(name, huge.as_slice())]
+        } else {
+            vec![score, (name, huge.as_slice())]
+        };
+        assert!(matches!(
+            import::import(&modern::archive(&entries, method), None),
+            Err(ImportError::Limit(_))
+        ));
+    }
+    let names: Vec<_> = (0..256).map(|i| format!("extra/{i}")).collect();
+    let entries: Vec<_> = std::iter::once(score)
+        .chain(names.iter().map(|name| (name.as_str(), b"".as_slice())))
+        .collect();
+    assert!(matches!(
+        import::import(&modern::archive(&entries, Stored), None),
+        Err(ImportError::Limit(_))
+    ));
+    let mut crc = modern::archive(&[score], Stored);
+    let title = b"Harbor Signal";
+    let at = crc.windows(title.len()).position(|s| s == title).unwrap();
+    crc[at] = b'Z';
+    assert!(import::import(&crc, None).is_err());
+    let dtd = format!("<!DOCTYPE GPIF [<!ENTITY marker 'blocked'>]>{xml}");
+    assert!(
+        import::import(
+            &modern::archive(&[(modern::SCORE, dtd.as_bytes())], Stored),
+            None
+        )
+        .is_err()
+    );
 }

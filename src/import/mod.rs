@@ -2,6 +2,7 @@
 mod gpif;
 mod gpx;
 mod legacy;
+mod modern;
 
 use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
@@ -16,12 +17,14 @@ pub enum Format {
     Gp4,
     Gp5,
     Gpx,
+    Gp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Container {
     Bcfs,
     Bcfz,
+    Zip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +54,37 @@ pub struct TrackSource {
     pub strings: Vec<(i8, i8)>,
     pub frets: u8,
     pub capo: i32,
+    pub partial_capo: Option<i32>,
     pub program: i32,
     pub percussion: bool,
     pub source_id: Option<i32>,
+    pub staff: Option<usize>,
+    pub bank: Option<u16>,
+}
+
+#[derive(Debug)]
+pub struct Asset {
+    pub path: String,
+    pub bytes: u64,
+    pub audio: bool,
+}
+
+#[derive(Debug)]
+pub struct RecordingSource {
+    pub source: Option<String>,
+    pub asset_id: Option<String>,
+    pub frame_padding: Option<i64>,
+}
+
+/// Source recording alignment. It does not affect score playback.
+#[derive(Debug)]
+pub struct SyncPoint {
+    pub measure: usize,
+    pub position: f32,
+    pub occurrence: u32,
+    pub frame: i64,
+    pub original_tempo: Option<f64>,
+    pub modified_tempo: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -67,6 +98,14 @@ pub struct NoteSource {
     pub native: uuid::Uuid,
     pub written_offset: u32,
     pub written_duration: u32,
+    pub fret: Option<i32>,
+    pub string: Option<i32>,
+    pub midi: Option<i32>,
+    pub velocity: Option<u8>,
+    pub slide_flags: Option<i32>,
+    pub tie_in: bool,
+    pub tie_out: bool,
+    pub hammer_origin: bool,
 }
 
 #[derive(Debug)]
@@ -78,9 +117,13 @@ pub struct Report {
     pub warnings: Vec<Warning>,
     pub container: Option<Container>,
     pub version: Option<String>,
+    pub major_version: Option<u8>,
     pub voices: usize,
     pub rests: usize,
     pub skipped_files: usize,
+    pub assets: Vec<Asset>,
+    pub sync_points: Vec<SyncPoint>,
+    pub recordings: Vec<RecordingSource>,
     pub note_sources: Vec<NoteSource>,
 }
 
@@ -94,9 +137,13 @@ impl Report {
             warnings: Vec::new(),
             container: None,
             version: None,
+            major_version: None,
             voices: 0,
             rests: 0,
             skipped_files: 0,
+            assets: Vec::new(),
+            sync_points: Vec::new(),
+            recordings: Vec::new(),
             note_sources: Vec::new(),
         }
     }
@@ -156,7 +203,7 @@ impl fmt::Display for ImportError {
         match self {
             Self::Io(error) => write!(f, "Could not read the score: {error}"),
             Self::UnsupportedFormat => {
-                f.write_str("Expected a Guitar Pro 3, 4, 5 or 6 (GPX) score.")
+                f.write_str("Expected a Guitar Pro 3–8 score with supported contents.")
             }
             Self::Limit(resource) => write!(f, "Import limit exceeded: {resource}."),
             Self::Malformed(message) => write!(f, "Malformed Guitar Pro score: {message}"),
@@ -176,11 +223,17 @@ impl Format {
             "gp4" => Some(Self::Gp4),
             "gp5" => Some(Self::Gp5),
             "gpx" => Some(Self::Gpx),
+            "gp" => Some(Self::Gp),
             _ => None,
         }
     }
 
     pub fn detect(data: &[u8]) -> Result<Self, ImportError> {
+        if modern::is_zip(data) {
+            let score = modern::read(data)?;
+            gpif::probe(&score.xml)?;
+            return Ok(Self::Gp);
+        }
         if data.starts_with(b"BCFS") || data.starts_with(b"BCFZ") {
             return Ok(Self::Gpx);
         }
@@ -200,13 +253,21 @@ impl Format {
 }
 
 pub fn load(path: &Path) -> Result<Imported, ImportError> {
+    let bytes = read_input(path)?;
+    import(&bytes, path.file_name().and_then(|s| s.to_str()))
+}
+
+/// Read a local input through the same signature-specific cap as the importer.
+pub fn read_input(path: &Path) -> Result<Vec<u8>, ImportError> {
     let mut file = File::open(path).map_err(ImportError::Io)?;
     let mut bytes = Vec::new();
     (&mut file)
         .take(4)
         .read_to_end(&mut bytes)
         .map_err(ImportError::Io)?;
-    let limit = if bytes == b"BCFS" {
+    let limit = if modern::is_zip(&bytes) {
+        modern::MAX_INPUT
+    } else if bytes == b"BCFS" {
         gpx::MAX_DISK
     } else {
         MAX_INPUT_BYTES
@@ -214,16 +275,20 @@ pub fn load(path: &Path) -> Result<Imported, ImportError> {
     file.take((limit + 1 - bytes.len()) as u64)
         .read_to_end(&mut bytes)
         .map_err(ImportError::Io)?;
-    import(&bytes, path.file_name().and_then(|s| s.to_str()))
+    Ok(bytes)
 }
 
 /// Uses the header to select a parser. The filename is an optional diagnostic hint.
 pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportError> {
-    let uncompressed = data.starts_with(b"BCFS");
-    if data.len() > MAX_INPUT_BYTES && !uncompressed {
+    let zip = modern::is_zip(data);
+    if data.len() > MAX_INPUT_BYTES && !zip && !data.starts_with(b"BCFS") {
         return Err(ImportError::Limit("2 MiB input"));
     }
-    let format = Format::detect(data)?;
+    let format = if zip {
+        Format::Gp
+    } else {
+        Format::detect(data)?
+    };
     let mut report = Report::new(format);
     if let Some(extension) = filename
         .and_then(|name| Path::new(name).extension())
@@ -235,7 +300,19 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
             "The extension differs from the Guitar Pro header.",
         );
     }
-    let project = if format == Format::Gpx {
+    let project = if zip {
+        let score = modern::read(data)?;
+        report.container = Some(Container::Zip);
+        report.assets = score.assets;
+        report.skipped_files = report.assets.len();
+        if report.skipped_files != 0 {
+            report.warn(
+                WarningKind::Assets,
+                "Non-score ZIP entries were inventoried without decoding or activation.",
+            );
+        }
+        gpif::convert(&score.xml, &mut report)?
+    } else if format == Format::Gpx {
         let (container, xml, skipped) = gpx::read(data)?;
         report.container = Some(container);
         report.skipped_files = skipped;

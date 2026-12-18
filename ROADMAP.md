@@ -14,8 +14,8 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-A.2 | Legacy grace-note fidelity, bounded legato and slide links, and source-effect diagnostics. |
 | 006-A.3 | Principal-owned grace engraving, written rhythm and ties, event-level importer fidelity standards, and short-ornament audio fidelity. |
 | 006-B.1 | Guitar Pro 6 GPX, bounded BCFS/BCFZ decoding, and reusable GPIF conversion. |
-| 006-B.2 | Guitar Pro 7 and 8 container and dialect support. |
-| 006-B.3 | Advanced notation and timing fidelity, including explicit tuplet grouping and pickup lengths. |
+| 006-B.2 | Guitar Pro 7 and 8 ZIP import, shared GPIF conversion, independent staff routes, inert embedded audio diagnostics and cross-format verification. |
+| 006-B.3 | Advanced notation and timing fidelity, including explicit tuplet grouping, exact pickup lengths, alternate endings, advanced navigation, swing and more expressive timing and articulation mappings. |
 | 006-C | MIDI importing and exporting. |
 | 006-D | Import interface, integration, and verification. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
@@ -24,7 +24,7 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 
 Later extensions include richer engraving, playability optimization, articulation-aware samples, amp effects, and audio plugins.
 
-The provider interface, native library expansion, and local imports remain planned work. Prioritize MIDI and evaluate GP5, GPX, other Guitar Pro variants, and MusicXML. Preserve imported technique metadata and explicit tuplet information when those features are defined.
+MIDI, MusicXML, the provider interface and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Embedded recording activation and repeat-aware synchronization need the later authorized recording workflow.
 
 ### Milestone 003 articulation display
 
@@ -37,4 +37,3 @@ The provider interface, native library expansion, and local imports remain plann
 ### Milestone 004.1 instrument refinement
 
 Sampled GM playback, optional local SF2, per-track library routing, an original audition, attack-boundary preset transitions, and Practice reentry following are implemented. A future optional retro FM collection may evaluate open OPL2/OPL3 implementations, including Nuked OPL3 under LGPL-2.1 terms, for integration and redistribution compatibility. Use original patches and music. [Nuked OPL3 upstream](https://github.com/nukeykt/Nuked-OPL3)
-

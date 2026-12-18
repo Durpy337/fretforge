@@ -102,3 +102,9 @@
 - Added channel performance lanes for MIDI pitch wheel, bend range, expression and sustain. Additional controller and patch data remains available for MIDI export. The native archive still writes version 2 and reads version 1.
 - Added a type 1 export preview and save dialog. Export expands repeats and endings at score tempo and isolates note-specific modulation on available channels.
 - Added readable pitch and rhythm for non-fretted MIDI tracks, an extended local source trace, and an independently encoded original DAW study.
+
+### Milestone 006-C.1 — MIDI tablature and Practice tuning
+
+- Added a bounded fingering solver for melodic MIDI and existing fretted tracks, with support for sustained and strummed notes, authored links, extended-range instruments and full capos.
+- Added an instrument and tuning window in Practice with playable-position previews, saved alternatives, source restoration and a separate derived-project workflow for pitch changes.
+- Added approximate MIDI rhythm and near-chord grouping for display, with exact timing available, and verified tuning changes against an original fixture and a private real-world import.

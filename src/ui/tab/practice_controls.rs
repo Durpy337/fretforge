@@ -13,10 +13,11 @@ use uuid::Uuid;
 use super::{Display, Mode};
 use crate::ui::{FretForge, audition::Audition};
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(in crate::ui) struct Personal {
     pub track: Option<Uuid>,
+    pub arrangements: std::collections::BTreeMap<Uuid, Uuid>,
     tick: Tick,
     pass: Option<usize>,
     speed: Option<f64>,
@@ -29,7 +30,7 @@ pub(in crate::ui) struct Personal {
     bookmarks: Vec<Bookmark>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Bookmark {
     name: String,
     notes: String,

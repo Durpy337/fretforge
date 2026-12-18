@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    music::{Attribution, Fingering, Song, Tuning, ValidationError, require, validate_lanes},
+    music::{
+        Attribution, EventKind, Fingering, InstrumentPreset, Song, Track, Tuning, ValidationError,
+        require, validate_lanes,
+    },
     recording::{LocalAudio, Recording, RecordingSource},
 };
 
@@ -19,8 +22,29 @@ pub struct Arrangement {
     pub title: String,
     pub track_id: Uuid,
     pub tuning: Tuning,
+    /// Fret numbering and open pitches are relative to this full capo.
+    #[serde(default)]
+    pub capo: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<InstrumentPreset>,
     /// Alternate fingerings keyed by original note ID. Unmapped notes remain in the score.
     pub fingerings: BTreeMap<Uuid, Fingering>,
+}
+
+impl Arrangement {
+    /// A visual projection. The source track remains authoritative for playback.
+    pub fn project_track(&self, source: &Track) -> Track {
+        let mut track = source.clone();
+        track.instrument.tuning = Some(self.tuning.clone());
+        for event in &mut track.events {
+            if let EventKind::Chord(notes) = &mut event.kind {
+                for note in notes {
+                    note.fingering = self.fingerings.get(&note.id).copied();
+                }
+            }
+        }
+        track
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +94,17 @@ impl Project {
                 .tuning
                 .validate()
                 .map_err(|error| ValidationError(format!("Arrangement tuning: {error}")))?;
+            require(
+                arrangement
+                    .tuning
+                    .fret_count()
+                    .checked_add(arrangement.capo)
+                    .is_some()
+                    && arrangement.tuning.open_strings().iter().all(|pitch| {
+                        i32::from(pitch.0) - i32::from(arrangement.capo) >= i32::from(i16::MIN)
+                    }),
+                || "Invalid arrangement capo.".into(),
+            )?;
             let mut strings = Vec::with_capacity(arrangement.fingerings.len());
             for (id, fingering) in &arrangement.fingerings {
                 let source = index.notes.get(id).ok_or_else(|| {

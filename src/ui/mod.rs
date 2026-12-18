@@ -259,6 +259,7 @@ impl eframe::App for FretForge {
                         report.notes
                     ));
                     if let Some(midi) = &report.midi {
+                        ui.small("To make tablature, select a melodic track in Practice and choose Convert to Guitar Tab.");
                         let seconds = midi.duration_seconds;
                         ui.label(format!("SMF {} · {} PPQ · {} physical tracks · {} MIDI channels", midi.format, midi.ppq, midi.tracks.len(), midi.channel_count));
                         ui.small(format!("{seconds:.2} s · {} tempo and {} meter events", midi.tempo_changes, midi.meter_changes));

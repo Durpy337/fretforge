@@ -15,7 +15,7 @@ use super::{
     score::TabScore,
 };
 
-type ScoreKey = (u64, Uuid);
+type ScoreKey = (u64, Uuid, bool);
 type Selection = (Tick, Option<Uuid>);
 
 pub(super) enum Interaction {
@@ -37,8 +37,10 @@ impl Cache {
         song: &Song,
         track: &Track,
         timeline: &Timeline,
+        readable_midi: bool,
     ) -> bool {
-        let key = (generation, track.id);
+        let readable_midi = readable_midi && track.performance.is_some();
+        let key = (generation, track.id, readable_midi);
         if self
             .score
             .as_ref()
@@ -46,7 +48,12 @@ impl Cache {
         {
             return true;
         }
-        self.score = TabScore::new(song, track, timeline).map(|score| (key, score));
+        self.score = TabScore::new(song, track, timeline).map(|mut score| {
+            if readable_midi {
+                score.use_readable_midi();
+            }
+            (key, score)
+        });
         self.layout = None;
         self.score.is_some()
     }

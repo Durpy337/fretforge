@@ -117,6 +117,7 @@ pub struct Preferences {
     pub sidebar_collapsed: bool,
     pub theme: Theme,
     pub instrument: super::new_song::InstrumentConfiguration,
+    pub practice_instrument: Option<super::tab::tuning::Settings>,
     pub recent_projects: Vec<std::path::PathBuf>,
     pub tablature: super::tab::Display,
     pub audio: fretforge::audio::device::Settings,

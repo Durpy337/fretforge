@@ -5,12 +5,17 @@ mod paint;
 pub(super) mod practice_controls;
 mod score;
 mod symbols;
+pub(super) mod tuning;
 mod viewport;
+
+#[cfg(test)]
+#[path = "../../../tests/fixtures/midi_study.rs"]
+mod midi_study;
 
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, vec2};
-use fretforge::{music::Track, transport::State};
+use fretforge::transport::State;
 use serde::{Deserialize, Serialize};
 
 use self::{
@@ -18,7 +23,7 @@ use self::{
     symbols::{Mark, Symbol, paint_mark},
     viewport::Viewport,
 };
-use super::{FretForge, audio_ui::mix_buttons, preferences::Workspace};
+use super::{FretForge, audio_ui::mix_buttons, preferences::Workspace, projects::Transition};
 
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
@@ -28,6 +33,7 @@ pub(super) struct Display {
     techniques: Techniques,
     source_effects: bool,
     rhythm: bool,
+    readable_midi: bool,
     changes_only: bool,
     cursor: [u8; 3],
     thickness: f32,
@@ -47,6 +53,7 @@ impl Default for Display {
             techniques: Techniques::Full,
             source_effects: true,
             rhythm: true,
+            readable_midi: true,
             changes_only: false,
             cursor: [56, 184, 113],
             thickness: 2.4,
@@ -69,6 +76,7 @@ pub(super) struct Practice {
     focus: bool,
     selecting_loop: bool,
     fretboard: fretboard::Fretboard,
+    tuning: tuning::Panel,
 }
 
 impl FretForge {
@@ -87,6 +95,13 @@ impl FretForge {
         let playback = &mut self.session.playback;
         let viewer = &mut self.practice;
         let display = &mut self.preferences.tablature;
+        let personal = self
+            .preferences
+            .personal
+            .entry(document.project.id)
+            .or_default();
+        let old_revision = viewer.tuning.revision;
+        let mut derived = None;
         if let Some(scale) = viewer.viewport.wheel_zoom(ui) {
             display.zoom = zoom(display.zoom * scale);
         }
@@ -163,7 +178,13 @@ impl FretForge {
                     .response
                     .on_hover_text("Select the track shown in tablature.");
                 if let Some(track) = song.tracks.get(viewer.track) {
-                    instrument(ui, track);
+                    viewer.tuning.toolbar(
+                        ui,
+                        track,
+                        &document.project.arrangements,
+                        &mut personal.arrangements,
+                        self.preferences.practice_instrument.as_ref(),
+                    );
                 }
                 if let Some(track) = song.tracks.get_mut(viewer.track)
                     && mix_buttons(ui, track)
@@ -171,13 +192,48 @@ impl FretForge {
                     document.dirty = true;
                     playback.mix_track(viewer.track, track);
                 }
-                display_menu(ui, display, &mut viewer.viewport);
+                display_menu(
+                    ui,
+                    display,
+                    &mut viewer.viewport,
+                    song.tracks
+                        .get(viewer.track)
+                        .is_some_and(|track| track.performance.is_some()),
+                );
             });
             if old_track != viewer.track {
                 viewer.viewport.selected = viewer.viewport.selected.map(|(tick, _)| (tick, None));
                 viewer
                     .viewport
                     .resume_on_navigation(display.auto_follow, true);
+            }
+            if let Some(track) = song.tracks.get(viewer.track) {
+                let active = tuning::selected(
+                    &document.project.arrangements,
+                    &personal.arrangements,
+                    track.id,
+                );
+                if let Some(action) = viewer.tuning.show(ui.ctx(), song, track, active) {
+                    let track_id = track.id;
+                    self.preferences.practice_instrument = Some(action.settings);
+                    if action.result.is_pitch_preserving() {
+                        let id = action.result.arrangement.id;
+                        document
+                            .project
+                            .arrangements
+                            .push(action.result.arrangement);
+                        personal.arrangements.insert(track_id, id);
+                        document.dirty = true;
+                        if action.clean_guitar_sound {
+                            let track = &mut song.tracks[viewer.track];
+                            track.instrument.preset = Some("gm:0:27".into());
+                            playback.mix_track(viewer.track, track);
+                        }
+                        self.notice = "Arrangement applied.".into();
+                    } else {
+                        derived = Some((action.result, track_id, action.clean_guitar_sound));
+                    }
+                }
             }
         }
         ui.separator();
@@ -259,11 +315,6 @@ impl FretForge {
                         viewer.viewport.reveal = true;
                     }
                     practice_controls::click_panel(ui, playback);
-                    let personal = self
-                        .preferences
-                        .personal
-                        .entry(document.project.id)
-                        .or_default();
                     if let Some(track) = practice_controls::navigation(
                         ui,
                         personal,
@@ -285,9 +336,15 @@ impl FretForge {
                         viewer.viewport.selected = None;
                     }
                     if let (Some(track), Some(pos)) = (song.tracks.get(viewer.track), pos) {
+                        let active = tuning::selected(
+                            &document.project.arrangements,
+                            &personal.arrangements,
+                            track.id,
+                        );
+                        let (track, revision) = viewer.tuning.displayed(track, active);
                         viewer.fretboard.show(
                             ui,
-                            self.session.generation,
+                            self.session.generation.wrapping_add(revision),
                             track,
                             playback.timeline(),
                             pos,
@@ -298,11 +355,21 @@ impl FretForge {
         }
 
         if let (Some(track), Some(pos)) = (song.tracks.get(viewer.track), playback.position(now)) {
+            let active = tuning::selected(
+                &document.project.arrangements,
+                &personal.arrangements,
+                track.id,
+            );
+            let (track, revision) = viewer.tuning.displayed(track, active);
+            if revision != old_revision && display.auto_follow {
+                viewer.viewport.reveal = true;
+            }
             if viewer.viewport.cache.interpret(
-                self.session.generation,
+                self.session.generation.wrapping_add(revision),
                 song,
                 track,
                 playback.timeline(),
+                display.readable_midi,
             ) {
                 if let Some(score) = viewer.viewport.cache.score() {
                     if score.note_count == 0 {
@@ -368,10 +435,30 @@ impl FretForge {
         if viewer.guide {
             viewer.show_guide(ui.ctx());
         }
+        if let Some((conversion, track_id, guitar_sound)) = derived {
+            match conversion.derive(&document.project) {
+                Ok(mut project) => {
+                    if guitar_sound
+                        && let Some(track) = project
+                            .song
+                            .tracks
+                            .iter_mut()
+                            .find(|track| track.id == track_id)
+                    {
+                        track.instrument.preset = Some("gm:0:27".into());
+                    }
+                    self.request_transition(
+                        Transition::Derived(Box::new(project), Some(track_id)),
+                        ui.ctx(),
+                    );
+                }
+                Err(error) => self.notice = error.to_string(),
+            }
+        }
     }
 }
 
-fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport) {
+fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport, midi: bool) {
     ui.menu_button("Display", |ui| {
         ui.label("Technique markings");
         ui.selectable_value(&mut display.techniques, Techniques::Full, "Full");
@@ -383,6 +470,10 @@ fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport) {
         ui.selectable_value(&mut display.techniques, Techniques::Hidden, "Hidden");
         ui.separator();
         ui.checkbox(&mut display.rhythm, "Rhythm notation");
+        if midi {
+            ui.checkbox(&mut display.readable_midi, "Readable MIDI rhythm")
+                .on_hover_text("Group close MIDI attacks visually and mark estimated durations with ≈. Turn off for exact tick labels. Playback timing stays unchanged.");
+        }
         ui.checkbox(&mut display.changes_only, "Tempo and meter at changes")
             .on_hover_text("Hide repeated tempo and meter labels. Wrapped systems retain their starting context.");
         ui.checkbox(&mut display.source_effects, "Unmapped source effects")
@@ -421,25 +512,6 @@ fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport) {
         });
         ui.add(egui::Slider::new(&mut display.thickness, 1.0..=6.0).text("Cursor thickness"));
     });
-}
-
-fn instrument(ui: &mut Ui, track: &Track) {
-    ui.label(&track.instrument.name);
-    if let Some(tuning) = &track.instrument.tuning {
-        let text = format!(
-            "{} strings · {} frets",
-            tuning.open_strings().len(),
-            tuning.fret_count()
-        );
-        let tuning = tuning
-            .open_strings()
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("  ");
-        ui.label(text)
-            .on_hover_text(format!("Stored string order\n{tuning}"));
-    }
 }
 
 fn finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {

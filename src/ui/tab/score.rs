@@ -33,6 +33,7 @@ pub(super) struct MeasureData {
     pub ending_left: bool,
     pub ending_right: bool,
     pub columns: Vec<ColumnData>,
+    pub readable_midi: bool,
     pub voices: Vec<u16>,
     pub tuplets: Vec<Tuplet>,
 }
@@ -50,6 +51,16 @@ pub(super) struct EventData {
     pub duration: u32,
     pub tuplet: Option<(u32, WrittenValue)>,
     pub notes: Vec<NoteData>,
+}
+
+/// Close durations can use a tentative conventional glyph. The score keeps the MIDI gate.
+pub(super) fn nearby_midi_value(ticks: u32) -> Option<u32> {
+    [1920, 960, 480, 240, 120, 60, 30, 15]
+        .into_iter()
+        .flat_map(|base| [base, base * 3 / 2, base * 7 / 4])
+        .filter(|&candidate| fretforge::engraving::Rhythm::from_ticks(candidate).exact)
+        .min_by_key(|&candidate| candidate.abs_diff(ticks))
+        .filter(|&candidate| candidate.abs_diff(ticks) <= (candidate / 10).clamp(3, 60))
 }
 
 impl EventData {
@@ -255,6 +266,9 @@ impl TabScore {
                             event.voice,
                             tuning.is_some(),
                         );
+                        if track.performance.is_some() {
+                            description.push_str(&format!("\nMIDI onset: tick {onset}"));
+                        }
                         if incoming.contains_key(&note.id) {
                             description.push_str("\nTied continuation · no new attack");
                         }
@@ -366,6 +380,7 @@ impl TabScore {
                         column
                     })
                     .collect(),
+                readable_midi: false,
                 voices,
                 tuplets,
             });
@@ -418,6 +433,51 @@ impl TabScore {
             unresolved,
         })
     }
+
+    pub fn use_readable_midi(&mut self) {
+        for measure in &mut self.measures {
+            measure.readable_midi = true;
+            let mut grouped: Vec<ColumnData> = Vec::with_capacity(measure.columns.len());
+            for mut column in std::mem::take(&mut measure.columns) {
+                if let Some(previous) = grouped.last_mut()
+                    && can_group(previous, &column, measure.beat_ticks)
+                {
+                    previous.events.append(&mut column.events);
+                } else {
+                    grouped.push(column);
+                }
+            }
+            measure.columns = grouped;
+        }
+    }
+}
+
+fn can_group(a: &ColumnData, b: &ColumnData, beat: u32) -> bool {
+    let delay = b.offset - a.offset;
+    if delay > 20
+        || a.offset / beat != b.offset / beat
+        || b.tempo.is_some()
+        || a.events.is_empty()
+        || b.events.is_empty()
+        || a.events.iter().any(|e| e.duration <= delay)
+        || a.events
+            .iter()
+            .chain(&b.events)
+            .any(|e| e.notes.is_empty() || e.tuplet.is_some() || e.grace_only())
+    {
+        return false;
+    }
+    let left = a.events.iter().flat_map(|e| &e.notes);
+    let right = b.events.iter().flat_map(|e| &e.notes);
+    if left.clone().take(17).count() + right.clone().take(17).count() > 16 {
+        return false;
+    }
+    left.clone().all(|old| {
+        right.clone().all(|new| match (old.row, new.row) {
+            (Some(a), Some(b)) => a != b,
+            _ => old.label != new.label,
+        })
+    })
 }
 
 fn describe(

@@ -508,14 +508,7 @@ impl Scene<'_> {
             for rhythm in &col.rhythm {
                 let event = &source.events[rhythm.event];
                 let y = system.top + system.rhythm + rhythm.lane as f32 * m.rhythm_step;
-                rhythm_args.event(
-                    self.at(x, y),
-                    rhythm,
-                    event.notes.is_empty(),
-                    event.tuplet.map_or(event.duration, |(_, value)| {
-                        value.units().unwrap_or(0) * 1920 / 2048
-                    }),
-                );
+                rhythm_args.event(self.at(x, y), rhythm, event.notes.is_empty());
             }
         }
         for beam in &measure.beams {
@@ -1053,11 +1046,17 @@ struct RhythmPaint<'a> {
 }
 
 impl RhythmPaint<'_> {
-    fn event(&mut self, p: Pos2, glyph: &super::layout::RhythmGeometry, rest: bool, duration: u32) {
+    fn event(&mut self, p: Pos2, glyph: &super::layout::RhythmGeometry, rest: bool) {
+        let duration = glyph.displayed_ticks;
         let u = self.unit;
         let color = self.palette.secondary;
         let stroke = Stroke::new(1.2 * u, color);
         let n = glyph.notation;
+        if glyph.midi_estimate && !n.exact {
+            self.painter
+                .text(p, Align2::CENTER_CENTER, "≈", self.font.clone(), color);
+            return;
+        }
         if rest {
             if duration >= 960 {
                 let y = if duration >= 1920 { 1.0 } else { -2.0 };
@@ -1118,7 +1117,15 @@ impl RhythmPaint<'_> {
                 color,
             );
         }
-        if !n.exact {
+        if glyph.midi_estimate {
+            self.painter.text(
+                p + vec2(6.0 + f32::from(n.dots) * 4.0, 0.0) * u,
+                Align2::LEFT_CENTER,
+                "≈",
+                self.font.clone(),
+                color,
+            );
+        } else if !n.exact {
             self.painter.text(
                 p + vec2(5.0, 0.0) * u,
                 Align2::LEFT_CENTER,

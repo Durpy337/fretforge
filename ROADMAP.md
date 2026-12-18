@@ -17,7 +17,10 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-B.2 | Guitar Pro 7 and 8 ZIP import, shared GPIF conversion, independent staff routes, inert embedded audio diagnostics and cross-format verification. |
 | 006-B.3 | Explicit written tuplets, GPIF pickups, alternate repeat endings, inert navigation and swing metadata, and bend and grace fidelity. |
 | 006-C | Implemented. Standard MIDI File type 0 and 1 PPQ import and type 1 performance export. Event tests verify timing, tempo, meter, channel state, percussion and round trips. SMPTE and independent type 2 sequences produce compatibility errors. |
+| 006-C.1 | Implemented. Basic MIDI-to-tab arranging, pitch-preserving alternates, Practice tuning and capo controls, explicit pitch-changing derived scores, and readable MIDI rhythm. |
 | 006-D | Import interface, integration, and verification. |
+| 008 | Instrument and tuning workflows. Practice profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
+| 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
 | 007 | Integrate local recordings, per-recording sync maps, and official YouTube playback. Add decentralized browsing and permitted provider adapters as practical. |
 | Public release | Confirm first-release scope, choose an open-source license, validate Windows 10 and 11, and prepare distribution and documentation. |

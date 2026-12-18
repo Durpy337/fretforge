@@ -1,0 +1,522 @@
+//! Physical fingering and derived-score operations, independent of the UI.
+mod search;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use uuid::Uuid;
+
+use crate::{
+    audio::{bank::Preset, sequence::Sequence},
+    music::{
+        Articulation, EventKind, Fingering, InstrumentPreset, Pitch, Song, Tick, Track, Tuning,
+        ValidationError,
+    },
+    project::{Arrangement, Project},
+};
+
+const MAX_STRINGS: usize = 128;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    PreservePitch,
+    PreserveFrets,
+    Transpose(i16),
+}
+
+pub struct TuningPreset {
+    pub name: &'static str,
+    down: i16,
+    drop: bool,
+}
+
+impl TuningPreset {
+    const fn new(name: &'static str, down: i16, drop: bool) -> Self {
+        Self { name, down, drop }
+    }
+
+    pub fn tuning(&self, profile: InstrumentPreset) -> Tuning {
+        let base = profile.tuning(self.drop);
+        Tuning::new(
+            base.open_strings()
+                .iter()
+                .map(|pitch| Pitch(pitch.0 - self.down))
+                .collect(),
+            base.fret_count(),
+        )
+        .expect("built-in tunings have valid pitch ranges")
+    }
+}
+
+pub fn presets(profile: InstrumentPreset) -> &'static [TuningPreset] {
+    use InstrumentPreset::*;
+    use TuningPreset as P;
+    match profile {
+        Guitar6 => {
+            const {
+                &[
+                    P::new("E standard", 0, false),
+                    P::new("E-flat standard", 1, false),
+                    P::new("D standard", 2, false),
+                    P::new("Drop D", 0, true),
+                    P::new("Drop C", 2, true),
+                    P::new("Drop B", 3, true),
+                ]
+            }
+        }
+        Guitar7 => {
+            const {
+                &[
+                    P::new("B standard", 0, false),
+                    P::new("B-flat standard", 1, false),
+                    P::new("A standard", 2, false),
+                    P::new("Drop A", 0, true),
+                    P::new("Drop G", 2, true),
+                    P::new("Drop F-sharp", 3, true),
+                ]
+            }
+        }
+        Guitar8 => {
+            const {
+                &[
+                    P::new("F-sharp standard", 0, false),
+                    P::new("F standard", 1, false),
+                    P::new("E standard", 2, false),
+                    P::new("Drop E", 0, true),
+                ]
+            }
+        }
+        Bass4 => {
+            const {
+                &[
+                    P::new("E standard", 0, false),
+                    P::new("E-flat standard", 1, false),
+                    P::new("D standard", 2, false),
+                    P::new("Drop D", 0, true),
+                ]
+            }
+        }
+        Bass5 => {
+            const {
+                &[
+                    P::new("B standard", 0, false),
+                    P::new("B-flat standard", 1, false),
+                    P::new("Drop A", 0, true),
+                ]
+            }
+        }
+        Custom => &[],
+    }
+}
+
+/// Convert nut pitches and the highest physical fret to the existing effective tuning model.
+pub fn with_capo(nut: &[Pitch], frets: u16, capo: u16) -> Result<Tuning, ValidationError> {
+    if nut.len() > MAX_STRINGS || capo > frets {
+        return Err(ValidationError(
+            "Use at most 128 strings and a capo within the fret count.".into(),
+        ));
+    }
+    let open = nut
+        .iter()
+        .map(|pitch| {
+            i16::try_from(i32::from(pitch.0) + i32::from(capo))
+                .map(Pitch)
+                .map_err(|_| ValidationError("An open pitch exceeds the supported range.".into()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Tuning::new(open, frets - capo).map_err(|error| ValidationError(error.to_string()))
+}
+
+pub fn positions(tuning: &Tuning, pitch: Pitch) -> impl Iterator<Item = Fingering> + '_ {
+    tuning
+        .open_strings()
+        .iter()
+        .enumerate()
+        .filter_map(move |(string, open)| {
+            let fret = i32::from(pitch.0) - i32::from(open.0);
+            (0..=i32::from(tuning.fret_count()))
+                .contains(&fret)
+                .then_some(Fingering {
+                    string: string as u32,
+                    fret: fret as u16,
+                })
+        })
+}
+
+#[derive(Default)]
+pub struct Report {
+    pub assigned: usize,
+    pub unresolved: usize,
+    pub out_of_range: usize,
+    pub incompatible_passages: usize,
+    pub max_fret_span: u16,
+    pub large_shifts: usize,
+    pub articulation_conflicts: usize,
+    pub problem_measures: Vec<u32>,
+    pub pitch_changes: usize,
+    pub examples: Vec<PitchChange>,
+}
+
+pub struct PitchChange {
+    pub measure: u32,
+    pub before: Pitch,
+    pub after: Pitch,
+}
+
+pub struct Conversion {
+    pub arrangement: Arrangement,
+    pub report: Report,
+    pitches: BTreeMap<Uuid, Pitch>,
+    mode: Mode,
+}
+
+impl Conversion {
+    pub fn is_pitch_preserving(&self) -> bool {
+        self.mode == Mode::PreservePitch
+    }
+
+    pub fn preview_track(&self, source: &Track) -> Track {
+        let mut track = self.arrangement.project_track(source);
+        for note in notes_mut(&mut track) {
+            if let Some(pitch) = self.pitches.get(&note.id) {
+                note.pitch = *pitch;
+            }
+        }
+        track
+    }
+
+    /// Pitch-changing results are separate unsaved projects. Unaffected tracks retain their IDs.
+    pub fn derive(&self, source: &Project) -> Result<Project, ValidationError> {
+        if self.is_pitch_preserving() {
+            return Err(ValidationError(
+                "Save pitch-preserving conversions as arrangements.".into(),
+            ));
+        }
+        let mut project = source.clone();
+        project.id = Uuid::new_v4();
+        let track = project
+            .song
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == self.arrangement.track_id)
+            .ok_or_else(|| ValidationError("The source track is missing.".into()))?;
+        *track = self.preview_track(track);
+        project
+            .arrangements
+            .retain(|item| item.track_id != track.id);
+        project.validate()?;
+        Ok(project)
+    }
+}
+
+fn notes_mut(track: &mut Track) -> impl Iterator<Item = &mut crate::music::Note> {
+    track
+        .events
+        .iter_mut()
+        .filter_map(|event| match &mut event.kind {
+            EventKind::Chord(notes) => Some(notes.iter_mut()),
+            EventKind::Rest => None,
+        })
+        .flatten()
+}
+
+struct Unit {
+    ids: Vec<Uuid>,
+    measure: u32,
+    start: Tick,
+    end: Tick,
+    options: Vec<Fingering>,
+    links: Vec<usize>,
+}
+
+pub struct Target {
+    pub title: String,
+    pub tuning: Tuning,
+    pub capo: u16,
+    pub profile: InstrumentPreset,
+    pub preferred_span: u16,
+}
+
+pub fn convert(
+    song: &Song,
+    track_id: Uuid,
+    original: Option<&Arrangement>,
+    target: Target,
+    mode: Mode,
+) -> Result<Conversion, ValidationError> {
+    target
+        .tuning
+        .validate()
+        .map_err(|e| ValidationError(e.to_string()))?;
+    if target.tuning.open_strings().len() > MAX_STRINGS || target.title.trim().is_empty() {
+        return Err(ValidationError(
+            "Give the arrangement a name and use at most 128 strings.".into(),
+        ));
+    }
+    let index = song.index()?;
+    let track = song
+        .tracks
+        .iter()
+        .find(|track| track.id == track_id)
+        .ok_or_else(|| ValidationError("Select an existing track.".into()))?;
+    if Preset::for_track(track, 27).bank == 128 {
+        return Err(ValidationError(
+            "Select a melodic track for guitar or bass conversion.".into(),
+        ));
+    }
+    let original = original.filter(|a| a.track_id == track_id);
+    let mut report = Report::default();
+    let mut pitches = BTreeMap::new();
+    let mut source_notes = Vec::new();
+    for event in &track.events {
+        if let EventKind::Chord(notes) = &event.kind {
+            for (order, note) in notes.iter().enumerate() {
+                source_notes.push((
+                    index.notes[&note.id].start,
+                    event.voice,
+                    order,
+                    event.measure,
+                    note,
+                ));
+            }
+        }
+    }
+    source_notes.sort_by_key(|&(tick, voice, order, ..)| (tick, voice, order));
+    let incoming: HashSet<_> = source_notes
+        .iter()
+        .filter_map(|item| item.4.tie_to)
+        .collect();
+    let mut units = Vec::<Unit>::new();
+    let mut owner = HashMap::new();
+    let mut fret_positions = HashMap::new();
+    for &(start, _, _, measure, note) in &source_notes {
+        let old_fret = original.map_or(note.fingering, |a| a.fingerings.get(&note.id).copied());
+        let pitch = match mode {
+            Mode::PreservePitch => note.pitch,
+            Mode::PreserveFrets => {
+                let fingering = old_fret.ok_or_else(|| {
+                    ValidationError(format!(
+                        "Measure {} has a note without a source fingering.",
+                        measure + 1
+                    ))
+                })?;
+                let pitch = target
+                    .tuning
+                    .pitch_at(fingering)
+                    .map_err(|e| ValidationError(format!("Measure {}: {e}", measure + 1)))?;
+                fret_positions.insert(note.id, fingering);
+                pitch
+            }
+            Mode::Transpose(semitones) => {
+                Pitch(note.pitch.0.checked_add(semitones).ok_or_else(|| {
+                    ValidationError(format!("Pitch overflow in measure {}.", measure + 1))
+                })?)
+            }
+        };
+        if pitch != note.pitch {
+            if !(0..=127).contains(&pitch.0) {
+                return Err(ValidationError(format!(
+                    "Measure {} would contain a pitch outside the MIDI playback range.",
+                    measure + 1
+                )));
+            }
+            report.pitch_changes += 1;
+            if report.examples.len() < 8 {
+                report.examples.push(PitchChange {
+                    measure,
+                    before: note.pitch,
+                    after: pitch,
+                });
+            }
+            pitches.insert(note.id, pitch);
+        }
+        if incoming.contains(&note.id) {
+            continue;
+        }
+        let mut ids = vec![note.id];
+        let mut tail = note;
+        while let Some(next) = tail.tie_to {
+            ids.push(next);
+            tail = index.notes[&next].note;
+        }
+        let unit = units.len();
+        for &id in &ids {
+            owner.insert(id, unit);
+        }
+        units.push(Unit {
+            ids,
+            measure,
+            start,
+            end: index.notes[&tail.id].end,
+            options: positions(&target.tuning, pitch).collect(),
+            links: Vec::new(),
+        });
+    }
+
+    for &(.., note) in &source_notes {
+        let from = owner[&note.id];
+        for mark in &note.articulations {
+            if let Articulation::Transition { target, .. } | Articulation::GraceNote { target, .. } =
+                mark
+                && let Some(&to) = owner.get(target)
+                && from != to
+            {
+                units[from].links.push(to);
+                units[to].links.push(from);
+            }
+        }
+    }
+    for unit in &mut units {
+        unit.links.sort_unstable();
+        unit.links.dedup();
+    }
+
+    let sequence = if units.is_empty() {
+        None
+    } else {
+        let sequence = sounding_plan(song, track)?;
+        extend_sounding_ends(&sequence, &mut units, &owner);
+        Some(sequence)
+    };
+
+    let string_count = target.tuning.open_strings().len();
+    let mut chosen = if mode == Mode::PreserveFrets {
+        let source_tuning = original
+            .map(|a| &a.tuning)
+            .or(track.instrument.tuning.as_ref());
+        if source_tuning
+            .is_none_or(|t| t.open_strings().len() != target.tuning.open_strings().len())
+        {
+            return Err(ValidationError(
+                "Keeping frets requires the same number and order of source strings.".into(),
+            ));
+        }
+        let mut occupied = vec![0; string_count];
+        let mut chosen = Vec::with_capacity(units.len());
+        for unit in &units {
+            let fingering = fret_positions[&unit.ids[0]];
+            if unit.ids.iter().any(|id| fret_positions[id] != fingering)
+                || occupied[fingering.string as usize] > unit.start
+            {
+                return Err(ValidationError(format!(
+                    "The existing fret positions conflict with a tie or sounding note in measure {}.",
+                    unit.measure + 1
+                )));
+            }
+            occupied[fingering.string as usize] = unit.end;
+            chosen.push(Some(fingering));
+        }
+        chosen
+    } else {
+        search::assign(&units, string_count, target.preferred_span)
+    };
+
+    if let Some(sequence) = sequence {
+        // A release can cross a repeat jump. Check the expanded timeline as well
+        // as the written reservations, even when two units never meet in print.
+        let mut occupied = vec![0; string_count];
+        for note in sequence.notes {
+            let index = owner[&note.source_note];
+            let Some(fingering) = chosen[index] else {
+                continue;
+            };
+            let end = &mut occupied[fingering.string as usize];
+            if *end > note.on_tick {
+                if mode == Mode::PreserveFrets {
+                    return Err(ValidationError(format!(
+                        "The source fret positions overlap in expanded playback near measure {}.",
+                        units[index].measure + 1
+                    )));
+                }
+                chosen[index] = None;
+            } else {
+                *end = note.sounding_end_tick;
+            }
+        }
+    }
+
+    let mut fingerings = BTreeMap::new();
+    let mut measures = search::describe(
+        &units,
+        &chosen,
+        string_count,
+        target.preferred_span,
+        &mut report,
+    );
+    let mut conflicts = Vec::new();
+    for (i, unit) in units.iter().enumerate() {
+        if let Some(fingering) = chosen[i] {
+            report.assigned += unit.ids.len();
+            fingerings.extend(unit.ids.iter().map(|&id| (id, fingering)));
+        } else {
+            report.unresolved += unit.ids.len();
+            measures.push(unit.measure);
+            if unit.options.is_empty() {
+                report.out_of_range += unit.ids.len();
+            } else {
+                conflicts.push(unit.start);
+            }
+        }
+        for &other in &unit.links {
+            if other > i
+                && match (chosen[i], chosen[other]) {
+                    (Some(a), Some(b)) => a.string != b.string,
+                    _ => true,
+                }
+            {
+                measures.push(unit.measure);
+                measures.push(units[other].measure);
+                report.articulation_conflicts += 1;
+            }
+        }
+    }
+    conflicts.dedup();
+    measures.sort_unstable();
+    measures.dedup();
+    report.incompatible_passages = conflicts.len();
+    report.problem_measures = measures;
+    let arrangement = Arrangement {
+        id: Uuid::new_v4(),
+        title: target.title,
+        track_id,
+        tuning: target.tuning,
+        capo: target.capo,
+        profile: Some(target.profile),
+        fingerings,
+    };
+    let result = Conversion {
+        arrangement,
+        report,
+        pitches,
+        mode,
+    };
+    if mode != Mode::PreservePitch {
+        let mut changed = song.clone();
+        *changed
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .expect("track is known") = result.preview_track(track);
+        changed.validate()?;
+    }
+    Ok(result)
+}
+
+fn sounding_plan(song: &Song, track: &Track) -> Result<Sequence, ValidationError> {
+    // Only this track is needed to determine its controller and articulation releases.
+    let mut one = song.clone();
+    one.tracks.clear();
+    one.tracks.push(track.clone());
+    Sequence::new(&one).map_err(ValidationError)
+}
+
+fn extend_sounding_ends(sequence: &Sequence, units: &mut [Unit], owner: &HashMap<Uuid, usize>) {
+    let order = sequence.order.occurrences();
+    for note in &sequence.notes {
+        let occurrence = &order[order.partition_point(|o| o.expanded_start <= note.on_tick) - 1];
+        let on = occurrence.written_start + note.on_tick - occurrence.expanded_start;
+        let unit = &mut units[owner[&note.source_note]];
+        let end = on + note.sounding_end_tick - note.on_tick;
+        unit.end = unit.end.max(end);
+    }
+}

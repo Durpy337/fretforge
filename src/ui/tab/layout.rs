@@ -97,6 +97,8 @@ pub(super) struct RhythmGeometry {
     pub lane: usize,
     pub event: usize,
     pub notation: Rhythm,
+    pub displayed_ticks: u32,
+    pub midi_estimate: bool,
     pub beam_flags: u8,
     pub hook: f32,
 }
@@ -385,10 +387,18 @@ fn engrave(
         let mut unresolved = 0;
         let mut has_link = false;
         for (event_index, event) in column.events.iter().enumerate() {
-            let notation = event.tuplet.map_or_else(
+            let mut notation = event.tuplet.map_or_else(
                 || Rhythm::from_ticks(event.duration),
                 |(_, value)| Rhythm::from_value(value),
             );
+            let midi_estimate = measure.readable_midi && !notation.exact;
+            let mut displayed_ticks = event.tuplet.map_or(event.duration, |(_, value)| {
+                value.units().unwrap_or(0) * 1920 / 2048
+            });
+            if midi_estimate && let Some(nearby) = super::score::nearby_midi_value(event.duration) {
+                displayed_ticks = nearby;
+                notation = Rhythm::from_ticks(nearby);
+            }
             if (options.rhythm || event.notes.is_empty()) && !event.grace_only() {
                 let lane = measure
                     .voices
@@ -398,10 +408,14 @@ fn engrave(
                     lane,
                     event: event_index,
                     notation,
+                    displayed_ticks,
+                    midi_estimate,
                     beam_flags: 0,
                     hook: 0.0,
                 });
-                let label_width = if notation.exact {
+                let label_width = if midi_estimate {
+                    width("≈", m.text_font) + f32::from(notation.dots) * 4.0 * m.unit
+                } else if notation.exact {
                     notation.dots as f32 * 4.0 * m.unit
                 } else {
                     width(&format!("{}t", event.duration), m.text_font)

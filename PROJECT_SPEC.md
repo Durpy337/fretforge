@@ -118,3 +118,7 @@ The written tablature derives grace ownership from principal note IDs. It gives 
 Import Song accepts Standard MIDI File type 0 and 1 with a positive metrical PPQ division. The preview identifies the source format, PPQ, tracks, channels, tempo and meter data, and conversion limits. MIDI supplies sounding pitches and note gates. It leaves fretted notes unassigned and shows non-fretted MIDI instruments in a pitch and rhythm view. Imported scores open unsaved in the existing project and practice workflow.
 
 Export MIDI writes a new type 1 file using the expanded score at its authored tempo. The preview shows the track and attack counts and applicable compatibility warnings. Export preserves native save state and rejects existing output paths. See [MIDI conversion and performance export](IMPORTERS.md#standard-midi-files).
+
+## Practice instrument and tuning controls
+
+Practice shows the current instrument, effective open pitches, fret count and active arrangement. A melodic MIDI track offers Convert to Guitar Tab, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).

@@ -326,11 +326,11 @@ fn geometry_cache_reuses_layout_until_metrics_or_score_change() -> TestResult {
     let mut cache = Cache::default();
     let timeline = Timeline::new(&p.song);
     let options = options(600.0, Mode::Wrapped);
-    assert!(cache.interpret(1, &p.song, &p.song.tracks[0], &timeline));
+    assert!(cache.interpret(1, &p.song, &p.song.tracks[0], &timeline, false));
     cache
         .layout(options, measure_text)
         .ok_or("initial layout")?;
-    assert!(cache.interpret(1, &p.song, &p.song.tracks[0], &timeline));
+    assert!(cache.interpret(1, &p.song, &p.song.tracks[0], &timeline, false));
     cache
         .layout(options, |_, _| panic!("geometry rebuilt without changes"))
         .ok_or("cached layout")?;
@@ -349,7 +349,7 @@ fn geometry_cache_reuses_layout_until_metrics_or_score_change() -> TestResult {
         .ok_or("scaled layout")?;
     assert!(measured.get() > 0);
     p.song.tracks[0].events.clear();
-    assert!(cache.interpret(2, &p.song, &p.song.tracks[0], &timeline));
+    assert!(cache.interpret(2, &p.song, &p.song.tracks[0], &timeline, false));
     assert_eq!(cache.score().map(|score| score.note_count), Some(0));
     Ok(())
 }
@@ -613,7 +613,7 @@ fn measure_horizontal_tab_updates() -> TestResult {
     assert!(
         viewport
             .cache
-            .interpret(1, song, &song.tracks[0], &timeline)
+            .interpret(1, song, &song.tracks[0], &timeline, false)
     );
     let display = super::Display {
         mode: Mode::Horizontal,
@@ -1063,8 +1063,6 @@ fn repaired_import_draws_one_grace_connection_and_can_hide_only_fx() -> TestResu
 
 #[test]
 fn imported_midi_uses_pitch_lanes_and_keeps_unresolved_guitar_geometry() -> TestResult {
-    #[path = "../../../tests/fixtures/midi_study.rs"]
-    mod midi_study;
     let imported = fretforge::import::import(&midi_study::quarter_deck(), None)?;
     let song = &imported.project.song;
     let timeline = Timeline::new(song);
@@ -1086,3 +1084,43 @@ fn imported_midi_uses_pitch_lanes_and_keeps_unresolved_guitar_geometry() -> Test
     assert!(labels(&percussion).contains(&"MIDI 36".to_owned()));
     Ok(())
 }
+
+#[test]
+fn readable_midi_groups_display_only_and_distinguishes_ambiguous_gates() -> TestResult {
+    use fretforge::music::InstrumentPreset;
+    let track = midi_study::track(
+        &[
+            (30, &[0x90, 52, 80]),
+            (38, &[0x90, 57, 80]),
+            (43, &[0x80, 57, 0]),
+            (500, &[0x80, 52, 0]),
+        ],
+        600,
+    );
+    let file = midi_study::smf(0, 480, &[track]);
+    let song = fretforge::import::import(&file, None)?.project.song;
+    let mut track = song.tracks[0].clone();
+    track.instrument.tuning = Some(InstrumentPreset::Guitar6.tuning(false));
+    let timeline = Timeline::new(&song);
+    let mut score = TabScore::new(&song, &track, &timeline).ok_or("missing MIDI view")?;
+    assert_eq!(score.measures[0].columns.len(), 3);
+    score.use_readable_midi();
+    assert_eq!(score.measures[0].columns.len(), 2);
+    let grouped = &score.measures[0].columns[1];
+    assert_eq!(grouped.offset, 30);
+    assert_eq!(
+        grouped
+            .events
+            .iter()
+            .map(|e| (e.notes[0].onset, e.duration))
+            .collect::<Vec<_>>(),
+        [(30, 470), (38, 5)]
+    );
+    assert!(grouped.events[1].notes[0].description.contains("tick 38"));
+    assert_eq!(super::score::nearby_midi_value(470), Some(480));
+    assert_eq!(super::score::nearby_midi_value(1870), Some(1920));
+    assert_eq!(super::score::nearby_midi_value(295), None);
+    assert_eq!(super::score::nearby_midi_value(5), None);
+    Ok(())
+}
+use super::midi_study;

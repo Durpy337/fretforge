@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod arrangement;
 pub mod audio;
 pub mod engraving;
 pub mod import;

@@ -117,6 +117,8 @@ fn open_string_study() -> Project {
         title: "Drop A guitar".into(),
         track_id: guitar_id,
         tuning: InstrumentPreset::Guitar7.tuning(true),
+        capo: 0,
+        profile: None,
         fingerings: BTreeMap::from([
             (lead_id, Fingering { string: 0, fret: 2 }),
             (tied_id, Fingering { string: 0, fret: 2 }),

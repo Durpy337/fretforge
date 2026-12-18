@@ -116,6 +116,7 @@ pub(super) enum Transition {
     Demo,
     Import(Box<fretforge::import::Imported>),
     Create(Box<Project>, InstrumentConfiguration),
+    Derived(Box<Project>, Option<uuid::Uuid>),
     Open(PathBuf),
     CloseProject,
     CloseWindow,
@@ -318,7 +319,7 @@ impl FretForge {
         }
     }
 
-    fn request_transition(&mut self, transition: Transition, context: &Context) {
+    pub(super) fn request_transition(&mut self, transition: Transition, context: &Context) {
         if self.dirty() {
             self.pending = Some(transition);
             context.request_repaint();
@@ -357,6 +358,23 @@ impl FretForge {
                 self.preferences.workspace = Workspace::Home;
                 self.set_document(Some(Document::new(*project)));
                 self.notice = "New project created.".into();
+            }
+            Transition::Derived(project, active_track) => {
+                self.capture_practice();
+                if let Some(source) = self
+                    .project()
+                    .and_then(|p| self.preferences.personal.get(&p.id))
+                {
+                    let mut settings = source.clone();
+                    settings
+                        .arrangements
+                        .retain(|_, id| project.arrangements.iter().any(|a| a.id == *id));
+                    settings.track = active_track;
+                    self.preferences.personal.insert(project.id, settings);
+                }
+                self.set_document(Some(Document::new(*project)));
+                self.preferences.workspace = Workspace::Practice;
+                self.notice = "Derived score opened. Save it as a new project.".into();
             }
             Transition::Open(path) => match Document::open(path.clone()) {
                 Ok(document) => {
@@ -534,6 +552,37 @@ pub(super) fn recent_label(path: &Path) -> String {
 mod tests {
     use super::*;
     use fretforge::music::Song;
+
+    #[test]
+    fn derived_project_uses_unsaved_guard_and_carries_practice_state() {
+        let context = Context::default();
+        let mut app = FretForge::default();
+        let origin = Project::new(Song::blank());
+        let origin_id = origin.id;
+        let mut derived = origin.clone();
+        derived.id = uuid::Uuid::new_v4();
+        let derived_id = derived.id;
+        app.set_document(Some(Document::new(origin)));
+        let now = std::time::Instant::now();
+        app.session.playback.seek(480, now);
+        app.session
+            .playback
+            .set_bounds((Some(240), Some(960)), true, now);
+        app.request_transition(
+            Transition::Derived(Box::new(derived.clone()), None),
+            &context,
+        );
+        app.resolve_transition(Decision::Cancel, &context, |_| false);
+        assert_eq!(app.project().map(|p| p.id), Some(origin_id));
+        assert!(app.dirty());
+        app.request_transition(Transition::Derived(Box::new(derived), None), &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.project().map(|p| p.id), Some(derived_id));
+        assert!(app.dirty());
+        assert_eq!(app.session.playback.bounds, (Some(240), Some(960)));
+        assert!((app.session.playback.position(now).unwrap().tick - 480.0).abs() < 0.01);
+        assert!(app.session.document.as_ref().unwrap().path.is_none());
+    }
 
     #[test]
     fn demo_open_respects_unsaved_project_guard() -> Result<(), Box<dyn std::error::Error>> {

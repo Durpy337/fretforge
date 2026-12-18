@@ -41,3 +41,7 @@ Compare exact source ratios and cumulative boundaries before rounding. Identify 
 Record the actual SMF type, PPQ, physical tracks, channel and port assumptions. Test absolute source ticks, velocity-zero release, FIFO overlap, channel-wide scope, raw gate versus pedal-extended release, and keyboard/drum pitch without guitar fingering. Compare native and serialized channel state, the bend-range RPN and off-grid timing. The source trace includes the raw attack and release ticks, velocities, and the stable UUID of the first native tied segment. Report unavailable timing, tuning and fingering information explicitly. Do not reproduce arbitrary SysEx on playback or export.
 
 For export checks, compare normalized scheduled events and conductor data against the reimported performance. Include an actual native edit before exporting, and test independent bend allocation, tempo restoration, and capacity failure. Keep DAW observations distinct from offline render and parser verification. [MIDI fixture and adapter rules](IMPORTERS.md#standard-midi-files).
+
+## Calculated fingerings and readable rhythm
+
+Always compare MIDI pitch, note IDs, timing, control events and articulation links against the original score before and after a pitch-preserving arrangement. Derived physical positions are optional and are identified as calculated. The MIDI visual grouping can use closely spaced columns and tentative rhythm glyphs. Exact tick tooltips and playback refer to the original event timing. Test any pitch-changing option as a separate derived score.

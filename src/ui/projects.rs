@@ -20,16 +20,18 @@ pub(super) enum Action {
     Open,
     Save,
     SaveAs,
+    ExportMidi,
     Close,
 }
 
 impl Action {
-    pub const TOOLBAR: [Self; 5] = [
+    pub const TOOLBAR: [Self; 6] = [
         Self::New,
         Self::Import,
         Self::Open,
         Self::Save,
         Self::SaveAs,
+        Self::ExportMidi,
     ];
     const SHORTCUTS: [Self; 5] = [Self::SaveAs, Self::Save, Self::New, Self::Open, Self::Close];
 
@@ -40,6 +42,7 @@ impl Action {
             Self::Open => "Open Project",
             Self::Save => "Save Project",
             Self::SaveAs => "Save As",
+            Self::ExportMidi => "Export MIDI",
             Self::Close => "Close Project",
         }
     }
@@ -47,10 +50,11 @@ impl Action {
     pub fn tooltip(self) -> &'static str {
         match self {
             Self::New => "Create a new FretForge project (Ctrl+N).",
-            Self::Import => "Import a local Guitar Pro 3–8 score.",
+            Self::Import => "Import a local Guitar Pro 3–8 score or Standard MIDI File.",
             Self::Open => "Open a native .ffsong project (Ctrl+O).",
             Self::Save => "Save changes to the current project (Ctrl+S).",
             Self::SaveAs => "Save a copy and switch to its location (Ctrl+Shift+S).",
+            Self::ExportMidi => "Export the score's performance to a new .mid file.",
             Self::Close => "Close the current project (Ctrl+W).",
         }
     }
@@ -61,7 +65,7 @@ impl Action {
             Self::Open => Key::O,
             Self::Save | Self::SaveAs => Key::S,
             Self::Close => Key::W,
-            Self::Import => return None,
+            Self::Import | Self::ExportMidi => return None,
         };
         let modifiers = if matches!(self, Self::SaveAs) {
             Modifiers::CTRL | Modifiers::SHIFT
@@ -151,7 +155,7 @@ impl FretForge {
     }
 
     pub(super) fn handle_projects(&mut self, context: &Context, frame: &eframe::Frame) {
-        if self.pending.is_none() && self.new_song.is_none() {
+        if self.pending.is_none() && self.new_song.is_none() && self.pending_midi_export.is_none() {
             let shortcut = context.input_mut(|input| {
                 Action::SHORTCUTS.into_iter().find(|action| {
                     action
@@ -177,6 +181,8 @@ impl FretForge {
 
         if self.pending.is_some() {
             self.confirm_transition(context, frame);
+        } else if self.pending_midi_export.is_some() {
+            self.confirm_midi_export(context, frame);
         } else if let Some(form) = &mut self.new_song {
             match form.show(context) {
                 FormResult::Created(project) => {
@@ -207,12 +213,27 @@ impl FretForge {
             Action::SaveAs => {
                 self.save_project(true, frame);
             }
+            Action::ExportMidi => {
+                let Some(project) = self.project() else {
+                    self.notice = "Open or create a project before exporting MIDI.".into();
+                    return;
+                };
+                match fretforge::midi_export::export(&project.song) {
+                    Ok(export) => self.pending_midi_export = Some(export),
+                    Err(error) => self.notice = format!("Could not export MIDI: {error}"),
+                }
+            }
             Action::Close => self.request_transition(Transition::CloseProject, context),
             Action::Import => {
                 if let Some(path) = FileDialog::new()
                     .set_parent(frame)
-                    .set_title("Import Guitar Pro Score")
+                    .set_title("Import Score")
+                    .add_filter(
+                        "Supported scores",
+                        &["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"],
+                    )
                     .add_filter("Guitar Pro 3–8", &["gp3", "gp4", "gp5", "gpx", "gp"])
+                    .add_filter("Standard MIDI File", &["mid", "midi"])
                     .pick_file()
                 {
                     match fretforge::import::load(&path) {
@@ -223,6 +244,77 @@ impl FretForge {
                     }
                 }
             }
+        }
+    }
+
+    fn confirm_midi_export(&mut self, context: &Context, frame: &eframe::Frame) {
+        let Some(export) = self.pending_midi_export.as_ref() else {
+            return;
+        };
+        let response = egui::Modal::new(Id::new("midi_export")).show(context, |ui| {
+            ui.set_width(410.0);
+            ui.heading("Export MIDI");
+            let report = &export.report;
+            ui.label(format!(
+                "Type 1 · {} PPQ · {} tracks · {} attacks",
+                report.ppq, report.tracks, report.attacks
+            ));
+            ui.label(format!(
+                "{} measures in playback order at the score tempo",
+                report.expanded_measures
+            ));
+            for warning in &report.warnings {
+                ui.small(*warning);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Choose MIDI file…").clicked() {
+                    Decision::Save
+                } else if ui.button("Cancel").clicked() {
+                    Decision::Cancel
+                } else {
+                    Decision::Wait
+                }
+            })
+            .inner
+        });
+        match response.inner {
+            Decision::Save => {
+                let Some(path) = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Export Standard MIDI File")
+                    .add_filter("Standard MIDI File", &["mid", "midi"])
+                    .set_file_name("FretForge Performance.mid")
+                    .save_file()
+                else {
+                    return;
+                };
+                let path = match path.extension() {
+                    None => path.with_extension("mid"),
+                    Some(ext)
+                        if ext.to_str().is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")
+                        }) =>
+                    {
+                        path
+                    }
+                    _ => {
+                        self.notice = "Choose a new filename ending in .mid or .midi.".into();
+                        self.pending_midi_export = None;
+                        return;
+                    }
+                };
+                self.notice = match export.save_new(&path) {
+                    Ok(()) => format!("Exported MIDI to {}.", path.display()),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        "That file already exists. Choose a new filename for MIDI export.".into()
+                    }
+                    Err(error) => format!("Could not export MIDI to {}: {error}", path.display()),
+                };
+                self.pending_midi_export = None;
+            }
+            Decision::Cancel => self.pending_midi_export = None,
+            Decision::Wait if response.should_close() => self.pending_midi_export = None,
+            _ => {}
         }
     }
 

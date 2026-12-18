@@ -82,18 +82,23 @@ pub(super) struct Link {
 
 impl TabScore {
     pub fn new(song: &Song, track: &Track, timeline: &Timeline) -> Option<Self> {
-        let tuning = track.instrument.tuning.as_ref()?;
-        let mut indices: Vec<_> = (0..tuning.open_strings().len()).collect();
-        indices.sort_unstable_by_key(|&index| {
-            std::cmp::Reverse((tuning.open_strings()[index], index))
-        });
+        let tuning = track.instrument.tuning.as_ref();
+        if tuning.is_none() && track.performance.is_none() {
+            return None;
+        }
+        let open_strings = tuning.map_or(&[][..], |tuning| tuning.open_strings());
+        let percussion = track.performance.is_some()
+            && fretforge::audio::bank::Preset::for_track(track, 27).bank == 128;
+        let midi_score = song.tracks.iter().any(|track| track.performance.is_some());
+        let mut indices: Vec<_> = (0..open_strings.len()).collect();
+        indices.sort_unstable_by_key(|&index| std::cmp::Reverse((open_strings[index], index)));
         let mut rows = vec![0; indices.len()];
         for (row, index) in indices.iter().copied().enumerate() {
             rows[index] = row;
         }
         let strings = indices
             .into_iter()
-            .map(|index| tuning.open_strings()[index].to_string())
+            .map(|index| open_strings[index].to_string())
             .collect();
 
         let notation = Notation::new(track, timeline);
@@ -177,15 +182,21 @@ impl TabScore {
                 if let EventKind::Chord(notes) = &event.kind {
                     for note in notes {
                         note_count += 1;
-                        let valid = note
-                            .fingering
-                            .filter(|f| tuning.pitch_at(*f).ok() == Some(note.pitch));
+                        let valid = note.fingering.filter(|f| {
+                            tuning.and_then(|t| t.pitch_at(*f).ok()) == Some(note.pitch)
+                        });
                         let row = valid.and_then(|f| rows.get(f.string as usize).copied());
-                        unresolved += usize::from(row.is_none());
+                        unresolved += usize::from(tuning.is_some() && row.is_none());
                         let normal_fret = valid.map(|f| f.fret.to_string());
-                        let mut label = normal_fret
-                            .clone()
-                            .unwrap_or_else(|| format!("? {}", note.pitch));
+                        let mut label = normal_fret.clone().unwrap_or_else(|| {
+                            if percussion {
+                                format!("MIDI {}", note.pitch.0)
+                            } else if tuning.is_none() {
+                                note.pitch.to_string()
+                            } else {
+                                format!("? {}", note.pitch)
+                            }
+                        });
                         let mut harmonic = false;
                         let grace = grace_link(note);
                         let owner = notation
@@ -237,8 +248,13 @@ impl TabScore {
                             ));
                         }
                         ticks.insert(note.id, (tick, note.pitch));
-                        let mut description =
-                            describe(note, valid, event.duration_ticks, event.voice);
+                        let mut description = describe(
+                            note,
+                            valid,
+                            event.duration_ticks,
+                            event.voice,
+                            tuning.is_some(),
+                        );
                         if incoming.contains_key(&note.id) {
                             description.push_str("\nTied continuation · no new attack");
                         }
@@ -298,7 +314,7 @@ impl TabScore {
                     .filter(|&count| count > 2)
                     .map_or_else(String::new, |count| format!("   x{count}")),
                 if measure.length_ticks.is_some() {
-                    if index == 0 {
+                    if index == 0 && !midi_score {
                         "   Pickup"
                     } else {
                         "   Partial"
@@ -409,9 +425,16 @@ fn describe(
     fingering: Option<fretforge::music::Fingering>,
     duration: u32,
     voice: u16,
+    fretted: bool,
 ) -> String {
     let location = fingering.map_or_else(
-        || "Unresolved fingering".into(),
+        || {
+            if fretted {
+                "Unresolved fingering".into()
+            } else {
+                format!("MIDI key {}", note.pitch.0)
+            }
+        },
         |f| format!("String {} · fret {}", f.string + 1, f.fret),
     );
     let mut text = format!(

@@ -1,5 +1,19 @@
 # FretForge handoff
 
+## Milestone 006-C completed
+
+Development started from clean master at 5bc5922. The baseline locked test suite passed all 99 default tests. Stage A added midly 0.5.3 (Unlicense), bounded type 0/1 PPQ decoding, source track/channel diagnostics and cumulative 480 PPQ conversion. Type 2, SMPTE, and non-default ports fail with a compatibility error. Note gates are retained across native ties, with optional channel automation for wheel, RPN 0, expression and sustain. Patch changes and other non-synthesized channel data are available for export. No format bump or migration was needed.
+
+Stage B added type 1 export from the expanded native playback plan, keeping note gates independent of sustain. The exporter writes score-tempo conductor and instrument tracks, samples independent guitar effects on isolated melodic channels, and rejects unsupported allocations and conflicting automation rather than corrupting voicing. Targeted tests compared Quarter Deck's edited native events after export and reimport and verified repeated GPX performance and bend conversion. Guitar Pro remains supported through GP8.
+
+Stage C added the MIDI picker filter, compatibility report, pitch and rhythm view for non-fretted instruments, and an Export MIDI preview with a no-clobber save dialog. Native automated UI smoke on Windows imported the independently encoded CC0 Quarter Deck study, exported it, verified the input hash and unsaved state, then exercised view layout, speed, loop, trainer, workspace and mixer, metronome, count-in, percussion pitches, and native save and reopen. The isolated UI harness ran the application UI with temporary preferences. FL Studio 2026 opened a FretForge MIDI export and displayed the three parts and the Dock/Bridge markers. FL Studio-to-FretForge export-back has not been verified. No human listening was performed. Local outputs are in target/midi-smoke.
+
+The recorded PCM spectrum test measured 46.25 Hz unbent and 65.41 Hz with the authored +600-cent wheel bend at 100% and 200%. In one release run the note plan compiled in 5–53 µs and produced 24,000 frames in 0.60–0.75 ms at 48 kHz. The maximum tested callback took 45.3 µs. See AUDIO_ENGINE.md and IMPORTERS.md for timing tolerances, format limits, and controller treatment.
+
+Final verification passed cargo fmt, cargo check --locked, cargo clippy --all-targets --locked -- -D warnings, cargo test --locked, and cargo build --locked. All 108 default tests and all seven opt-in tests passed. The opt-ins used the available FreePats SF2 and Windows WASAPI endpoint. The 256-frame practice benchmark measured 0.105 ms p95 at 48 kHz. The viewport measured 0.451 ms p95. Both device probes reported zero errors. The final native smoke also rejected a truncated MIDI input while preserving the active native project.
+
+The Windows executable is C:/RustProjects/fretforge/target/debug/fretforge.exe. The original fixture and local diagnostic captures are under target/midi-smoke. Milestone 006-D is the unified import workflow and broader end-to-end QA, including a DAW export-back check and compatibility-report polish.
+
 ## Guitar Pro importer foundation complete through 006-B.3
 
 Local imports cover GP3, GP4, GP5, GP6 BCFS and BCFZ, and supported GP7 and GP8 ZIP profiles. The 006-B.2 checkpoint is the parent of the advanced notation checkpoint. The native app still writes format 2 and reads format 1.

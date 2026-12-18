@@ -167,6 +167,7 @@ fn preset_track(preset: InstrumentPreset) -> Track {
         events: Vec::new(),
         articulation_spans: Vec::new(),
         tuplets: Vec::new(),
+        performance: None,
         instrument: Instrument {
             library: None,
             name: preset.label().into(),

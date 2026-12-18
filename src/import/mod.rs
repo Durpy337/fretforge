@@ -2,12 +2,16 @@
 mod gpif;
 mod gpx;
 mod legacy;
+mod midi;
 mod modern;
 mod rhythm;
 
 use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
 use crate::project::Project;
+pub use midi::{
+    Diagnostics as MidiDiagnostics, SourceNote as MidiSourceNote, SourceTrack as MidiSourceTrack,
+};
 
 pub const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_UNCOMPRESSED_GPX_BYTES: usize = gpx::MAX_DISK;
@@ -19,6 +23,7 @@ pub enum Format {
     Gp5,
     Gpx,
     Gp,
+    Midi,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +44,7 @@ pub enum WarningKind {
     Metadata,
     Reference,
     Assets,
+    Controller,
 }
 
 #[derive(Debug)]
@@ -129,6 +135,7 @@ pub struct Report {
     pub sync_points: Vec<SyncPoint>,
     pub recordings: Vec<RecordingSource>,
     pub note_sources: Vec<NoteSource>,
+    pub midi: Option<MidiDiagnostics>,
 }
 
 impl Report {
@@ -152,6 +159,7 @@ impl Report {
             sync_points: Vec::new(),
             recordings: Vec::new(),
             note_sources: Vec::new(),
+            midi: None,
         }
     }
 
@@ -200,6 +208,8 @@ pub struct Imported {
 pub enum ImportError {
     Io(std::io::Error),
     UnsupportedFormat,
+    UnsupportedMidi(&'static str),
+    MalformedMidi(String),
     Limit(&'static str),
     Malformed(String),
     InvalidScore(String),
@@ -210,8 +220,10 @@ impl fmt::Display for ImportError {
         match self {
             Self::Io(error) => write!(f, "Could not read the score: {error}"),
             Self::UnsupportedFormat => {
-                f.write_str("Expected a Guitar Pro 3–8 score with supported contents.")
+                f.write_str("Expected a Guitar Pro 3–8 score or Standard MIDI File.")
             }
+            Self::UnsupportedMidi(message) => write!(f, "Unsupported MIDI file: {message}"),
+            Self::MalformedMidi(message) => write!(f, "Malformed MIDI file: {message}"),
             Self::Limit(resource) => write!(f, "Import limit exceeded: {resource}."),
             Self::Malformed(message) => write!(f, "Malformed Guitar Pro score: {message}"),
             Self::InvalidScore(message) => {
@@ -231,11 +243,16 @@ impl Format {
             "gp5" => Some(Self::Gp5),
             "gpx" => Some(Self::Gpx),
             "gp" => Some(Self::Gp),
+            "mid" | "midi" => Some(Self::Midi),
             _ => None,
         }
     }
 
     pub fn detect(data: &[u8]) -> Result<Self, ImportError> {
+        if data.starts_with(b"MThd") {
+            midi::header(data)?;
+            return Ok(Self::Midi);
+        }
         if modern::is_zip(data) {
             let score = modern::read(data)?;
             gpif::probe(&score.xml)?;
@@ -274,6 +291,8 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, ImportError> {
         .map_err(ImportError::Io)?;
     let limit = if modern::is_zip(&bytes) {
         modern::MAX_INPUT
+    } else if bytes == b"MThd" {
+        midi::MAX_INPUT
     } else if bytes == b"BCFS" {
         gpx::MAX_DISK
     } else {
@@ -288,7 +307,11 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, ImportError> {
 /// Uses the header to select a parser. The filename is an optional diagnostic hint.
 pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportError> {
     let zip = modern::is_zip(data);
-    if data.len() > MAX_INPUT_BYTES && !zip && !data.starts_with(b"BCFS") {
+    if data.len() > MAX_INPUT_BYTES
+        && !zip
+        && !data.starts_with(b"BCFS")
+        && !data.starts_with(b"MThd")
+    {
         return Err(ImportError::Limit("2 MiB input"));
     }
     let format = if zip {
@@ -304,7 +327,7 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
     {
         report.warn(
             WarningKind::Extension,
-            "The extension differs from the Guitar Pro header.",
+            "The extension differs from the detected score format.",
         );
     }
     let project = if zip {
@@ -330,6 +353,8 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
             );
         }
         gpif::convert(&xml, &mut report)?
+    } else if format == Format::Midi {
+        midi::convert(data, filename, &mut report)?
     } else {
         let source = std::panic::catch_unwind(|| legacy::parse(data, format))
             .map_err(|_| malformed("parser rejected an inconsistent structure"))??;

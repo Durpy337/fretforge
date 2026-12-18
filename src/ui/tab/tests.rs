@@ -1060,3 +1060,29 @@ fn repaired_import_draws_one_grace_connection_and_can_hide_only_fx() -> TestResu
     }
     Ok(())
 }
+
+#[test]
+fn imported_midi_uses_pitch_lanes_and_keeps_unresolved_guitar_geometry() -> TestResult {
+    #[path = "../../../tests/fixtures/midi_study.rs"]
+    mod midi_study;
+    let imported = fretforge::import::import(&midi_study::quarter_deck(), None)?;
+    let song = &imported.project.song;
+    let timeline = Timeline::new(song);
+    let guitar = TabScore::new(song, &song.tracks[0], &timeline).ok_or("missing fretted view")?;
+    let percussion = TabScore::new(song, &song.tracks[2], &timeline).ok_or("missing pitch view")?;
+    let labels = |score: &TabScore| {
+        score
+            .measures
+            .iter()
+            .flat_map(|measure| measure.columns.iter())
+            .flat_map(|column| column.events.iter())
+            .flat_map(|event| event.notes.iter().map(|note| note.label.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(guitar.strings.len(), 6);
+    assert!(labels(&guitar).contains(&"? F#1".to_owned()));
+    assert!(percussion.strings.is_empty());
+    assert_eq!(percussion.unresolved, 0);
+    assert!(labels(&percussion).contains(&"MIDI 36".to_owned()));
+    Ok(())
+}

@@ -99,3 +99,8 @@ The original Open String Study fixture in `tests/native_project.rs` demonstrates
 
 The version 2 instrument preset can carry an optional `library` string. Built-in identifiers are `fretforge-recorded-gm` and `fretforge-compact-gm`. A custom identifier is machine-local and conveys no path or asset. The existing preset program remains authoritative for MIDI bank and program selection. An absent library uses the configured default, and an unavailable library falls back to a bundled program. Readers that ignore unknown fields can still use the original program. No SF2 is fetched or loaded from a project archive.
 
+## Channel performance extension
+
+Format 2 tracks may carry an optional `performance` object with `source_channel` (zero-based 0–15), `source_tracks` (increasing zero-based source track indices), `source_bank` (14-bit bank), and `events` (at most 60,000). Events contain an absolute written `tick` and a `message`. Messages encode `program`, `pitch_wheel`, `pressure`, `control` with `number` and `value`, or `key_pressure` with `key` and `value`. All values are seven bits except the unsigned 14-bit pitch wheel with center 8192. Equal-tick order is significant. Performance ticks are nondecreasing and may include the score end. Notes and ties still describe gates. Pedal extension and channel modulation are derived for sound. The extension carries no SysEx, executable data, or external references.
+
+The field is omitted when absent. Reading existing format 1 and 2 files works as before. Earlier readers can skip the optional field and lose channel data on resave. The bundled Guitar Pro and native scores require no migration.

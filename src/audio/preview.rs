@@ -138,6 +138,7 @@ pub fn comparison(preset: Preset, library: Option<String>) -> Song {
         events,
         articulation_spans: Vec::new(),
         tuplets: Vec::new(),
+        performance: None,
     });
     song
 }

@@ -6,7 +6,7 @@ FretForge is a standalone, free and open-source guitar tablature, composition, a
 
 Use stable Rust, egui, and eframe on Windows 10 and 11 first, with platform-independent modules where practical. Core workflows operate offline and require zero accounts, subscriptions, telemetry, or centralized services. Use a charcoal theme with green accents, a light theme, readable typography, consistent spacing, and accessible controls.
 
-The collapsible sidebar provides Home, Library, Community, Practice, Composer, Arrange, Mixer, Sync Editor, and Settings. Collapsed entries retain icons, tooltips, and accessible labels. Global actions are New Song, Import Song, Open Project, Save Project, and Save As. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
+The collapsible sidebar provides Home, Library, Community, Practice, Composer, Arrange, Mixer, Sync Editor, and Settings. Collapsed entries retain icons, tooltips, and accessible labels. Global actions are New Song, Import Song, Open Project, Save Project, Save As, and Export MIDI. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
 
 ## Musical model
 
@@ -112,3 +112,9 @@ Horizontal following projects the current fractional playback tick through cache
 Supported embedded Guitar Pro grace notes become small timed fret glyphs linked to their principal notes. Native ties remain distinct from hammer and pull links. Unsupported source effects use an **FX** label with original parameters, the conversion reason, and note location in the tooltip. Display preferences can hide FX independently. A pitch preceded by a question mark on the unresolved-note lane indicates missing fingering.
 
 The written tablature derives grace ownership from principal note IDs. It gives graces compact, individually selectable glyphs at 65% scale immediately before the principal, including across sounding barlines. Note clicks still seek to the sounding onset. A cross-bar tie continuation uses a parenthesized fret and a tie arc. Its tooltip identifies the sustain. Written durations drive rhythmic glyphs and voice-specific beams, including compound-meter pulses. A local display setting shows tempo and meter only at changes and system starts. The renderer draws its own quarter-note tempo symbol.
+
+## Local MIDI workflow
+
+Import Song accepts Standard MIDI File type 0 and 1 with a positive metrical PPQ division. The preview identifies the source format, PPQ, tracks, channels, tempo and meter data, and conversion limits. MIDI supplies sounding pitches and note gates. It leaves fretted notes unassigned and shows non-fretted MIDI instruments in a pitch and rhythm view. Imported scores open unsaved in the existing project and practice workflow.
+
+Export MIDI writes a new type 1 file using the expanded score at its authored tempo. The preview shows the track and attack counts and applicable compatibility warnings. Export preserves native save state and rejects existing output paths. See [MIDI conversion and performance export](IMPORTERS.md#standard-midi-files).

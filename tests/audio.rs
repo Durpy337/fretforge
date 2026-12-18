@@ -45,6 +45,7 @@ fn fixture() -> Song {
         events,
         articulation_spans: Vec::new(),
         tuplets: Vec::new(),
+        performance: None,
     };
     let bend = Articulation::StringBend {
         kind: BendKind::Bend,

@@ -1,4 +1,5 @@
 //! Native audio sequencing, synthesis and device output.
+mod performance;
 pub mod repeats;
 
 mod articulation;

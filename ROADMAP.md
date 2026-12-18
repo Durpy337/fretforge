@@ -16,7 +16,7 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-B.1 | Guitar Pro 6 GPX, bounded BCFS/BCFZ decoding, and reusable GPIF conversion. |
 | 006-B.2 | Guitar Pro 7 and 8 ZIP import, shared GPIF conversion, independent staff routes, inert embedded audio diagnostics and cross-format verification. |
 | 006-B.3 | Explicit written tuplets, GPIF pickups, alternate repeat endings, inert navigation and swing metadata, and bend and grace fidelity. |
-| 006-C | MIDI importing and exporting. Verify the source PPQ or SMPTE timebase, tempo, meter, channel state, percussion, and normalized note events across round trips. Preserve authored pitch and leave unavailable fingerings unassigned. |
+| 006-C | Implemented. Standard MIDI File type 0 and 1 PPQ import and type 1 performance export. Event tests verify timing, tempo, meter, channel state, percussion and round trips. SMPTE and independent type 2 sequences produce compatibility errors. |
 | 006-D | Import interface, integration, and verification. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
 | 007 | Integrate local recordings, per-recording sync maps, and official YouTube playback. Add decentralized browsing and permitted provider adapters as practical. |
@@ -24,7 +24,7 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 
 Later extensions include richer engraving, playability optimization, articulation-aware samples, amp effects, and audio plugins.
 
-MIDI, MusicXML, the provider interface and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Embedded recording activation and repeat-aware synchronization need the later authorized recording workflow.
+MusicXML, the provider interface and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Embedded recording activation and repeat-aware synchronization need the later authorized recording workflow.
 
 ### Milestone 003 articulation display
 

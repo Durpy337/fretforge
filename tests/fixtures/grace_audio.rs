@@ -125,6 +125,7 @@ pub fn phrase(ornament: Ornament) -> Song {
         events,
         articulation_spans: Vec::new(),
         tuplets: Vec::new(),
+        performance: None,
     });
     song
 }

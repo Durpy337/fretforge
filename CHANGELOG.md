@@ -95,3 +95,10 @@
 - Added explicit GPIF pickup lengths and alternate-ending playback and engraving.
 - Preserved unsupported navigation and swing as written metadata. Corrected legacy bend units, retained held GPIF pre-bends and imported compatible legacy grace chords.
 - Extended the import report, local inspector and encoded timing regressions. Native format 2 remains writable and format 1 remains readable.
+
+### Milestone 006-C — MIDI import and export
+
+- Added type 0 and 1 PPQ MIDI import with bounded strict parsing, channel-aware note pairing, normalized General MIDI instruments, tempo and meter maps, and off-grid timing diagnostics.
+- Added channel performance lanes for MIDI pitch wheel, bend range, expression and sustain. Additional controller and patch data remains available for MIDI export. The native archive still writes version 2 and reads version 1.
+- Added a type 1 export preview and save dialog. Export expands repeats and endings at score tempo and isolates note-specific modulation on available channels.
+- Added readable pitch and rhythm for non-fretted MIDI tracks, an extended local source trace, and an independently encoded original DAW study.

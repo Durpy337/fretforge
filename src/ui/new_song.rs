@@ -291,6 +291,7 @@ impl NewSong {
             events: Vec::new(),
             articulation_spans: Vec::new(),
             tuplets: Vec::new(),
+            performance: None,
         });
         let mut project = Project::new(song);
         if !self.youtube.trim().is_empty() {

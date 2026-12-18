@@ -1,4 +1,4 @@
-//! Local diagnostic joining decoded, written, and scheduled Guitar Pro events.
+//! Local diagnostic joining source, written, and scheduled score events.
 use fretforge::{
     audio::sequence::Sequence,
     engraving::{Notation, grace_link},
@@ -60,6 +60,52 @@ fn main() -> Result<(), Box<dyn Error>> {
         Format::Gp3 => legacy.read_gp3(&data)?,
         Format::Gp4 => legacy.read_gp4(&data)?,
         Format::Gp5 => legacy.read_gp5(&data)?,
+        Format::Midi => {
+            let midi = imported
+                .report
+                .midi
+                .as_ref()
+                .ok_or("missing MIDI diagnostics")?;
+            println!(
+                "SMF {}, {} PPQ, {} source ticks, {} physical tracks, {} channels, {} rounded boundaries",
+                midi.format,
+                midi.ppq,
+                midi.duration_ticks,
+                midi.tracks.len(),
+                midi.channel_count,
+                midi.rounded_boundaries
+            );
+            for (i, source) in midi.tracks.iter().enumerate() {
+                println!("  Source track {}: {source:?}", i + 1);
+            }
+            let ids: HashSet<_> = native
+                .events
+                .iter()
+                .filter(|e| {
+                    (first..last).contains(&(e.measure as usize))
+                        && include_voice(usize::from(e.voice))
+                })
+                .flat_map(|e| match &e.kind {
+                    EventKind::Chord(notes) => notes.as_slice(),
+                    EventKind::Rest => &[],
+                })
+                .map(|n| n.id)
+                .collect();
+            for note in midi
+                .notes
+                .iter()
+                .filter(|note| note.native_track == track && ids.contains(&note.native))
+            {
+                println!("  Source gate {note:?}");
+            }
+            if let Some(performance) = &native.performance {
+                for event in performance.events.iter().filter(|event| {
+                    (timeline.starts()[first]..timeline.starts()[last]).contains(&event.tick)
+                }) {
+                    println!("  Native channel event {event:?}");
+                }
+            }
+        }
         Format::Gpx | Format::Gp => println!(
             "GPIF container {:?} version {:?}",
             imported.report.container, imported.report.version
@@ -270,13 +316,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (_, _, off) = seq.order.resolve(&timeline, n.off);
         let occ = seq.order.occurrences()[pass];
         println!(
-            "Scheduled M{} key {} {:.6}..{:.6} id {} occurrence {} expanded ticks {on:.3}..{off:.3} velocity {} pitch offsets [on, midpoint, off] {:?} cents",
+            "Scheduled M{} key {} {:.6}..{:.6} id {} occurrence {} expanded ticks {on:.3}..{off:.3} gate ends at {} velocity {} pitch offsets [on, midpoint, off] {:?} cents",
             occ.measure + 1,
             n.key,
             n.on,
             n.off,
             n.source_note,
             pass + 1,
+            n.gate_tick,
             n.velocity,
             [on.round(), middle, off.round()].map(|tick| n.modulation_at(tick).0)
         );

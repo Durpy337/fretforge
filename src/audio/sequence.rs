@@ -1,10 +1,14 @@
 //! Compiles the written score to bounded, paired note events on the expanded time axis.
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use uuid::Uuid;
 
 use super::{
     articulation::{Attributes, Effect, Modulation},
+    performance::Lane,
     repeats::PlaybackMap,
 };
 use crate::{
@@ -24,19 +28,32 @@ pub struct ScheduledNote {
     pub velocity: u8,
     pub on: f64,
     pub off: f64,
+    pub on_tick: Tick,
+    /// Gate before the channel sustain pedal extends the sounding note.
+    pub gate_tick: Tick,
+    pub sounding_end_tick: Tick,
     pub(super) short_grace_curve: bool,
     pub(super) modulation: Vec<Modulation>,
+    performance: Option<Arc<Lane>>,
 }
 
 impl ScheduledNote {
     /// Pitch offset in cents and gain at a fractional tick in expanded playback order.
     pub fn modulation_at(&self, tick: f64) -> (f32, f32) {
+        let initial = self
+            .performance
+            .as_ref()
+            .map_or((0.0, 1.0), |lane| lane.modulation_at(tick));
         self.modulation
             .iter()
             .map(|effect| effect.value(tick))
-            .fold((0.0, 1.0), |(pitch, gain), (offset, scale)| {
+            .fold(initial, |(pitch, gain), (offset, scale)| {
                 (pitch + offset, gain * scale)
             })
+    }
+
+    pub fn has_note_modulation(&self) -> bool {
+        !self.modulation.is_empty()
     }
 }
 
@@ -93,6 +110,12 @@ impl Sequence {
         let mut skipped_pitches = 0;
         let mut effect_weight = 0;
         for (track_index, track) in song.tracks.iter().enumerate() {
+            let performance = track
+                .performance
+                .as_ref()
+                .filter(|_| super::bank::Preset::for_track(track, 27).bank != 128)
+                .map(|data| Lane::compile(&data.events, &order).map(Arc::new))
+                .transpose()?;
             let mut written = vec![Vec::new(); song.measures.len()];
             let mut pitches = HashMap::new();
             let mut soft_targets = HashSet::new();
@@ -302,15 +325,22 @@ impl Sequence {
                     } else {
                         off
                     };
+                    let sounding_end = performance
+                        .as_ref()
+                        .map_or(end, |lane| lane.sounding_end(end));
                     plans.push(ScheduledNote {
                         source_note: draft.source_note,
                         track: draft.track,
                         key: draft.key,
                         velocity: draft.velocity,
                         on: order.seconds_at_expanded(&timeline, on),
-                        off: order.seconds_at_expanded(&timeline, end),
+                        off: order.seconds_at_expanded(&timeline, sounding_end),
+                        on_tick: on,
+                        gate_tick: end,
+                        sounding_end_tick: sounding_end,
                         short_grace_curve: draft.short_grace_curve,
                         modulation: draft.attributes.notes.clone(),
+                        performance: performance.clone(),
                     });
                     if on != draft.on {
                         effect_weight += draft

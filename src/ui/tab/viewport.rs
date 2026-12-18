@@ -295,7 +295,15 @@ impl Viewport {
             };
             let (rect, response) = ui.allocate_exact_size(layout.size, sense);
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Tablature score")
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Other,
+                    true,
+                    if score.strings.is_empty() {
+                        "Pitch and rhythm score"
+                    } else {
+                        "Tablature score"
+                    },
+                )
             });
             let mut origin = rect.min;
             if display.mode == Mode::Horizontal {

@@ -62,6 +62,7 @@ fn polyphonic(count: usize) -> Song {
         }],
         articulation_spans: Vec::new(),
         tuplets: Vec::new(),
+        performance: None,
     });
     song
 }

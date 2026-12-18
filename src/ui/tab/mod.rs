@@ -312,6 +312,8 @@ impl FretForge {
                     }
                     if score.unresolved > 0 {
                         ui.label(format!("{} notes have unresolved fingerings. Look for pitch labels below the strings.", score.unresolved));
+                    } else if score.strings.is_empty() {
+                        ui.label("Pitch and rhythm");
                     }
                 }
                 let range = playback

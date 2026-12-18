@@ -2,6 +2,7 @@
 mod articulation;
 mod articulation_validation;
 mod instrument;
+mod performance;
 mod rhythm;
 mod validation;
 
@@ -11,6 +12,7 @@ pub use articulation::{
     VibratoWidth,
 };
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
+pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};
 pub use validation::ValidationError;
 
@@ -154,6 +156,8 @@ pub struct Track {
     pub articulation_spans: Vec<ArticulationSpan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tuplets: Vec<Tuplet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<ChannelPerformance>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

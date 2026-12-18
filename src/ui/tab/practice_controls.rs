@@ -314,7 +314,8 @@ const PRACTICE_SHORTCUTS: &[(Key, Modifiers, PracticeAction)] = &[
 
 impl FretForge {
     pub(in crate::ui) fn practice_shortcuts(&mut self, ctx: &egui::Context) {
-        let modal = self.pending.is_some() || self.new_song.is_some();
+        let modal =
+            self.pending.is_some() || self.new_song.is_some() || self.pending_midi_export.is_some();
         let editing = ctx
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());

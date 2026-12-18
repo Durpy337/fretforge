@@ -119,6 +119,9 @@ impl Song {
         index.add_id(self.id)?;
         for track in &self.tracks {
             index.add_id(track.id)?;
+            if let Some(performance) = &track.performance {
+                performance.validate(end)?;
+            }
             for span in &track.articulation_spans {
                 span.validate(&track.name, end)?;
             }

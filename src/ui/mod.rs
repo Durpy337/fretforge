@@ -28,6 +28,7 @@ struct Session {
 #[derive(Default)]
 pub struct FretForge {
     import_report: Option<fretforge::import::Report>,
+    pending_midi_export: Option<fretforge::midi_export::Exported>,
     preferences: Preferences,
     session: Session,
     notice: String,
@@ -257,6 +258,14 @@ impl eframe::App for FretForge {
                         report.measures,
                         report.notes
                     ));
+                    if let Some(midi) = &report.midi {
+                        let seconds = midi.duration_seconds;
+                        ui.label(format!("SMF {} · {} PPQ · {} physical tracks · {} MIDI channels", midi.format, midi.ppq, midi.tracks.len(), midi.channel_count));
+                        ui.small(format!("{seconds:.2} s · {} tempo and {} meter events", midi.tempo_changes, midi.meter_changes));
+                        if midi.default_tempo || midi.default_meter {
+                            ui.small(format!("Start defaults: {}{}", if midi.default_tempo { "120 BPM" } else { "" }, if midi.default_meter && midi.default_tempo { " · 4/4" } else if midi.default_meter { "4/4" } else { "" }));
+                        }
+                    }
                     if let Some(container) = report.container {
                         let format = report.major_version.map_or_else(
                             || "Modern Guitar Pro (unknown version)".to_owned(),
@@ -289,6 +298,11 @@ impl eframe::App for FretForge {
                         .max_height(360.0)
                         .show(ui, |ui| {
                             for track in &report.tracks {
+                                if report.midi.is_some() {
+                                    let kind = if track.percussion { "Percussion".into() } else { format!("GM {}", track.program) };
+                                    ui.label(format!("{} · Ch {} · {kind} · bank {}", track.name, track.source_id.unwrap_or(0) + 1, track.bank.unwrap_or(0)));
+                                    continue;
+                                }
                                 ui.label(format!(
                                     "{} · {} source strings · {} frets · capo {} · {}",
                                     track.name,

@@ -285,6 +285,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             events,
             articulation_spans: spans,
             tuplets: Vec::new(),
+            performance: None,
         });
     }
     let mut project = Project::new(song);

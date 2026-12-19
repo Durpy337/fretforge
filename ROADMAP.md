@@ -21,10 +21,16 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-D | Implemented. Unified local import with metadata and compatibility preview, track selection, optional MIDI guitar conversion, and a provider capability registry. |
 | 007-A | Implemented. Direct HTTPS score retrieval with address validation, the existing preview, and the native project workflow. |
 | 007-B.1 | Offline Songsterr revision JSON interpretation and native score fidelity. |
-| 007-B.2 | Document and verify authorized Songsterr access before enabling live retrieval. Keep export-assisted local import available. |
-| 007-C | Unified online song search with independent provider capabilities, normalized results, filters, preview and explicit import. |
+| 007-B.2 | Desktop import of local Songsterr revision JSON, offline link recognition and provider access review. Live score retrieval awaits a verified authorized contract. |
+| 007-C.1 | Native catalog coordinator, normalized results, independent provider capabilities and Songsterr public metadata search. |
+| 007-C.2 | Implemented. Shared desktop search, sortable results and track inspection, source navigation, local imports and a capability-checked route to the shared import preview. |
+| 007-C.3 | Additional live catalog providers with documented, authorized contracts and independent capabilities. |
 | 007-D | Evaluate permitted alternate provider and community project sources. |
 | 008 | Authorized YouTube playback and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
+| 008-D.1 | Multi-project tabs and independent project state. |
+| 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. |
+| 008-D.3 | Modern dark and light themes, rounded controls, icon-based buttons, quick animated tooltips and submenu transitions. |
+| 008-D.4 | UI usability, accessibility and performance testing. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
 | Public release | Confirm first-release scope, choose an open-source license, validate Windows 10 and 11, and prepare distribution and documentation. |
@@ -33,19 +39,25 @@ Later extensions include richer engraving, playability optimization, articulatio
 
 MusicXML, authorized provider adapters and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Local recording playback, per-recording sync, embedded recording activation and official YouTube playback remain part of the later authorized recording workflow.
 
-### Proposed 007-C search result
+### 007-C catalog results and desktop workflow
 
-Adapters declare search, result metadata, score retrieval and recording metadata retrieval independently. A provider can implement a subset of those capabilities.
+The source registry declares catalog search, result metadata, direct file retrieval, structured score retrieval, recording metadata and external navigation independently. Songsterr supports catalog search, metadata from search and external links. Direct HTTPS file retrieval continues through its separate source.
 
-| Proposed result field | Contents |
+| Result field | Contents |
 | --- | --- |
 | `provider`, `source_id` | Required provider identity and provider-scoped result ID |
 | `title`, `artist`, `arrangement_author`, `revision` | Optional descriptive fields |
-| `tracks` | Optional instrument track list with optional name, instrument, tuning and string count per track |
-| `source_format`, `duration_ms`, `difficulty` | Optional format, duration and difficulty. Difficulty carries its provider scale or provenance. |
-| `recording_availability`, `import_availability` | Available, unavailable or unknown, with an explanation where supplied |
+| `tracks`, `matching_tracks` | Track names, instruments, exact tunings, string counts, difficulty and revision track links where supplied. Matches retain their original track indices. |
+| `views`, `favorites`, `format`, `duration_ms` | Optional popularity counters, source score format and duration |
+| `source_url`, `recording`, `import` | Optional source link and recording metadata with a separate import availability state |
 
-Sort results and filter by source, instrument and tuning. Allow previews using the data already received or an explicit supported metadata request. Use the existing candidate and confirmation workflow when users select an importable score. An adapter that supports only metadata or search can still contribute results. Preserve unknown values through filtering and display.
+The desktop table displays Song, Artist, Instrument, Tuning, Strings, Website, Difficulty and Import availability. Select a song to inspect its tracks. Search submission, provider-specific pagination and retry, cancellation and opening a source link are explicit actions. When an installed adapter can retrieve the selected result, the existing candidate and confirmation workflow handles track selection and project replacement. Metadata-only results offer source navigation and compatible local imports.
+
+In 007-C.3, assess additional providers against documented access terms. Test each adapter's track identity, filter behavior, links, pagination, cancellation and error handling. Enable retrieval only for sources with verified, authorized access and bounded score validation that meets the import fidelity requirements.
+
+### Post-YouTube project tabs and desktop modernization
+
+Each project tab retains its own playback position, tuning, selected track, mixer settings, recording synchronization, practice preferences, undo history and unsaved state. By default only one project actively plays audio or video. The application menu, compact toolbar, workspaces, themes and motion are planned for 008-D.2 and 008-D.3. Verify tab switching, accessibility, usability and performance in 008-D.4.
 
 ### Milestone 003 articulation display
 

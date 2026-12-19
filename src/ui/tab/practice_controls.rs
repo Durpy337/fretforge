@@ -318,7 +318,8 @@ impl FretForge {
         let modal = self.pending.is_some()
             || self.new_song.is_some()
             || self.pending_midi_export.is_some()
-            || self.import_dialog.is_open();
+            || self.import_dialog.is_open()
+            || self.catalog_search.is_open();
         let editing = ctx
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());

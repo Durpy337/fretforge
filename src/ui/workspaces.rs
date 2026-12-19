@@ -18,7 +18,10 @@ impl FretForge {
         ui.add_space(8.0);
         match workspace {
             Workspace::Home => self.home(ui),
-            Workspace::Library => self.recent(ui),
+            Workspace::Library => {
+                self.action_button(ui, Action::FindSongs);
+                self.recent(ui);
+            }
             Workspace::Community => card(ui, |ui| {
                 ui.strong("Community repositories");
                 ui.label("Browsing and adding community repositories is not yet implemented.");
@@ -118,7 +121,7 @@ impl FretForge {
             ui.label(RichText::new("Start a song").size(26.0).strong());
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                for action in [Action::New, Action::Import, Action::Open] {
+                for action in [Action::New, Action::Import, Action::FindSongs, Action::Open] {
                     self.action_button(ui, action);
                 }
             });

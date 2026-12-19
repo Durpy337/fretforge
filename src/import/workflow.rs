@@ -25,6 +25,7 @@ use crate::{
 
 use super::{
     Format, ImportError, Imported, Report,
+    providers::{RECORDING_UNKNOWN, RECORDING_WITHOUT_SYNC},
     sources::{Provenance, SourceId},
 };
 
@@ -106,6 +107,14 @@ impl Candidate {
                 origin: None,
             },
         ))
+    }
+
+    pub fn from_songsterr_file(path: &Path) -> Result<Self, ImportError> {
+        let mut candidate = Self::from_songsterr_json(&super::songsterr::read_input(path)?)?;
+        candidate.provenance.filename = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Ok(candidate)
     }
 
     fn from_imported(imported: Imported, provenance: Provenance) -> Self {
@@ -300,8 +309,19 @@ impl Candidate {
         if let Some(name) = &self.provenance.filename {
             let _ = writeln!(text, "File: {name}");
         }
-        if self.retrieved_at.is_some() {
+        if self.retrieved_at.is_some() || report.provider.is_some() {
             let _ = writeln!(text, "{}", self.project().song.attribution.source);
+        }
+        if let Some(provider) = &report.provider {
+            let _ = writeln!(
+                text,
+                "{}",
+                if provider.recording_available == Some(true) {
+                    RECORDING_WITHOUT_SYNC
+                } else {
+                    RECORDING_UNKNOWN
+                }
+            );
         }
         if let Some(version) = &report.version {
             let _ = writeln!(text, "Version: {version}");

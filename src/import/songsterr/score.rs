@@ -8,10 +8,18 @@ use super::{
     malformed, missing_or_same, nonempty,
     schema::{Bar, Endings, Entry, Meta, TrackMeta},
 };
-use crate::{import::TrackSource, music::*};
+use crate::{
+    import::{
+        Format, TrackSource,
+        providers::{ImportAvailability, Metadata, TrackMetadata},
+        sources::SourceId,
+    },
+    music::*,
+};
 
 pub(super) struct Sources<'a> {
     pub tracks: Vec<Option<&'a TrackMeta>>,
+    pub metadata: Metadata,
 }
 
 impl<'a> Sources<'a> {
@@ -111,7 +119,19 @@ impl<'a> Sources<'a> {
                 "The Songsterr bundle omits revisions listed in track metadata.",
             );
         }
-        Ok(Self { tracks })
+        let metadata = Metadata {
+            provider: SourceId::Songsterr,
+            source_id: song_id.map(|id| id.to_string()),
+            revision: revision_id.map(|id| id.to_string()),
+            title: nonempty(meta.title.as_ref()).map(str::to_owned),
+            artist: nonempty(meta.artist.as_ref()).map(str::to_owned),
+            arrangement_author: nonempty(meta.arrangement_author.as_ref()).map(str::to_owned),
+            format: Some(Format::SongsterrJson),
+            tracks: None,
+            recording_available: None,
+            import: ImportAvailability::LocalFile,
+        };
+        Ok(Self { tracks, metadata })
     }
 }
 
@@ -338,22 +358,30 @@ pub(super) fn tempos(
         .collect())
 }
 
+pub(super) struct ImportedTrack {
+    pub instrument: Instrument,
+    pub source: TrackSource,
+    pub carrier: Option<Tuning>,
+    pub mixer: Mixer,
+    pub metadata: TrackMetadata,
+}
+
 pub(super) fn instrument(
     entry: &Entry,
     shared: Option<&TrackMeta>,
     report: &mut Report,
-) -> Result<(Instrument, TrackSource, Option<Tuning>, Mixer), ImportError> {
+) -> Result<ImportedTrack, ImportError> {
     let revision = &entry.revision;
     let meta = &entry.track_meta;
-    let name = nonempty(meta.title.as_ref())
+    let source_name = nonempty(meta.title.as_ref())
         .or_else(|| nonempty(meta.name.as_ref()))
         .or_else(|| {
             shared.and_then(|meta| {
                 nonempty(meta.title.as_ref()).or_else(|| nonempty(meta.name.as_ref()))
             })
         })
-        .or_else(|| nonempty(revision.name.as_ref()))
-        .unwrap_or("Songsterr track");
+        .or_else(|| nonempty(revision.name.as_ref()));
+    let name = source_name.unwrap_or("Songsterr track");
     let program = missing_or_same(
         [
             revision.instrument_id,
@@ -362,9 +390,13 @@ pub(super) fn instrument(
         ],
         "instrument IDs",
     )?;
+    let percussion_declared = meta
+        .is_drums
+        .or_else(|| shared.and_then(|meta| meta.is_drums));
     let drums = program == Some(1024)
         || meta.is_drums == Some(true)
         || shared.is_some_and(|meta| meta.is_drums == Some(true));
+    let authored_program = program.filter(|program| *program <= 127);
     let program = match program {
         _ if drums => Some(0),
         Some(program @ 0..=127) => Some(program),
@@ -445,6 +477,29 @@ pub(super) fn instrument(
     };
     let fretted = !drums && program.is_none_or(|program| (24..=39).contains(&program));
     let tuning = carrier.clone().filter(|_| fretted);
+    let part_id = revision.part_id.or(meta.part_id);
+    let metadata = TrackMetadata {
+        part_id: part_id.map(|id| id.to_string()),
+        name: source_name.map(str::to_owned),
+        instrument: nonempty(revision.instrument.as_ref()).map(str::to_owned),
+        midi_program: authored_program
+            .filter(|_| !drums)
+            .map(|program| program as u8),
+        percussion: if drums {
+            Some(true)
+        } else {
+            percussion_declared.or(authored_program.map(|_| false))
+        },
+        tuning: tuning.as_ref().map(|tuning| tuning.open_strings().to_vec()),
+        string_count: if fretted {
+            tuning
+                .as_ref()
+                .map(|tuning| tuning.open_strings().len())
+                .or(revision.strings.filter(|count| (1..=32).contains(count)))
+        } else {
+            None
+        },
+    };
     if carrier.is_some() && !fretted {
         report.warn_at(W::Fingering, "Songsterr pitch-carrier tuning on an unfretted instrument is used to recover pitch; guitar fingerings are omitted.", || name.into());
     }
@@ -507,9 +562,9 @@ pub(super) fn instrument(
         .rev()
         .map(|pitch| ((pitch % 12) as i8, (pitch / 12 - 1) as i8))
         .collect();
-    Ok((
+    Ok(ImportedTrack {
         instrument,
-        TrackSource {
+        source: TrackSource {
             name: name.into(),
             strings,
             frets: if drums { 0 } else { frets.min(128) as u8 },
@@ -517,13 +572,14 @@ pub(super) fn instrument(
             partial_capo: None,
             program: program.map_or(-1, i32::from),
             percussion: drums,
-            source_id: revision.part_id.or(meta.part_id),
+            source_id: part_id,
             staff: None,
             bank: program.map(|_| bank),
         },
         carrier,
         mixer,
-    ))
+        metadata,
+    })
 }
 
 fn scale_mix(

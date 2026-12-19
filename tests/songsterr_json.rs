@@ -9,7 +9,9 @@ use fretforge::{
     },
     engraving::{Notation, grace_link},
     import::{
-        self, Format, ImportError, WarningKind, songsterr,
+        self, Format, ImportError, WarningKind,
+        providers::{ImportAvailability, songsterr_link},
+        songsterr,
         sources::{Availability, SourceId},
         workflow::{Candidate, Selection},
     },
@@ -38,6 +40,114 @@ fn standalone(beats: Vec<Value>) -> Vec<u8> {
         "measures": [{"signature": [4,4], "voices": [{"beats": beats}]}]
     }))
     .unwrap()
+}
+
+#[test]
+fn recognizes_only_canonical_public_songsterr_song_links_offline() {
+    for url in [
+        "https://www.songsterr.com/a/wsa/lantern-circuit-tab-s901",
+        "https://songsterr.com:443/a/wsa/lantern-circuit-tab-s901/?revision=17#track=2",
+        "  https://SONGSTERR.COM/a/wsa/lantern-circuit-tab-s901  ",
+    ] {
+        let link = songsterr_link(url).unwrap();
+        assert_eq!(link.song_id, 901, "{url}");
+        assert_eq!((link.track_index, link.revision_id), (None, None));
+        assert!(matches!(
+            import::online::DirectUrl::parse(url),
+            Err(import::online::Error::Provider(SourceId::Songsterr))
+        ));
+    }
+    let track = songsterr_link("https://songsterr.com/a/wsa/lantern-tab-s901t0/r17").unwrap();
+    assert_eq!(
+        (track.song_id, track.track_index, track.revision_id),
+        (901, Some(0), Some(17))
+    );
+    let current = songsterr_link("https://songsterr.com/a/wsa/lantern-tab-s901t7").unwrap();
+    assert_eq!((current.track_index, current.revision_id), (Some(7), None));
+    for url in [
+        "http://www.songsterr.com/a/wsa/lantern-tab-s901",
+        "https://user:secret@songsterr.com/a/wsa/lantern-tab-s901",
+        "https://@songsterr.com/a/wsa/lantern-tab-s901",
+        "https://songsterr.com.evil.example/a/wsa/lantern-tab-s901",
+        "https://evil.example/a/wsa/lantern-tab-s901?host=songsterr.com",
+        "https://static.songsterr.com/a/wsa/lantern-tab-s901",
+        "https://songsterr.com:444/a/wsa/lantern-tab-s901",
+        "https://songsterr.com/a/wsa/other/../lantern-tab-s901",
+        "https://songsterr.com/a/wsa/other%2Flantern-tab-s901",
+        "https://songsterr.com/a/wsa/lantern-tab-s0",
+        "https://songsterr.com/a/wsa/lantern-tab-s18446744073709551616",
+        "https://songsterr.com/?next=/a/wsa/lantern-tab-s901",
+        "https://songsterr.com/a/wsa/lantern-tab-s901/asset.json",
+        "https://songsterr.com/a/wsa/lantern-tab-s901/r17",
+        "https://songsterr.com/a/wsa/lantern-tab-s901t0/r0",
+        "https://songsterr.com/a/wsa/lantern-tab-s901t0/r17/../r18",
+    ] {
+        assert!(songsterr_link(url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn normalizes_source_metadata_without_using_native_display_defaults() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("lantern.songsterr.json");
+    std::fs::write(&input, STUDY)?;
+    let candidate = Candidate::from_songsterr_file(&input)?;
+    let metadata = candidate.report().provider.as_ref().unwrap();
+    assert_eq!(metadata.provider, SourceId::Songsterr);
+    assert_eq!(metadata.format, Some(Format::SongsterrJson));
+    assert_eq!(metadata.source_id.as_deref(), Some("901"));
+    assert_eq!(metadata.revision.as_deref(), Some("17"));
+    assert_eq!(metadata.title.as_deref(), Some("Lantern Circuit"));
+    assert_eq!(
+        metadata.artist.as_deref(),
+        Some("FretForge Original Studies")
+    );
+    assert_eq!(
+        metadata.arrangement_author.as_deref(),
+        Some("Fixture author")
+    );
+    assert_eq!(metadata.import, ImportAvailability::LocalFile);
+    assert_eq!(metadata.recording_available, Some(true));
+    let tracks = metadata.tracks.as_ref().unwrap();
+    assert_eq!(tracks[1].part_id.as_deref(), Some("1"));
+    assert_eq!(tracks[1].midi_program, Some(30));
+    assert_eq!(tracks[1].string_count, Some(7));
+    assert_eq!(tracks[1].tuning.as_ref().unwrap()[0], Pitch(37));
+    assert_eq!(tracks[2].string_count, Some(8));
+    assert_eq!(tracks[4].percussion, Some(true));
+    assert_eq!(tracks[5].string_count, None);
+    assert_eq!(tracks[5].tuning, None);
+    assert_eq!(
+        candidate.provenance.filename.as_deref(),
+        Some("lantern.songsterr.json")
+    );
+    assert!(candidate.compatibility_text().contains("revision 17"));
+    assert!(
+        candidate
+            .compatibility_text()
+            .contains("no verified synchronization map")
+    );
+    assert_eq!(std::fs::read(&input)?, STUDY);
+
+    let bytes =
+        br#"{"measures":[{"voices":[{"beats":[{"duration":[1,4],"notes":[{"midiPitch":60}]}]}]}]}"#;
+    let bare = Candidate::from_songsterr_json(bytes)?;
+    let unknown = bare.report().provider.as_ref().unwrap();
+    assert_eq!(unknown.title, None);
+    assert_eq!(unknown.artist, None);
+    assert_eq!(unknown.source_id, None);
+    assert_eq!(unknown.revision, None);
+    assert_eq!(unknown.recording_available, None);
+    let track = &unknown.tracks.as_ref().unwrap()[0];
+    assert_eq!(track.name, None);
+    assert_eq!(track.instrument, None);
+    assert_eq!(track.string_count, None);
+    assert_eq!(track.percussion, None);
+    assert!(
+        bare.compatibility_text()
+            .contains("No verified recording association")
+    );
+    Ok(())
 }
 
 #[test]
@@ -420,7 +530,7 @@ fn incomplete_and_malformed_inputs_fail_with_bounded_diagnostics() -> TestResult
 fn explicit_local_candidate_saves_and_reopens_with_inert_recording_metadata() -> TestResult {
     assert_eq!(
         SourceId::Songsterr.capability().availability,
-        Availability::Planned
+        Availability::Available
     );
     assert!(import::import(STUDY, Some("lantern-circuit.json")).is_err());
     let candidate = Candidate::from_songsterr_json(STUDY)?;
@@ -446,6 +556,46 @@ fn explicit_local_candidate_saves_and_reopens_with_inert_recording_metadata() ->
     let file = dir.path().join("lantern.ffsong");
     project.save_new(&file)?;
     assert_eq!(Project::load(&file)?, project);
+    Ok(())
+}
+
+#[test]
+fn songsterr_recording_urls_and_ambiguous_alignment_stay_inert() -> TestResult {
+    let mut document: Value = serde_json::from_slice(STUDY)?;
+    document["meta"]["youtubeUrl"] =
+        json!("https://www.youtube.com/watch?v=Fixture0001&t=42&reference=test");
+    document["meta"]["offset"] = json!(42);
+    let candidate = Candidate::from_songsterr_json(&serde_json::to_vec(&document)?)?;
+    assert_eq!(candidate.project().recordings.len(), 1);
+    assert_eq!(
+        candidate.project().recordings[0].source,
+        RecordingSource::Youtube {
+            video_id: "Fixture0001".into(),
+        }
+    );
+    assert!(candidate.project().recordings[0].markers.is_empty());
+    assert!(!candidate.compatibility_text().contains("reference=test"));
+
+    for other in [
+        "https://example.org/watch?v=Fixture0001",
+        "https://youtu.be/Fixture0002",
+    ] {
+        document["meta"]["youtubeUrl"] = json!(other);
+        let candidate = Candidate::from_songsterr_json(&serde_json::to_vec(&document)?)?;
+        assert!(candidate.project().recordings.is_empty());
+        assert_eq!(
+            candidate
+                .report()
+                .provider
+                .as_ref()
+                .unwrap()
+                .recording_available,
+            None
+        );
+        let text = candidate.compatibility_text();
+        assert!(text.contains("conflicting explicit Songsterr YouTube references"));
+        assert!(text.contains("No verified recording association"));
+    }
     Ok(())
 }
 

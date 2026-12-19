@@ -22,7 +22,7 @@ use ureq::{
 };
 use url::{Host, Url};
 
-use super::{Format, ImportError, input_limit, sources::SourceId, workflow::Candidate};
+use super::{Format, ImportError, catalog, input_limit, sources::SourceId, workflow::Candidate};
 
 const MAX_URL: usize = 8192;
 const MAX_REDIRECTS: usize = 4;
@@ -133,7 +133,7 @@ fn clean_url_text(text: &str) -> bool {
             .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
 }
 
-fn checked_url(text: &str) -> Result<Url, Error> {
+pub(super) fn checked_url(text: &str) -> Result<Url, Error> {
     if !clean_url_text(text) {
         return Err(Error::Url);
     }
@@ -398,6 +398,13 @@ fn request(
     address: &DirectUrl,
     remaining: Duration,
 ) -> Result<ureq::http::Response<ureq::BodyReader<'static>>, Error> {
+    request_http(&address.0, remaining)
+}
+
+fn request_http(
+    address: &Url,
+    remaining: Duration,
+) -> Result<ureq::http::Response<ureq::BodyReader<'static>>, Error> {
     let config = Config::builder()
         .https_only(true)
         .proxy(None)
@@ -418,12 +425,72 @@ fn request(
         .build();
     let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), PublicResolver);
     let response = agent
-        .get(address.0.as_str())
+        .get(address.as_str())
         .header(header::USER_AGENT, USER_AGENT)
         .header(header::ACCEPT_ENCODING, "identity")
         .call()
         .map_err(request_error)?;
     Ok(response.map(ureq::Body::into_reader))
+}
+
+pub(super) const SONGSTERR_SEARCH: &str = "https://www.songsterr.com/api/search";
+pub(super) const CATALOG_LIMIT: usize = 1024 * 1024;
+
+pub(super) fn songsterr_catalog(
+    address: &Url,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, catalog::Error> {
+    retrieve_catalog(address, cancelled, request_http)
+}
+
+fn retrieve_catalog<R: Read>(
+    address: &Url,
+    cancelled: &AtomicBool,
+    request: impl FnOnce(&Url, Duration) -> Result<ureq::http::Response<R>, Error>,
+) -> Result<Vec<u8>, catalog::Error> {
+    let mut endpoint = checked_url(address.as_str())?;
+    endpoint.set_query(None);
+    if endpoint.as_str() != SONGSTERR_SEARCH {
+        return Err(Error::Destination.into());
+    }
+    let deadline = Instant::now() + TOTAL_TIMEOUT;
+    let check = || remaining(cancelled, deadline);
+    let response = request(address, check()?)?;
+    check()?;
+    let (parts, mut body) = response.into_parts();
+    match parts.status.as_u16() {
+        200 | 404 => {}
+        429 => {
+            let retry_after_seconds = header_value(&parts.headers, header::RETRY_AFTER)
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse().ok());
+            return Err(catalog::Error::RateLimited {
+                retry_after_seconds,
+            });
+        }
+        status => return Err(Error::Status(status).into()),
+    }
+    let total = response_length(&parts.headers, CATALOG_LIMIT)?;
+    read_bounded(
+        &mut body,
+        total,
+        CATALOG_LIMIT,
+        check,
+        |_| {},
+        |_| CATALOG_LIMIT,
+    )
+    .map_err(Into::into)
+}
+
+fn remaining(cancelled: &AtomicBool, deadline: Instant) -> Result<Duration, Error> {
+    if cancelled.load(Ordering::Relaxed) {
+        Err(Error::Cancelled)
+    } else {
+        deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(Error::Timeout)
+    }
 }
 
 fn retrieve_with<R: Read>(
@@ -433,15 +500,7 @@ fn retrieve_with<R: Read>(
     mut request: impl FnMut(&DirectUrl, Duration) -> Result<ureq::http::Response<R>, Error>,
 ) -> Result<Candidate, Error> {
     let deadline = Instant::now() + TOTAL_TIMEOUT;
-    let check = || {
-        if cancelled.load(Ordering::Relaxed) {
-            Err(Error::Cancelled)
-        } else {
-            deadline
-                .checked_duration_since(Instant::now())
-                .ok_or(Error::Timeout)
-        }
-    };
+    let check = || remaining(cancelled, deadline);
     for redirects in 0..=MAX_REDIRECTS {
         check()?;
         progress(Progress::Connecting);
@@ -461,77 +520,16 @@ fn retrieve_with<R: Read>(
         if status != 200 {
             return Err(Error::Status(status));
         }
-        if header_value(headers, header::CONTENT_ENCODING)?
-            .is_some_and(|value| !value.eq_ignore_ascii_case("identity"))
-        {
-            return Err(Error::Encoding);
-        }
-        let total = header_value(headers, header::CONTENT_LENGTH)?
-            .map(|len| len.parse::<u64>().map_err(|_| Error::Response))
-            .transpose()?;
-        let max = super::modern::MAX_INPUT as u64;
-        if total.is_some_and(|total| total > max) {
-            return Err(Error::TooLarge);
-        }
-        let total = total.map(|len| len as usize);
-        let mut bytes = Vec::new();
-        let mut buffer = [0; 16 * 1024];
-        progress(Progress::Downloading { received: 0, total });
-        loop {
-            check()?;
-            let count = body.read(&mut buffer).map_err(|error| {
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) || matches!(
-                    error
-                        .get_ref()
-                        .and_then(|cause| cause.downcast_ref::<ureq::Error>()),
-                    Some(ureq::Error::Timeout(_))
-                ) {
-                    Error::Timeout
-                } else {
-                    Error::Interrupted
-                }
-            })?;
-            check()?;
-            if count == 0 {
-                break;
-            }
-            let prefix = if bytes.len() < 4 {
-                let mut prefix = [0; 4];
-                prefix[..bytes.len()].copy_from_slice(&bytes);
-                let rest = count.min(4 - bytes.len());
-                prefix[bytes.len()..bytes.len() + rest].copy_from_slice(&buffer[..rest]);
-                prefix
-            } else {
-                bytes[..4].try_into().expect("four-byte prefix")
-            };
-            let limit = if bytes.len() + count < 4 {
-                super::modern::MAX_INPUT
-            } else {
-                input_limit(&prefix)
-            };
-            if bytes.len() + count > limit || total.is_some_and(|total| total > limit) {
-                return Err(Error::TooLarge);
-            }
-            // Bound capacity as well as length. Check the limit again on every read.
-            let size = bytes.len() + count;
-            if size > bytes.capacity() {
-                let capacity = size.max(bytes.capacity() * 2).min(limit);
-                bytes
-                    .try_reserve_exact(capacity - bytes.len())
-                    .map_err(|_| Error::TooLarge)?;
-            }
-            bytes.extend_from_slice(&buffer[..count]);
-            progress(Progress::Downloading {
-                received: bytes.len(),
-                total,
-            });
-        }
-        if total.is_some_and(|total| total != bytes.len()) {
-            return Err(Error::Interrupted);
-        }
+        let max = super::modern::MAX_INPUT;
+        let total = response_length(headers, max)?;
+        let bytes = read_bounded(
+            &mut body,
+            total,
+            max,
+            check,
+            |received| progress(Progress::Downloading { received, total }),
+            input_limit,
+        )?;
         let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
         if text.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<') {
             return Err(Error::Webpage);
@@ -554,6 +552,79 @@ fn retrieve_with<R: Read>(
         return candidate;
     }
     Err(Error::RedirectLimit)
+}
+
+fn response_length(headers: &HeaderMap, max: usize) -> Result<Option<usize>, Error> {
+    if header_value(headers, header::CONTENT_ENCODING)?
+        .is_some_and(|value| !value.eq_ignore_ascii_case("identity"))
+    {
+        return Err(Error::Encoding);
+    }
+    let Some(length) = header_value(headers, header::CONTENT_LENGTH)? else {
+        return Ok(None);
+    };
+    let length = length.parse::<u64>().map_err(|_| Error::Response)?;
+    if length > max as u64 {
+        return Err(Error::TooLarge);
+    }
+    Ok(Some(length as usize))
+}
+
+fn read_bounded(
+    body: &mut impl Read,
+    total: Option<usize>,
+    mut limit: usize,
+    check: impl Fn() -> Result<Duration, Error>,
+    mut progress: impl FnMut(usize),
+    limit_for_prefix: impl Fn(&[u8]) -> usize,
+) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 16 * 1024];
+    progress(0);
+    loop {
+        check()?;
+        let count = body.read(&mut buffer).map_err(|error| {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) || matches!(
+                error
+                    .get_ref()
+                    .and_then(|cause| cause.downcast_ref::<ureq::Error>()),
+                Some(ureq::Error::Timeout(_))
+            ) {
+                Error::Timeout
+            } else {
+                Error::Interrupted
+            }
+        })?;
+        check()?;
+        if count == 0 {
+            break;
+        }
+        let size = bytes.len() + count;
+        if bytes.len() < 4 && size >= 4 {
+            let mut prefix = [0; 4];
+            prefix[..bytes.len()].copy_from_slice(&bytes);
+            prefix[bytes.len()..].copy_from_slice(&buffer[..4 - bytes.len()]);
+            limit = limit.min(limit_for_prefix(&prefix));
+        }
+        if size > limit || total.is_some_and(|total| total > limit) {
+            return Err(Error::TooLarge);
+        }
+        if size > bytes.capacity() {
+            let capacity = size.max(bytes.capacity() * 2).min(limit);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(|_| Error::TooLarge)?;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+        progress(bytes.len());
+    }
+    if total.is_some_and(|total| total != bytes.len()) {
+        return Err(Error::Interrupted);
+    }
+    Ok(bytes)
 }
 
 fn header_value(headers: &HeaderMap, name: header::HeaderName) -> Result<Option<&str>, Error> {

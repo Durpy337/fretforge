@@ -121,5 +121,6 @@ pub struct Preferences {
     pub recent_projects: Vec<std::path::PathBuf>,
     pub tablature: super::tab::Display,
     pub audio: fretforge::audio::device::Settings,
+    pub search: super::search::Preferences,
     pub personal: std::collections::BTreeMap<uuid::Uuid, super::tab::practice_controls::Personal>,
 }

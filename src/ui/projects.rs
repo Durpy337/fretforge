@@ -17,6 +17,7 @@ use super::{
 pub(super) enum Action {
     New,
     Import,
+    FindSongs,
     Open,
     Save,
     SaveAs,
@@ -39,6 +40,7 @@ impl Action {
         match self {
             Self::New => "New Song",
             Self::Import => "Import Song",
+            Self::FindSongs => "Find Songs Online",
             Self::Open => "Open Project",
             Self::Save => "Save Project",
             Self::SaveAs => "Save As",
@@ -50,7 +52,8 @@ impl Action {
     pub fn tooltip(self) -> &'static str {
         match self {
             Self::New => "Create a new FretForge project (Ctrl+N).",
-            Self::Import => "Import a local Guitar Pro 3–8 score or Standard MIDI File.",
+            Self::Import => "Import a score from a file, a direct link, or catalog search.",
+            Self::FindSongs => "Search song catalogs and inspect compatible tracks.",
             Self::Open => "Open a native .ffsong project (Ctrl+O).",
             Self::Save => "Save changes to the current project (Ctrl+S).",
             Self::SaveAs => "Save a copy and switch to its location (Ctrl+Shift+S).",
@@ -65,7 +68,7 @@ impl Action {
             Self::Open => Key::O,
             Self::Save | Self::SaveAs => Key::S,
             Self::Close => Key::W,
-            Self::Import | Self::ExportMidi => return None,
+            Self::Import | Self::FindSongs | Self::ExportMidi => return None,
         };
         let modifiers = if matches!(self, Self::SaveAs) {
             Modifiers::CTRL | Modifiers::SHIFT
@@ -158,18 +161,22 @@ impl FretForge {
     pub(super) fn handle_projects(&mut self, context: &Context, frame: &eframe::Frame) {
         let available =
             self.pending.is_none() && self.new_song.is_none() && self.pending_midi_export.is_none();
-        if available {
+        if available && !self.catalog_search.is_open() {
             self.import_dialog
                 .accept_drop(context, self.preferences.practice_instrument.as_ref());
         }
         if available && !self.import_dialog.is_open() {
-            let shortcut = context.input_mut(|input| {
-                Action::SHORTCUTS.into_iter().find(|action| {
-                    action
-                        .shortcut()
-                        .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
+            let shortcut = (!self.catalog_search.is_open())
+                .then(|| {
+                    context.input_mut(|input| {
+                        Action::SHORTCUTS.into_iter().find(|action| {
+                            action
+                                .shortcut()
+                                .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
+                        })
+                    })
                 })
-            });
+                .flatten();
             if let Some(action) = self.command.take().or(shortcut) {
                 self.run_action(action, context, frame);
                 context.request_repaint();
@@ -208,7 +215,27 @@ impl FretForge {
                 super::import_dialog::Action::OpenNative => {
                     self.run_action(Action::Open, context, frame)
                 }
+                super::import_dialog::Action::FindSongs => self.catalog_search.open(),
             }
+        }
+        if self.pending.is_none()
+            && self.new_song.is_none()
+            && self.pending_midi_export.is_none()
+            && !self.import_dialog.is_open()
+            && let Some(action) = self
+                .catalog_search
+                .show(context, &mut self.preferences.search)
+        {
+            let preferred = self.preferences.practice_instrument.as_ref();
+            match action {
+                super::search::Action::Local(source) => {
+                    self.import_dialog.open_source(source, preferred)
+                }
+                super::search::Action::Retrieve(request) => {
+                    self.import_dialog.retrieve_score(*request, preferred)
+                }
+            }
+            context.request_repaint();
         }
     }
 
@@ -240,9 +267,12 @@ impl FretForge {
                 }
             }
             Action::Close => self.request_transition(Transition::CloseProject, context),
-            Action::Import => self
-                .import_dialog
-                .open(self.preferences.practice_instrument.as_ref()),
+            Action::Import => {
+                self.catalog_search.close();
+                self.import_dialog
+                    .open(self.preferences.practice_instrument.as_ref());
+            }
+            Action::FindSongs => self.catalog_search.open(),
         }
     }
 

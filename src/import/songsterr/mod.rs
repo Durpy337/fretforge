@@ -39,10 +39,17 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, ImportError> {
 /// Convert an explicitly supplied local revision or a {meta, revisions} bundle.
 /// This entry point is independent of the public URL import path.
 pub fn interpret(bytes: &[u8]) -> Result<Imported, ImportError> {
+    interpret_revision(bytes).map_err(|error| match error {
+        ImportError::Malformed(message) => ImportError::MalformedSongsterr(message),
+        other => other,
+    })
+}
+
+fn interpret_revision(bytes: &[u8]) -> Result<Imported, ImportError> {
     preflight(bytes)?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let Bundle { meta, revisions } = match serde_json::from_slice::<Document>(bytes)
-        .map_err(|error| malformed(format!("Songsterr JSON: {error}")))?
+        .map_err(|error| malformed(error.to_string()))?
     {
         Document::Bundle(bundle) => bundle,
         Document::Revision(revision) => Bundle {
@@ -55,7 +62,10 @@ pub fn interpret(bytes: &[u8]) -> Result<Imported, ImportError> {
     };
     let mut report = Report::new(Format::SongsterrJson);
     let mut song = Song::blank();
-    let sources = score::Sources::new(&meta, &revisions, &mut song, &mut report)?;
+    let score::Sources {
+        tracks,
+        mut metadata,
+    } = score::Sources::new(&meta, &revisions, &mut song, &mut report)?;
     let lengths = score::measures(&revisions, &mut song, &mut report)?;
     report.measures = lengths.len();
     let mut starts = vec![0];
@@ -64,12 +74,18 @@ pub fn interpret(bytes: &[u8]) -> Result<Imported, ImportError> {
     }
     song.tempos = score::tempos(&revisions, &starts, &mut report)?;
     let mut budget = events::Budget::default();
-    for (i, (entry, metadata)) in revisions.iter().zip(sources.tracks).enumerate() {
-        let (instrument, track_source, carrier, mixer) =
-            score::instrument(entry, metadata, &mut report)?;
+    let mut track_metadata = Vec::with_capacity(revisions.len());
+    for (i, (entry, shared)) in revisions.iter().zip(tracks).enumerate() {
+        let score::ImportedTrack {
+            instrument,
+            source,
+            carrier,
+            mixer,
+            metadata,
+        } = score::instrument(entry, shared, &mut report)?;
         let mut track = Track {
             id: Uuid::new_v4(),
-            name: track_source.name.clone(),
+            name: source.name.clone(),
             instrument,
             mixer,
             events: Vec::new(),
@@ -81,7 +97,7 @@ pub fn interpret(bytes: &[u8]) -> Result<Imported, ImportError> {
             index: i,
             starts: &starts,
             carrier: carrier.as_ref(),
-            percussion: track_source.percussion,
+            percussion: source.percussion,
         };
         events::convert(
             &entry.revision,
@@ -90,11 +106,15 @@ pub fn interpret(bytes: &[u8]) -> Result<Imported, ImportError> {
             &mut budget,
             &mut report,
         )?;
-        report.tracks.push(track_source);
+        report.tracks.push(source);
+        track_metadata.push(metadata);
         song.tracks.push(track);
     }
     let mut project = Project::new(song);
     score::recordings(&meta, &revisions, &mut project, &mut report);
+    metadata.tracks = Some(track_metadata);
+    metadata.recording_available = project.recordings.first().map(|_| true);
+    report.provider = Some(metadata);
     if report.notes == 0 {
         return Err(malformed("Songsterr revisions contain no playable notes"));
     }

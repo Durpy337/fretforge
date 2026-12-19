@@ -1,4 +1,5 @@
 //! Bounded, GUI-independent score import entry points.
+pub mod catalog;
 mod gpif;
 mod gpx;
 mod legacy;
@@ -17,6 +18,7 @@ pub use midi::{
 };
 
 pub mod online;
+pub mod providers;
 
 pub const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_UNCOMPRESSED_GPX_BYTES: usize = gpx::MAX_DISK;
@@ -142,6 +144,7 @@ pub struct Report {
     pub recordings: Vec<RecordingSource>,
     pub note_sources: Vec<NoteSource>,
     pub midi: Option<MidiDiagnostics>,
+    pub provider: Option<providers::Metadata>,
 }
 
 impl Report {
@@ -166,6 +169,7 @@ impl Report {
             recordings: Vec::new(),
             note_sources: Vec::new(),
             midi: None,
+            provider: None,
         }
     }
 
@@ -216,6 +220,7 @@ pub enum ImportError {
     UnsupportedFormat,
     UnsupportedMidi(&'static str),
     MalformedMidi(String),
+    MalformedSongsterr(String),
     Limit(&'static str),
     Malformed(String),
     InvalidScore(String),
@@ -230,6 +235,7 @@ impl fmt::Display for ImportError {
             }
             Self::UnsupportedMidi(message) => write!(f, "Unsupported MIDI file: {message}"),
             Self::MalformedMidi(message) => write!(f, "Malformed MIDI file: {message}"),
+            Self::MalformedSongsterr(message) => write!(f, "Invalid Songsterr JSON: {message}"),
             Self::Limit(resource) => write!(f, "Import limit exceeded: {resource}."),
             Self::Malformed(message) => write!(f, "Malformed Guitar Pro score: {message}"),
             Self::InvalidScore(message) => {

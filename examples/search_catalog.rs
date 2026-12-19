@@ -1,0 +1,48 @@
+//! Explicit live metadata check for the documented Songsterr endpoint.
+use std::{env, thread, time::Duration};
+
+use fretforge::import::{
+    catalog::{Coordinator, Query},
+    sources::SourceId,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pattern = env::args().skip(1).collect::<Vec<_>>().join(" ");
+    if pattern.trim().is_empty() {
+        return Err("Pass an explicit song or artist query.".into());
+    }
+    let mut search = Coordinator::default();
+    let generation = search.start(
+        Query {
+            pattern,
+            page_size: 3,
+            ..Query::default()
+        },
+        &[SourceId::Songsterr],
+    )?;
+    while search.busy() {
+        if let Some(batch) = search.poll() {
+            assert_eq!(batch.generation, generation);
+            for provider in batch.providers {
+                let page = provider.result?;
+                println!(
+                    "{} returned {} catalog entries.",
+                    provider.provider.capability().name,
+                    page.items.len()
+                );
+                for item in page.items {
+                    println!(
+                        "{} — {} ({} tracks, {:?})",
+                        item.title.as_deref().unwrap_or("Unknown title"),
+                        item.artist.as_deref().unwrap_or("Unknown artist"),
+                        item.tracks.as_ref().map_or(0, Vec::len),
+                        item.import
+                    );
+                }
+            }
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Err("Catalog search ended before producing a result.".into())
+}

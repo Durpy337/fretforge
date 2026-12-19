@@ -1,7 +1,7 @@
 //! Import source capabilities. Retrieval is independent of score decoding.
 use super::Format;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SourceId {
     #[default]
     LocalMusic,
@@ -18,6 +18,7 @@ pub enum SourceId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     File,
+    FileAndUrl,
     Url,
     Repository,
 }
@@ -27,6 +28,16 @@ pub enum Availability {
     Available,
     OpenProject,
     Planned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capability {
+    CatalogSearch,
+    ResultMetadata,
+    DirectFileRetrieval,
+    StructuredScoreRetrieval,
+    RecordingMetadata,
+    ExternalNavigation,
 }
 
 pub struct Source {
@@ -39,9 +50,11 @@ pub struct Source {
     pub availability: Availability,
     pub requires_network: bool,
     pub limits: &'static str,
+    pub capabilities: &'static [Capability],
 }
 
 pub const MUSIC_EXTENSIONS: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"];
+pub const SONGSTERR_JSON_EXTENSIONS: &[&str] = &["json"];
 const MUSIC: &[Format] = &[
     Format::Gp3,
     Format::Gp4,
@@ -62,6 +75,7 @@ const fn candidate(id: SourceId, key: &'static str, name: &'static str) -> Sourc
         availability: Availability::Planned,
         requires_network: true,
         limits: "Candidate provider. Supported formats depend on an approved access method.",
+        capabilities: &[],
     }
 }
 
@@ -76,6 +90,7 @@ pub const SOURCES: &[Source] = &[
         availability: Availability::Available,
         requires_network: false,
         limits: "Guitar Pro 3–8 and Standard MIDI type 0/1 with PPQ timing.",
+        capabilities: &[],
     },
     Source {
         id: SourceId::NativeProject,
@@ -87,6 +102,7 @@ pub const SOURCES: &[Source] = &[
         availability: Availability::OpenProject,
         requires_network: false,
         limits: "Use Open Project for .ffsong files to retain their save path.",
+        capabilities: &[],
     },
     Source {
         id: SourceId::DirectMusicUrl,
@@ -98,8 +114,24 @@ pub const SOURCES: &[Source] = &[
         availability: Availability::Available,
         requires_network: true,
         limits: "Authorized public HTTPS links to Guitar Pro or MIDI files.",
+        capabilities: &[Capability::DirectFileRetrieval],
     },
-    candidate(SourceId::Songsterr, "songsterr", "Songsterr"),
+    Source {
+        id: SourceId::Songsterr,
+        key: "songsterr",
+        name: "Songsterr",
+        input: Input::FileAndUrl,
+        formats: &[Format::SongsterrJson],
+        native_project: false,
+        availability: Availability::Available,
+        requires_network: false,
+        limits: "Import a Songsterr revision JSON file from your computer.",
+        capabilities: &[
+            Capability::CatalogSearch,
+            Capability::ResultMetadata,
+            Capability::ExternalNavigation,
+        ],
+    },
     candidate(
         SourceId::UltimateGuitar,
         "ultimate-guitar",
@@ -117,6 +149,7 @@ pub const SOURCES: &[Source] = &[
         availability: Availability::Planned,
         requires_network: true,
         limits: "Planned for authorized links to shared FretForge projects.",
+        capabilities: &[],
     },
     Source {
         id: SourceId::CommunityRepository,
@@ -128,6 +161,7 @@ pub const SOURCES: &[Source] = &[
         availability: Availability::Planned,
         requires_network: true,
         limits: "Planned for repositories with documented access and provenance.",
+        capabilities: &[],
     },
 ];
 
@@ -137,6 +171,10 @@ impl SourceId {
             .iter()
             .find(|source| source.id == self)
             .expect("each source has capabilities")
+    }
+
+    pub fn supports(self, capability: Capability) -> bool {
+        self.capability().capabilities.contains(&capability)
     }
 }
 

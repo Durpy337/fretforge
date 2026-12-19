@@ -44,7 +44,7 @@ fn registry_separates_available_files_native_open_and_planned_providers() {
             .iter()
             .filter(|s| s.availability == Availability::Available)
             .count(),
-        2
+        3
     );
     assert_eq!(SourceId::default().capability().input, Input::File);
     assert_eq!(
@@ -62,6 +62,11 @@ fn registry_separates_available_files_native_open_and_planned_providers() {
         SourceId::DirectMusicUrl.capability().availability,
         Availability::Available
     );
+    let songsterr = SourceId::Songsterr.capability();
+    assert_eq!(songsterr.input, Input::FileAndUrl);
+    assert_eq!(songsterr.availability, Availability::Available);
+    assert_eq!(songsterr.formats, &[Format::SongsterrJson]);
+    assert!(!songsterr.requires_network);
     for ext in ["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"] {
         assert!(
             SourceId::LocalMusic

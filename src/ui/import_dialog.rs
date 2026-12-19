@@ -9,8 +9,12 @@ use std::{
 use eframe::egui::{self, ComboBox, Context, Id, ScrollArea, Ui};
 use fretforge::import::{
     WarningKind,
+    catalog::ScoreRequest,
     online::{self, DirectUrl, Progress, SourceMatch},
-    sources::{Availability, Input, MUSIC_EXTENSIONS, SOURCES, SourceId},
+    providers::{RECORDING_UNKNOWN, RECORDING_WITHOUT_SYNC, SONGSTERR_LIVE_STATUS, songsterr_link},
+    sources::{
+        Availability, Input, MUSIC_EXTENSIONS, SONGSTERR_JSON_EXTENSIONS, SOURCES, SourceId,
+    },
     workflow::{Candidate, Completed, Selection, Worker},
 };
 use rfd::FileDialog;
@@ -39,9 +43,123 @@ enum Outcome {
     Prepared(Box<Completed>, bool),
 }
 
+#[cfg(test)]
+mod retrieval_tests {
+    use super::*;
+    use fretforge::import::{
+        catalog::{self, Coordinator, Cursor, Page, Provider, Query, ResultItem},
+        providers::ImportAvailability,
+        sources::{Capability, Provenance},
+    };
+    use std::{
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+        thread,
+        time::Instant,
+    };
+
+    struct DownloadableFixture(Arc<AtomicUsize>);
+
+    impl Provider for DownloadableFixture {
+        fn id(&self) -> SourceId {
+            SourceId::DirectMusicUrl
+        }
+
+        fn search(
+            &self,
+            _: &Query,
+            _: Option<&Cursor>,
+            _: &AtomicBool,
+        ) -> Result<Page, catalog::Error> {
+            let mut item = crate::ui::search::tests::item(self.id(), "original-midi-1");
+            item.import = ImportAvailability::LiveScore;
+            Ok(Page {
+                items: vec![item],
+                next: None,
+            })
+        }
+
+        fn retrieval(&self) -> Option<Capability> {
+            Some(Capability::DirectFileRetrieval)
+        }
+
+        fn retrieve(
+            &self,
+            entry: &ResultItem,
+            cancelled: &AtomicBool,
+            progress: &mut dyn FnMut(Progress),
+        ) -> Result<Candidate, catalog::Error> {
+            assert_eq!(entry.source_id, "original-midi-1");
+            assert!(!cancelled.load(Ordering::Relaxed));
+            self.0.fetch_add(1, Ordering::Relaxed);
+            progress(Progress::Parsing);
+            let bytes = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x0c\0\x90\x40\x64\x78\x80\x40\0\0\xff\x2f\0";
+            Candidate::from_score_bytes(
+                bytes,
+                Provenance {
+                    source: self.id(),
+                    filename: Some("original.mid".into()),
+                    origin: None,
+                },
+            )
+            .map_err(|error| catalog::Error::Network(online::Error::Score(error)))
+        }
+    }
+
+    #[test]
+    fn selected_downloadable_fixture_opens_shared_preview_before_import()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut catalog =
+            Coordinator::with_providers([
+                Arc::new(DownloadableFixture(Arc::clone(&calls))) as Arc<dyn Provider>
+            ]);
+        catalog.start(Query::default(), &[SourceId::DirectMusicUrl])?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let batch = loop {
+            if let Some(batch) = catalog.poll() {
+                break batch;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let page = batch.providers.into_iter().next().unwrap().result?;
+        let request = catalog
+            .score_request(&page.items[0])
+            .ok_or("fixture score was unavailable")?;
+        let mut dialog = Dialog::default();
+        let ctx = Context::default();
+        dialog.retrieve_score(request, None);
+        while dialog.job.busy() {
+            assert!(
+                dialog.update_job(&ctx).is_none(),
+                "retrieval replaced the preview"
+            );
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        let preview = dialog.candidate.as_ref().ok_or("no preview")?;
+        assert_eq!(preview.format_name(), "Standard MIDI");
+        assert_eq!(preview.preview.tracks[0].notes, 1);
+        assert_eq!(dialog.selected, preview.all_tracks());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        dialog.prepare();
+        while dialog.job.busy() {
+            if let Some(Action::Import(imported)) = dialog.update_job(&ctx) {
+                assert!(imported.compatibility.contains("Standard MIDI"));
+                return Ok(());
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        Err("preview did not produce a confirmed import".into())
+    }
+}
+
 pub(super) enum Action {
     Import(Box<Completed>),
     OpenNative,
+    FindSongs,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -57,8 +175,10 @@ enum Command {
     Reset,
     Native,
     Local,
+    Songsterr,
     CancelDownload,
     Cancel,
+    FindSongs,
 }
 
 impl Dialog {
@@ -67,10 +187,23 @@ impl Dialog {
     }
 
     pub fn open(&mut self, preferred: Option<&Settings>) {
+        self.open_source(SourceId::LocalMusic, preferred);
+    }
+
+    pub fn open_source(&mut self, source: SourceId, preferred: Option<&Settings>) {
         self.close();
         self.open = true;
-        self.source = SourceId::LocalMusic;
+        self.source = source;
         self.tuning = preferred.cloned().unwrap_or_default();
+    }
+
+    pub fn retrieve_score(&mut self, request: ScoreRequest, preferred: Option<&Settings>) {
+        self.open_source(request.provider(), preferred);
+        self.start_download(move |cancelled, progress| {
+            request
+                .retrieve(cancelled, progress)
+                .map_err(|error| error.to_string())
+        });
     }
 
     fn close(&mut self) {
@@ -108,12 +241,21 @@ impl Dialog {
         if !self.open {
             self.open(preferred);
         }
-        if self.source != SourceId::LocalMusic || self.job.busy() {
+        if !matches!(self.source, SourceId::LocalMusic | SourceId::Songsterr) || self.job.busy() {
             return;
         }
         match dropped {
             Ok(path) => {
+                let json = path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+                if self.source == SourceId::Songsterr && !json {
+                    return;
+                }
                 self.clear_preview();
+                if json {
+                    self.source = SourceId::Songsterr;
+                }
                 self.path = Some(path);
             }
             Err(error) => self.error = error.into(),
@@ -136,10 +278,16 @@ impl Dialog {
         }
         match response.inner {
             Command::Browse => {
-                let mut picker = FileDialog::new()
-                    .set_parent(frame)
-                    .set_title("Choose Music File")
-                    .add_filter("Supported music files", MUSIC_EXTENSIONS);
+                let mut picker = FileDialog::new().set_parent(frame);
+                picker = if self.source == SourceId::Songsterr {
+                    picker
+                        .set_title("Choose Songsterr JSON")
+                        .add_filter("Songsterr JSON files", SONGSTERR_JSON_EXTENSIONS)
+                } else {
+                    picker
+                        .set_title("Choose Music File")
+                        .add_filter("Supported music files", MUSIC_EXTENSIONS)
+                };
                 if let Some(directory) = self.path.as_ref().and_then(|path| path.parent()) {
                     picker = picker.set_directory(directory);
                 }
@@ -148,18 +296,7 @@ impl Dialog {
                     self.path = Some(path);
                 }
             }
-            Command::Inspect => {
-                if let Some(path) = self.path.clone() {
-                    self.error.clear();
-                    if let Err(error) = self.job.start(move || {
-                        Candidate::from_local(&path)
-                            .map(|candidate| Outcome::Read(Box::new(candidate)))
-                            .map_err(|error| error.to_string())
-                    }) {
-                        self.error = error.to_string();
-                    }
-                }
-            }
+            Command::Inspect => self.inspect(),
             Command::Download => self.download(),
             Command::Prepare => self.prepare(),
             Command::Import => {
@@ -176,10 +313,20 @@ impl Dialog {
                 self.close();
                 return Some(Action::OpenNative);
             }
+            Command::FindSongs => {
+                self.close();
+                return Some(Action::FindSongs);
+            }
             Command::Local => {
                 self.source = SourceId::LocalMusic;
+                self.path = None;
                 self.error.clear();
                 self.url.clear();
+            }
+            Command::Songsterr => {
+                self.source = SourceId::Songsterr;
+                self.path = None;
+                self.error.clear();
             }
             Command::CancelDownload => self.job.cancel(),
             Command::Cancel => self.close(),
@@ -247,19 +394,50 @@ impl Dialog {
                 return;
             }
         };
+        self.start_download(move |cancelled, progress| {
+            online::retrieve(address, cancelled, progress).map_err(|error| error.to_string())
+        });
+    }
+
+    fn start_download(
+        &mut self,
+        retrieve: impl FnOnce(
+            &std::sync::atomic::AtomicBool,
+            &mut dyn FnMut(Progress),
+        ) -> Result<Candidate, String>
+        + Send
+        + 'static,
+    ) {
         let progress = Arc::new(Mutex::new(Progress::Connecting));
         let updates = Arc::clone(&progress);
         match self.job.start_cancellable(move |cancelled| {
-            online::retrieve(address, cancelled, |update| {
+            retrieve(cancelled, &mut |update| {
                 if let Ok(mut progress) = updates.lock() {
                     *progress = update;
                 }
             })
             .map(|candidate| Outcome::Read(Box::new(candidate)))
-            .map_err(|error| error.to_string())
         }) {
             Ok(()) => self.download = Some(progress),
             Err(error) => self.error = error.to_string(),
+        }
+    }
+
+    fn inspect(&mut self) {
+        let open = match self.source {
+            SourceId::Songsterr => Candidate::from_songsterr_file,
+            SourceId::LocalMusic => Candidate::from_local,
+            _ => return,
+        };
+        if let Some(path) = self.path.clone() {
+            self.error.clear();
+            if let Err(error) = self.job.start(move || {
+                open(&path)
+                    .map(|candidate| Outcome::Read(Box::new(candidate)))
+                    .map_err(|error| error.to_string())
+            }) {
+                self.error = error.to_string();
+            }
         }
     }
 
@@ -349,7 +527,10 @@ impl Dialog {
                     command = Command::Import;
                 }
             } else if self.candidate.is_some() {
-                let choose_another = if self.source == SourceId::LocalMusic {
+                let choose_another = if matches!(
+                    self.source.capability().input,
+                    Input::File | Input::FileAndUrl
+                ) {
                     "Choose another file"
                 } else {
                     "Choose another source"
@@ -368,7 +549,12 @@ impl Dialog {
                 {
                     command = Command::Prepare;
                 }
-            } else if self.source == SourceId::LocalMusic
+            } else if ui.button("Find Songs Online").clicked() {
+                command = Command::FindSongs;
+            } else if matches!(
+                self.source.capability().input,
+                Input::File | Input::FileAndUrl
+            ) && self.source.capability().availability == Availability::Available
                 && ui
                     .add_enabled(
                         self.path.is_some(),
@@ -414,6 +600,8 @@ impl Dialog {
                 "Finishing the cancelled job…"
             } else if self.candidate.is_some() {
                 "Validating the selected tracks…"
+            } else if self.source == SourceId::Songsterr {
+                "Validating Songsterr JSON and converting notation…"
             } else {
                 "Reading and validating the score…"
             });
@@ -436,6 +624,7 @@ impl Dialog {
             });
         if previous != self.source {
             self.error.clear();
+            self.path = None;
             self.url.clear();
         }
         ui.label(self.source.capability().limits);
@@ -443,23 +632,14 @@ impl Dialog {
             Availability::Available if self.source == SourceId::DirectMusicUrl => {
                 self.url_input(ui)
             }
-            Availability::Available => {
-                ui.horizontal_wrapped(|ui| {
-                    let clicked = ui.button("Browse music files…").clicked();
-                    if let Some(path) = &self.path {
-                        ui.label(recent_label(path))
-                            .on_hover_text(path.display().to_string());
-                    } else {
-                        ui.label("Or drop a music file into this window.");
-                    }
-                    if clicked {
-                        Command::Browse
-                    } else {
-                        Command::Wait
-                    }
-                })
-                .inner
+            Availability::Available if self.source == SourceId::Songsterr => {
+                self.songsterr_input(ui)
             }
+            Availability::Available => self.file_input(
+                ui,
+                "Browse music files…",
+                "Or drop a music file into this window.",
+            ),
             Availability::OpenProject => {
                 if ui.button("Choose native project…").clicked() {
                     Command::Native
@@ -484,6 +664,65 @@ impl Dialog {
         }
     }
 
+    fn file_input(&self, ui: &mut Ui, button: &str, hint: &str) -> Command {
+        ui.horizontal_wrapped(|ui| {
+            let clicked = ui.button(button).clicked();
+            if let Some(path) = &self.path {
+                ui.label(recent_label(path))
+                    .on_hover_text(path.display().to_string());
+            } else {
+                ui.label(hint);
+            }
+            if clicked {
+                Command::Browse
+            } else {
+                Command::Wait
+            }
+        })
+        .inner
+    }
+
+    fn songsterr_input(&mut self, ui: &mut Ui) -> Command {
+        let command = self.file_input(
+            ui,
+            "Browse Songsterr JSON…",
+            "Or drop a .json file into this window.",
+        );
+        ui.separator();
+        let label = ui.label("Songsterr song URL");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.url)
+                .desired_width(f32::INFINITY)
+                .char_limit(8192)
+                .hint_text("https://www.songsterr.com/…"),
+        )
+        .labelled_by(label.id);
+        if !self.url.trim().is_empty() {
+            match songsterr_link(&self.url) {
+                Ok(link) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.small(format!("Songsterr song {}", link.song_id));
+                        if let Some(track) = link.track_index {
+                            ui.small(format!("Track {}", u64::from(track) + 1));
+                        }
+                        if let Some(revision) = link.revision_id {
+                            ui.small(format!("Revision {revision}"));
+                        }
+                    });
+                }
+                Err(error) => {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            }
+        }
+        ui.label(SONGSTERR_LIVE_STATUS);
+        if ui.button("Use a local Guitar Pro or MIDI file").clicked() {
+            Command::Local
+        } else {
+            command
+        }
+    }
+
     fn url_input(&mut self, ui: &mut Ui) -> Command {
         let label = ui.label("Music file URL");
         if ui
@@ -499,6 +738,14 @@ impl Dialog {
             self.error.clear();
         }
         let identified = online::identify(&self.url);
+        if matches!(identified, Ok(SourceMatch::Provider(SourceId::Songsterr))) {
+            ui.label(SONGSTERR_LIVE_STATUS);
+            return if ui.button("Use Songsterr JSON").clicked() {
+                Command::Songsterr
+            } else {
+                Command::Wait
+            };
+        }
         if let Ok(SourceMatch::Provider(source)) = identified {
             ui.label(online::Error::Provider(source).to_string());
             return if ui.button("Use a local music file").clicked() {
@@ -542,6 +789,22 @@ impl Dialog {
             ));
         }
         ui.label(candidate.format_name());
+        if let Some(provider) = &report.provider {
+            if let Some(source_id) = &provider.source_id {
+                ui.small(format!(
+                    "{} song {source_id}",
+                    provider.provider.capability().name
+                ));
+            }
+            if let Some(revision) = &provider.revision {
+                ui.small(format!("Revision {revision}"));
+            }
+            ui.small(if provider.recording_available == Some(true) {
+                RECORDING_WITHOUT_SYNC
+            } else {
+                RECORDING_UNKNOWN
+            });
+        }
         if let Some(version) = &report.version {
             ui.small(format!("Source version · {version}"));
         }
@@ -749,6 +1012,10 @@ fn warning_name(kind: WarningKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{thread, time::Instant};
+
+    const SONGSTERR_SCORE: &[u8] =
+        include_bytes!("../../tests/fixtures/lantern-circuit.songsterr.json");
 
     #[test]
     fn drop_routes_only_to_local_input_and_requires_confirmation() {
@@ -800,5 +1067,85 @@ mod tests {
         assert!(!dialog.job.busy());
         dialog.close();
         assert!(dialog.url.is_empty());
+    }
+
+    #[test]
+    fn songsterr_drop_previews_on_the_worker_and_imports_selected_tracks() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local-revision.json");
+        std::fs::write(&path, SONGSTERR_SCORE).unwrap();
+        let mut dialog = Dialog::default();
+        let input = egui::RawInput {
+            dropped_files: vec![egui::DroppedFile {
+                path: Some(path.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| dialog.accept_drop(ctx, None));
+        assert_eq!(dialog.source, SourceId::Songsterr);
+        assert_eq!(dialog.path.as_ref(), Some(&path));
+        assert!(!dialog.job.busy());
+        dialog.inspect();
+        assert!(dialog.job.busy());
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        let candidate = dialog.candidate.as_ref().unwrap();
+        assert_eq!(candidate.project().song.title, "Lantern Circuit");
+        assert_eq!(dialog.selected.len(), 6);
+        let seven = candidate.preview.tracks[1].id;
+        dialog.selected.retain(|id| *id == seven);
+        dialog.prepare();
+        let Some(Action::Import(completed)) = finish_job(&mut dialog, &ctx) else {
+            panic!("expected an import action after explicit confirmation");
+        };
+        assert_eq!(completed.project.song.tracks.len(), 1);
+        assert_eq!(completed.initial_track, seven);
+        let instrument = &completed.project.song.tracks[0].instrument;
+        assert_eq!(instrument.tuning.as_ref().unwrap().open_strings().len(), 7);
+        assert_eq!(completed.project.recordings.len(), 1);
+        assert!(completed.project.recordings[0].markers.is_empty());
+        assert!(completed.compatibility.contains("Songsterr JSON"));
+        assert_eq!(std::fs::read(&path).unwrap(), SONGSTERR_SCORE);
+        assert!(!dialog.open);
+    }
+
+    #[test]
+    fn songsterr_failure_and_cancellation_leave_no_candidate_or_import_action() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local-revision.json");
+        std::fs::write(&path, br#"{"revisions":[]}"#).unwrap();
+        let mut dialog = Dialog::default();
+        dialog.open(None);
+        dialog.source = SourceId::Songsterr;
+        dialog.path = Some(path.clone());
+        dialog.inspect();
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        assert!(dialog.error.starts_with("Invalid Songsterr JSON"));
+        assert!(dialog.error.contains("no track revisions"));
+        assert!(dialog.candidate.is_none());
+
+        std::fs::write(path, SONGSTERR_SCORE).unwrap();
+        dialog.inspect();
+        dialog.close();
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        assert!(!dialog.open && dialog.candidate.is_none());
+    }
+
+    fn finish_job(dialog: &mut Dialog, ctx: &Context) -> Option<Action> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while dialog.job.busy() {
+            let action = dialog.update_job(ctx);
+            if action.is_some() {
+                return action;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "import worker failed to complete"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        None
     }
 }

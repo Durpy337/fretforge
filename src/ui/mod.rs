@@ -4,6 +4,7 @@ mod import_dialog;
 mod new_song;
 mod preferences;
 mod projects;
+mod search;
 mod tab;
 mod theme;
 mod workspaces;
@@ -29,6 +30,7 @@ struct Session {
 #[derive(Default)]
 pub struct FretForge {
     import_dialog: import_dialog::Dialog,
+    catalog_search: search::Search,
     last_import_report: Option<String>,
     show_import_report: bool,
     pending_midi_export: Option<fretforge::midi_export::Exported>,
@@ -48,6 +50,13 @@ pub struct FretForge {
 
 impl FretForge {
     pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+        Self::with_catalog(context, fretforge::import::catalog::Coordinator::default())
+    }
+
+    pub(super) fn with_catalog(
+        context: &eframe::CreationContext<'_>,
+        coordinator: fretforge::import::catalog::Coordinator,
+    ) -> Self {
         let mut preferences: Preferences = context
             .storage
             .and_then(|storage| eframe::get_value(storage, PREFERENCES_KEY))
@@ -56,6 +65,7 @@ impl FretForge {
         theme::apply(&context.egui_ctx, preferences.theme);
         Self {
             preferences,
+            catalog_search: search::Search::with_coordinator(coordinator),
             ..Self::default()
         }
     }

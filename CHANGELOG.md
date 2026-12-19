@@ -2,6 +2,18 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 007-C.2
+
+- Added Find Songs Online to Home, Library and Import Song with a shared resizable desktop window, filters, sortable results, track details and explicit source links.
+- Added provider-specific page and retry controls, incremental results, stable selection across pages and revision-aware deduplication. Column settings and catalog filters are local preferences.
+- Added capability-checked retrieval through the existing preview and local-import choices for catalog-only results. Songsterr remains metadata-only for online access.
+
+### Milestone 007-C.1
+
+- Added native catalog search infrastructure and a Songsterr adapter for the documented public metadata endpoint. Search entries carry independent import availability and keep unknown score and recording fields absent.
+- Added per-track tuning, instrument, difficulty and string-count filtering, original track and revision links, provider-specific pagination, manual retry, generation-based cancellation and temporary in-memory caching.
+- Added synthetic response, transport and coordinator regressions, including sample-clock and PCM comparison while a catalog operation is pending.
+
 ### Milestone 004
 
 - Added native multitrack RustySynth and CPAL playback, an original bundled GM-compatible SoundFont, and local custom SF2 selection.
@@ -126,3 +138,10 @@
 - Added a bounded native Rust interpreter for locally supplied Songsterr revision JSON and multi-track bundles, with compatibility diagnostics and no added dependencies.
 - Preserved source tuning, fingering, concert pitch, cumulative rational timing, tuplets, repeats, grace ornaments and supported articulations in native projects.
 - Added explicit offline conversion and inspection commands and an original synthetic regression score. Documented future provider capabilities and recording metadata limits.
+
+### Milestone 007-B.2 — Desktop Songsterr import
+
+- Added local Songsterr JSON browsing and drag-and-drop with preview, track selection and the existing unsaved-project guard.
+- Added offline song, track and revision link recognition, normalized source metadata and recording status.
+- Reviewed public catalog search, OAuth MCP and in-product export. Live score retrieval awaits a verified authorized contract.
+- Recorded post-YouTube project tabs, desktop redesign, themes and accessibility testing in the roadmap.

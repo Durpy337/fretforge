@@ -108,3 +108,21 @@
 - Added a bounded fingering solver for melodic MIDI and existing fretted tracks, with support for sustained and strummed notes, authored links, extended-range instruments and full capos.
 - Added an instrument and tuning window in Practice with playable-position previews, saved alternatives, source restoration and a separate derived-project workflow for pitch changes.
 - Added approximate MIDI rhythm and near-chord grouping for display, with exact timing available, and verified tuning changes against an original fixture and a private real-world import.
+
+### Milestone 006-D — Unified Import Song
+
+- Added one local import workflow with file browsing, drag and drop, metadata preview, track selection and copyable compatibility details.
+- Kept imports separate from the active project until confirmation. Added a bounded background worker and retained the unsaved-project replacement guard.
+- Added optional pitch-preserving MIDI guitar arrangement during preview and a source registry with disabled planned providers.
+
+### Milestone 007-A — Online retrieval foundation
+
+- Added explicit direct HTTPS downloads for supported Guitar Pro and MIDI files in Import Song, with progress, cancellation, track selection, and safe source attribution.
+- Added bounded retrieval, public-address validation at connection time, same-origin redirects, certificate verification and controlled network regression tests.
+- Kept provider and community URL retrieval unavailable. Recognized provider links offer the local file workflow.
+
+### Milestone 007-B.1 — Offline Songsterr revision JSON
+
+- Added a bounded native Rust interpreter for locally supplied Songsterr revision JSON and multi-track bundles, with compatibility diagnostics and no added dependencies.
+- Preserved source tuning, fingering, concert pitch, cumulative rational timing, tuplets, repeats, grace ornaments and supported articulations in native projects.
+- Added explicit offline conversion and inspection commands and an original synthetic regression score. Documented future provider capabilities and recording metadata limits.

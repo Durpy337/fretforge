@@ -31,6 +31,7 @@ __pycache__/
 *.gpx
 *.mid
 *.midi
+*.songsterr.json
 *.wav
 *.mp3
 *.ogg
@@ -45,6 +46,7 @@ __pycache__/
 !/assets/libraries/fretforge-recorded-gm.sf2
 !/tests/fixtures/breakwater-gp8.gp
 !/tests/fixtures/harbor-gp7.gp
+!/tests/fixtures/lantern-circuit.songsterr.json
 
 # Local secrets and machine credentials
 .env

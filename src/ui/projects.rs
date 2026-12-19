@@ -114,7 +114,7 @@ impl Document {
 
 pub(super) enum Transition {
     Demo,
-    Import(Box<fretforge::import::Imported>),
+    Import(Box<fretforge::import::workflow::Completed>),
     Create(Box<Project>, InstrumentConfiguration),
     Derived(Box<Project>, Option<uuid::Uuid>),
     Open(PathBuf),
@@ -156,7 +156,13 @@ impl FretForge {
     }
 
     pub(super) fn handle_projects(&mut self, context: &Context, frame: &eframe::Frame) {
-        if self.pending.is_none() && self.new_song.is_none() && self.pending_midi_export.is_none() {
+        let available =
+            self.pending.is_none() && self.new_song.is_none() && self.pending_midi_export.is_none();
+        if available {
+            self.import_dialog
+                .accept_drop(context, self.preferences.practice_instrument.as_ref());
+        }
+        if available && !self.import_dialog.is_open() {
             let shortcut = context.input_mut(|input| {
                 Action::SHORTCUTS.into_iter().find(|action| {
                     action
@@ -194,6 +200,15 @@ impl FretForge {
                 FormResult::Cancel => self.new_song = None,
                 FormResult::Pending => {}
             }
+        } else if let Some(action) = self.import_dialog.show(context, frame) {
+            match action {
+                super::import_dialog::Action::Import(project) => {
+                    self.request_transition(Transition::Import(project), context)
+                }
+                super::import_dialog::Action::OpenNative => {
+                    self.run_action(Action::Open, context, frame)
+                }
+            }
         }
     }
 
@@ -225,26 +240,9 @@ impl FretForge {
                 }
             }
             Action::Close => self.request_transition(Transition::CloseProject, context),
-            Action::Import => {
-                if let Some(path) = FileDialog::new()
-                    .set_parent(frame)
-                    .set_title("Import Score")
-                    .add_filter(
-                        "Supported scores",
-                        &["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"],
-                    )
-                    .add_filter("Guitar Pro 3–8", &["gp3", "gp4", "gp5", "gpx", "gp"])
-                    .add_filter("Standard MIDI File", &["mid", "midi"])
-                    .pick_file()
-                {
-                    match fretforge::import::load(&path) {
-                        Ok(score) => {
-                            self.request_transition(Transition::Import(Box::new(score)), context)
-                        }
-                        Err(error) => self.notice = error.to_string(),
-                    }
-                }
-            }
+            Action::Import => self
+                .import_dialog
+                .open(self.preferences.practice_instrument.as_ref()),
         }
     }
 
@@ -333,10 +331,28 @@ impl FretForge {
         self.notice.clear();
         match transition {
             Transition::Import(imported) => {
-                let fretforge::import::Imported { project, report } = *imported;
+                let fretforge::import::workflow::Completed {
+                    project,
+                    initial_track,
+                    guitar,
+                    warning_count,
+                    compatibility,
+                } = *imported;
+                let personal = self.preferences.personal.entry(project.id).or_default();
+                personal.track = Some(initial_track);
+                if let Some((arrangement, _)) = guitar {
+                    personal.arrangements.insert(initial_track, arrangement);
+                }
                 self.set_document(Some(Document::new(project)));
+                self.last_import_report = Some(compatibility);
                 self.preferences.workspace = Workspace::Practice;
-                self.import_report = Some(report);
+                self.notice = if warning_count == 0 {
+                    "Song imported.".into()
+                } else {
+                    format!(
+                        "Song imported. {warning_count} source compatibility warnings were reported."
+                    )
+                };
             }
             Transition::Demo => {
                 match Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong")) {
@@ -402,7 +418,8 @@ impl FretForge {
     }
 
     fn set_document(&mut self, document: Option<Document>) {
-        self.import_report = None;
+        self.last_import_report = None;
+        self.show_import_report = false;
         self.capture_practice();
         self.session.playback.set_song(
             document.as_ref().map(|document| &document.project.song),
@@ -552,6 +569,55 @@ pub(super) fn recent_label(path: &Path) -> String {
 mod tests {
     use super::*;
     use fretforge::music::Song;
+
+    #[test]
+    fn confirmed_import_reuses_dirty_guard_and_leaves_a_new_unsaved_project()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use fretforge::import::{
+            sources::{Provenance, SourceId},
+            workflow::{Candidate, Selection},
+        };
+        let context = Context::default();
+        let mut app = FretForge::default();
+        let project = Project::new(Song::blank());
+        let id = project.id;
+        app.set_document(Some(Document::new(project)));
+        let bytes = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x0c\0\x90\x40\x64\x78\x80\x40\0\0\xff\x2f\0";
+        let candidate = Candidate::from_score_bytes(
+            bytes,
+            Provenance {
+                source: SourceId::LocalMusic,
+                filename: Some("test.mid".into()),
+                origin: None,
+            },
+        )?;
+        let selected = || {
+            candidate.finish(Selection {
+                tracks: candidate.all_tracks(),
+                guitar: None,
+            })
+        };
+        app.request_transition(Transition::Import(Box::new(selected()?)), &context);
+        assert_eq!(app.project().unwrap().id, id);
+        app.resolve_transition(Decision::Cancel, &context, |_| panic!("unexpected save"));
+        assert_eq!(app.project().unwrap().id, id);
+        app.request_transition(Transition::Import(Box::new(selected()?)), &context);
+        app.resolve_transition(Decision::Discard, &context, |_| panic!("unexpected save"));
+        assert_eq!(app.project().unwrap().id, candidate.project().id);
+        assert!(app.dirty() && app.session.document.as_ref().unwrap().path.is_none());
+        assert!(app.preferences.workspace == Workspace::Practice);
+        assert_ne!(
+            app.session.playback.state(),
+            fretforge::transport::State::Playing
+        );
+        assert!(
+            app.last_import_report
+                .as_ref()
+                .unwrap()
+                .contains("Standard MIDI")
+        );
+        Ok(())
+    }
 
     #[test]
     fn derived_project_uses_unsaved_guard_and_carries_practice_state() {

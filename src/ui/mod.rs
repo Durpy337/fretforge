@@ -1,5 +1,6 @@
 mod audio_ui;
 mod audition;
+mod import_dialog;
 mod new_song;
 mod preferences;
 mod projects;
@@ -27,7 +28,9 @@ struct Session {
 
 #[derive(Default)]
 pub struct FretForge {
-    import_report: Option<fretforge::import::Report>,
+    import_dialog: import_dialog::Dialog,
+    last_import_report: Option<String>,
+    show_import_report: bool,
     pending_midi_export: Option<fretforge::midi_export::Exported>,
     preferences: Preferences,
     session: Session,
@@ -176,6 +179,9 @@ impl eframe::App for FretForge {
                                 |path| path.display().to_string(),
                             ));
                     }
+                    if self.last_import_report.is_some() && ui.button("Import report").clicked() {
+                        self.show_import_report = true;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
                     });
@@ -246,104 +252,21 @@ impl eframe::App for FretForge {
         self.audio_panel.update(context, self.preferences.workspace);
         self.practice_shortcuts(context);
         self.handle_projects(context, frame);
-        if let Some(report) = &self.import_report {
-            let mut open = true;
-            egui::Window::new("Import compatibility")
-                .open(&mut open)
+        if self.show_import_report
+            && !self.import_dialog.is_open()
+            && self.pending.is_none()
+            && let Some(report) = &self.last_import_report
+        {
+            egui::Window::new("Import compatibility report")
+                .open(&mut self.show_import_report)
+                .default_width(500.0)
+                .scroll([false, true])
                 .show(context, |ui| {
-                    ui.label(format!(
-                        "{:?} · {} tracks · {} measures · {} notes",
-                        report.format,
-                        report.tracks.len(),
-                        report.measures,
-                        report.notes
-                    ));
-                    if let Some(midi) = &report.midi {
-                        ui.small("To make tablature, select a melodic track in Practice and choose Convert to Guitar Tab.");
-                        let seconds = midi.duration_seconds;
-                        ui.label(format!("SMF {} · {} PPQ · {} physical tracks · {} MIDI channels", midi.format, midi.ppq, midi.tracks.len(), midi.channel_count));
-                        ui.small(format!("{seconds:.2} s · {} tempo and {} meter events", midi.tempo_changes, midi.meter_changes));
-                        if midi.default_tempo || midi.default_meter {
-                            ui.small(format!("Start defaults: {}{}", if midi.default_tempo { "120 BPM" } else { "" }, if midi.default_meter && midi.default_tempo { " · 4/4" } else if midi.default_meter { "4/4" } else { "" }));
-                        }
+                    if ui.button("Copy compatibility report").clicked() {
+                        ui.ctx().copy_text(report.clone());
                     }
-                    if let Some(container) = report.container {
-                        let format = report.major_version.map_or_else(
-                            || "Modern Guitar Pro (unknown version)".to_owned(),
-                            |version| format!("Guitar Pro {version}"),
-                        );
-                        ui.label(format!(
-                            "{format} · {container:?} · {} voices · {} rests",
-                            report.voices, report.rests
-                        ));
-                        if let Some(version) = &report.version {
-                            ui.small(format!("GPIF version or revision {version}"));
-                        }
-                        if report.skipped_files != 0 {
-                            ui.small(format!("{} embedded files skipped", report.skipped_files));
-                        }
-                        if !report.sync_points.is_empty() {
-                            ui.small(format!(
-                                "{} recording sync points retained in the report",
-                                report.sync_points.len()
-                            ));
-                        }
-                    }
-                    if report.tuplets + report.partial_measures + report.ending_measures != 0 {
-                        ui.small(format!(
-                            "{} tuplet groups · {} partial measures · {} measures with alternate endings",
-                            report.tuplets, report.partial_measures, report.ending_measures
-                        ));
-                    }
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .show(ui, |ui| {
-                            for track in &report.tracks {
-                                if report.midi.is_some() {
-                                    let kind = if track.percussion { "Percussion".into() } else { format!("GM {}", track.program) };
-                                    ui.label(format!("{} · Ch {} · {kind} · bank {}", track.name, track.source_id.unwrap_or(0) + 1, track.bank.unwrap_or(0)));
-                                    continue;
-                                }
-                                ui.label(format!(
-                                    "{} · {} source strings · {} frets · capo {} · {}",
-                                    track.name,
-                                    track.strings.len(),
-                                    track.frets,
-                                    track.capo,
-                                    if track.percussion {
-                                        "Percussion".into()
-                                    } else {
-                                        format!("GM program {}", track.program)
-                                    }
-                                ));
-                            }
-                            ui.separator();
-                            for asset in &report.assets {
-                                ui.small(format!(
-                                    "{} · {} bytes · {}",
-                                    asset.path,
-                                    asset.bytes,
-                                    if asset.audio {
-                                        "Embedded audio"
-                                    } else {
-                                        "Skipped asset"
-                                    }
-                                ));
-                            }
-                            for warning in &report.warnings {
-                                ui.label(format!(
-                                    "{:?} · {} ({})",
-                                    warning.kind, warning.message, warning.occurrences
-                                ));
-                                for location in &warning.examples {
-                                    ui.small(location);
-                                }
-                            }
-                        });
+                    ui.label(report);
                 });
-            if !open {
-                self.import_report = None;
-            }
         }
     }
 

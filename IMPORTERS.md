@@ -135,3 +135,45 @@ The original CC0 **Quarter Deck** study is independently encoded by the byte-lev
 ### Arranging imported MIDI for guitar or bass
 
 MIDI import leaves all fingerings unresolved. In Practice, select a melodic track and open Convert to Guitar Tab to choose a target and preview a calculated voicing. Applying a pitch-preserving alternative retains the source MIDI performance and the original instrument sound unless the user chooses a guitar preset. The result is an arrangement of the imported music. Timing and fingering diagnostics stay separate. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
+
+## Unified workflow and future source adapters
+
+Import Song starts on Local music file. It accepts one dropped or browsed GP3, GP4, GP5, GPX, GP, MID or MIDI file. The existing bounded decoder determines the format from content. The preview gives the detected version where known, track names and tuning, initial tempo and meter, contributors, and estimated duration. An unusable repeat map falls back to written duration. Compatibility details describe the original source, including warnings about excluded tracks. The report can be copied before confirmation or reopened from the status bar while the imported project is active. Native .ffsong files use Open Project.
+
+The GUI-independent lifecycle is implemented in `import::workflow`. A `Candidate` owns the validated score, provenance and preview. One worker decodes or finalizes at a time. Cancellation invalidates a worker result immediately. A decoder already running drains before another task starts. Track filtering uses native track UUIDs and retains complete track objects, shared measures, meter, tempo and repeat structure. In MIDI the selectable units are the logical channels reported by the existing importer, so channel-state data from contributing physical tracks stays with the selected channel. Filtering drops track arrangements and note sync markers that refer to excluded tracks. The final project is validated before the desktop requests replacement. Normal import creates an unsaved score, opens Practice, and leaves playback idle.
+
+An optional arrangement applies to one included melodic MIDI track. It uses the same target profiles, tuning controls and solver as Practice. The preview shows unresolved notes before confirmation and the saved alternate leaves source pitches, gates, channel state and instrument sound intact. Select the Original arrangement to return to the pitch view. Guitar conversion can also be deferred to Practice.
+
+| Source identifier | Input | Status | Formats and capability limits |
+| --- | --- | --- | --- |
+| `local-music` | File | Available | Guitar Pro 3–8, MIDI SMF type 0/1 with metrical PPQ |
+| `native-project` | File | Open Project | Native .ffsong format 1/2 read through the project loader |
+| `direct-music-url` | HTTPS URL | Available | Bounded direct retrieval of supported score formats |
+| `songsterr`, `ultimate-guitar`, `gtptabs`, `guitar-pro-tabs` | URL | Planned | Provider candidates. Available formats depend on approved access |
+| `community-project-url` | URL | Planned | Candidate direct opening of shared .ffsong projects |
+| `community-repository` | Repository | Planned | Candidate discovery through a documented repository protocol |
+
+Direct URL downloads run only after explicit confirmation and pass bounded score bytes into the existing candidate pipeline. The registry identifies known provider links offline and keeps their retrieval disabled. A future authorized provider should resolve provider-specific input, check access rules, bound the response and supply its score bytes with safe attribution. Content detection, diagnostics, project validation, filtering and confirmation stay in the shared workflow. A future downloaded native archive should use the native project loader with an explicit open or import-copy policy. See [network policy, provenance and provider requirements](ONLINE_IMPORT.md).
+
+## Songsterr revision JSON
+
+The offline interpreter accepts a bare revision track object or the upstream converter's `{meta, revisions: [{trackMeta, revision}]}` input. The adapter was checked against version 8 revision structures. Other declared versions receive a compatibility warning. It verifies song, revision and part identity where present and reports omitted part revisions. Title, artist and optional local arrangement author are preserved. Project attribution records the source song and revision IDs. Upstream fields and conversion conventions were reviewed at [Ryan Roberts' converter revision d74a6d7](https://github.com/Metaphysics0/songsterr-downloader/tree/d74a6d705419391502e4a1ca6c16e38473c77ad0). Distributed source or substantial adapted portions must retain the [upstream MIT notice](src/import/songsterr/UPSTREAM-LICENSE.txt). No new runtime dependencies were added.
+
+```text
+cargo run --locked --example import_songsterr -- INPUT.json NEW.ffsong
+cargo run --locked --example inspect_import -- --songsterr-json INPUT.json 1 1 4
+```
+
+The conversion command creates a new native project and refuses to overwrite an existing file. `import::songsterr::interpret` and `Candidate::from_songsterr_json` provide library entry points for explicit local input. The general score picker and direct HTTPS decoder keep their existing Guitar Pro and MIDI formats. [Original synthetic fixture](tests/fixtures/lantern-circuit.songsterr.json).
+
+| Source area | Conversion |
+| --- | --- |
+| Instruments and pitch | Zero-based GM instrument IDs, percussion ID 1024 and MIDI keys, normalized volume and pan, and high-string-first tuning and string indices reversed together into native order. Optional explicit full `capo` uses capo-relative frets and effective open pitches. A conflicting explicit MIDI pitch is preserved without assigning an invalid fingering. On non-fretted GM tracks tuning can recover concert pitch without exposing guitar fingerings. |
+| Score and timing | Chords, rests, multiple voices, meter, tempo automation, sections, repeat play counts and alternate ending lists or masks. An explicit local `pickup` or `anacrusis` field uses the longest written active voice. Short bars without that marker retain the nominal meter. Missing initial tempo or meter uses a reported playback default. |
+| Tuplets and grace | Whole-note fractions are accumulated exactly before boundaries are rounded once onto 480 PPQ. Written base and dots plus authored fractions determine tuplet ratios. Valid start/stop groups get native brackets. Ambiguous group information leaves the authored timing in place. Before-beat and on-beat graces keep authored gates and velocities when they can safely borrow time, and keep the principal as their written owner. |
+| Techniques | Contiguous equal-pitch ties, adjacent same-string hammer-ons, pull-offs and connected slides, independent one-sided slides, signed direction, bends and releases, vibrato, harmonics, palm mute, let ring, tremolo picking, ghosting, dead notes, accent, staccato and pick stroke. Bend positions use the source 0–60 gate scale and 100 source tone units per whole tone. Separate control points are retained when grid resolution permits. |
+| Recording metadata | The reviewed converter schema and fixtures supplied no verified video association, timing offset, sync marker or revision alignment. Explicit local `youtubeVideoId`, `youtubeId` or `youtubeUrl` metadata can add an inert, validated YouTube reference. Only the video ID is saved. Unverified synchronization fields produce diagnostics and no markers. |
+
+Unsupported score labels, brush strokes, arbitrary source effects, advanced grace conflicts, ambiguous links and non-tempo automation produce compatibility diagnostics. Unsupported note effects use bounded inert metadata where they can be attached. Notes without a usable pitch are reported and omitted. Source flags for visual beams leave engraving to the native renderer. Fixed vibrato rates and recorded instrument playback remain native playback approximations. Mid-measure tempo uses the reference converter's `position / type` bar fraction. Reviewed source fixtures contained bar-start tempo points. A before-beat grace written with the next bar can sound in the preceding bar, so playback jumps directly into the principal measure omit that lead-in. Native projects save capo-adjusted tuning and fret range, with the original capo position in the import report. Partial capo and transposition controls without verified source semantics stay outside the conversion. Live access remains disabled pending 007-B.2 authorization and provider capability review.
+
+The parser caps inputs at 8 MiB, 48 levels, 8 KiB per JSON string and a bounded structural count before deserialization. Conversion caps include 32 tracks, 4,096 measures, 16 voices per measure, 120,000 authored beats, 100,000 source note records and 64 bend points per supported curve. Shared native validation checks score references, overlaps and timing.

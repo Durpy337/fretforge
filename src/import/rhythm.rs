@@ -7,7 +7,7 @@ use crate::music::{
     Event, EventKind, TICKS_PER_QUARTER, Track, Tuplet, TupletMember, TupletRatio, WrittenValue,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Time {
     num: i128,
     pub(super) den: i128,
@@ -108,7 +108,12 @@ impl SourceRhythm {
         )
     }
 
-    fn checked(power: i8, dots: i64, actual: i64, normal: i64) -> Result<Self, ImportError> {
+    pub(super) fn checked(
+        power: i8,
+        dots: i64,
+        actual: i64,
+        normal: i64,
+    ) -> Result<Self, ImportError> {
         if !(-2..=8).contains(&power)
             || !(0..=3).contains(&dots)
             || !(1..=64).contains(&actual)

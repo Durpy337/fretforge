@@ -5,6 +5,9 @@ mod legacy;
 mod midi;
 mod modern;
 mod rhythm;
+pub mod songsterr;
+pub mod sources;
+pub mod workflow;
 
 use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path};
 
@@ -12,6 +15,8 @@ use crate::project::Project;
 pub use midi::{
     Diagnostics as MidiDiagnostics, SourceNote as MidiSourceNote, SourceTrack as MidiSourceTrack,
 };
+
+pub mod online;
 
 pub const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_UNCOMPRESSED_GPX_BYTES: usize = gpx::MAX_DISK;
@@ -24,6 +29,7 @@ pub enum Format {
     Gpx,
     Gp,
     Midi,
+    SongsterrJson,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,19 +295,23 @@ pub fn read_input(path: &Path) -> Result<Vec<u8>, ImportError> {
         .take(4)
         .read_to_end(&mut bytes)
         .map_err(ImportError::Io)?;
-    let limit = if modern::is_zip(&bytes) {
-        modern::MAX_INPUT
-    } else if bytes == b"MThd" {
-        midi::MAX_INPUT
-    } else if bytes == b"BCFS" {
-        gpx::MAX_DISK
-    } else {
-        MAX_INPUT_BYTES
-    };
+    let limit = input_limit(&bytes);
     file.take((limit + 1 - bytes.len()) as u64)
         .read_to_end(&mut bytes)
         .map_err(ImportError::Io)?;
     Ok(bytes)
+}
+
+fn input_limit(prefix: &[u8]) -> usize {
+    if modern::is_zip(prefix) {
+        modern::MAX_INPUT
+    } else if prefix.starts_with(b"MThd") {
+        midi::MAX_INPUT
+    } else if prefix.starts_with(b"BCFS") {
+        gpx::MAX_DISK
+    } else {
+        MAX_INPUT_BYTES
+    }
 }
 
 /// Uses the header to select a parser. The filename is an optional diagnostic hint.
@@ -320,6 +330,13 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
         Format::detect(data)?
     };
     let mut report = Report::new(format);
+    if matches!(format, Format::Gp3 | Format::Gp4 | Format::Gp5) {
+        // The legacy detector has already checked the length and header text.
+        report.version = std::str::from_utf8(&data[1..=usize::from(data[0])])
+            .ok()
+            .and_then(|header| header.strip_prefix("FICHIER GUITAR PRO v"))
+            .map(str::to_owned);
+    }
     if let Some(extension) = filename
         .and_then(|name| Path::new(name).extension())
         .and_then(|ext| ext.to_str())
@@ -360,6 +377,10 @@ pub fn import(data: &[u8], filename: Option<&str>) -> Result<Imported, ImportErr
             .map_err(|_| malformed("parser rejected an inconsistent structure"))??;
         legacy::convert(source, &mut report)?
     };
+    validated(project, report)
+}
+
+fn validated(project: Project, mut report: Report) -> Result<Imported, ImportError> {
     project
         .validate()
         .map_err(|error| ImportError::InvalidScore(error.to_string()))?;

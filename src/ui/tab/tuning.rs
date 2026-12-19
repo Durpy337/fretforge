@@ -35,7 +35,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn suggested_title(&self) -> String {
+    pub(in crate::ui) fn suggested_title(&self) -> String {
         let tuning = arrangement::presets(self.profile)
             .iter()
             .find(|preset| pitch_text(&preset.tuning(self.profile), 0) == self.strings)
@@ -45,6 +45,61 @@ impl Settings {
         } else {
             format!("{} · {tuning} · capo {}", self.profile.label(), self.capo)
         }
+    }
+
+    pub(in crate::ui) fn show(&mut self, ui: &mut Ui) {
+        let before = self.profile;
+        ComboBox::from_label("Instrument profile")
+            .selected_text(before.label())
+            .show_ui(ui, |ui| {
+                for profile in InstrumentPreset::ALL {
+                    ui.selectable_value(&mut self.profile, profile, profile.label());
+                }
+            });
+        if before != self.profile {
+            self.load_preset(0);
+        }
+        let tuning_presets = arrangement::presets(self.profile);
+        if !tuning_presets.is_empty() {
+            let mut preset = None;
+            ComboBox::from_label("Tuning preset")
+                .selected_text(
+                    tuning_presets
+                        .iter()
+                        .find(|preset| pitch_text(&preset.tuning(self.profile), 0) == self.strings)
+                        .map_or("Custom pitches", |preset| preset.name),
+                )
+                .show_ui(ui, |ui| {
+                    for (i, tuning) in tuning_presets.iter().enumerate() {
+                        if ui.selectable_label(false, tuning.name).clicked() {
+                            preset = Some(i);
+                        }
+                    }
+                });
+            if let Some(i) = preset {
+                self.load_preset(i);
+            }
+        }
+        let label = ui.label("Open strings, low to high or custom order");
+        ui.text_edit_singleline(&mut self.strings)
+            .labelled_by(label.id);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                DragValue::new(&mut self.frets)
+                    .range(0..=240)
+                    .prefix("Frets "),
+            );
+            ui.add(
+                DragValue::new(&mut self.capo)
+                    .range(0..=240)
+                    .prefix("Capo "),
+            );
+            ui.add(
+                DragValue::new(&mut self.span)
+                    .range(1..=24)
+                    .prefix("Preferred fret span "),
+            );
+        });
     }
 
     fn load_preset(&mut self, i: usize) {
@@ -65,7 +120,7 @@ impl Settings {
         }
     }
 
-    fn target(&self, title: String) -> Result<Target, ValidationError> {
+    pub(in crate::ui) fn target(&self, title: String) -> Result<Target, ValidationError> {
         let strings = self
             .strings
             .split(|c: char| c.is_whitespace() || c == ',')
@@ -347,61 +402,7 @@ impl Panel {
 impl Dialog {
     fn fields(&mut self, ui: &mut Ui, has_frets: bool) {
         let uses_suggestion = self.title == self.config.suggested_title();
-        let before = self.config.profile;
-        ComboBox::from_label("Instrument profile")
-            .selected_text(before.label())
-            .show_ui(ui, |ui| {
-                for profile in InstrumentPreset::ALL {
-                    ui.selectable_value(&mut self.config.profile, profile, profile.label());
-                }
-            });
-        if before != self.config.profile {
-            self.config.load_preset(0);
-        }
-        let tuning_presets = arrangement::presets(self.config.profile);
-        if !tuning_presets.is_empty() {
-            let mut preset = None;
-            ComboBox::from_label("Tuning preset")
-                .selected_text(
-                    tuning_presets
-                        .iter()
-                        .find(|preset| {
-                            pitch_text(&preset.tuning(self.config.profile), 0)
-                                == self.config.strings
-                        })
-                        .map_or("Custom pitches", |preset| preset.name),
-                )
-                .show_ui(ui, |ui| {
-                    for (i, tuning) in tuning_presets.iter().enumerate() {
-                        if ui.selectable_label(false, tuning.name).clicked() {
-                            preset = Some(i);
-                        }
-                    }
-                });
-            if let Some(i) = preset {
-                self.config.load_preset(i);
-            }
-        }
-        let label = ui.label("Open strings, low to high or custom order");
-        ui.text_edit_singleline(&mut self.config.strings)
-            .labelled_by(label.id);
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                DragValue::new(&mut self.config.frets)
-                    .range(0..=240)
-                    .prefix("Frets "),
-            );
-            ui.add(
-                DragValue::new(&mut self.config.capo)
-                    .range(0..=240)
-                    .prefix("Capo "),
-            );
-            ui.add(
-                DragValue::new(&mut self.config.span)
-                    .range(1..=24)
-                    .prefix("Preferred fret span "),
-            );
-        });
+        self.config.show(ui);
         if uses_suggestion {
             self.title = self.config.suggested_title();
         }

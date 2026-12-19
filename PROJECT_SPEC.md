@@ -122,3 +122,11 @@ Export MIDI writes a new type 1 file using the expanded score at its authored te
 ## Practice instrument and tuning controls
 
 Practice shows the current instrument, effective open pitches, fret count and active arrangement. A melodic MIDI track offers Convert to Guitar Tab, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
+
+## Unified Import Song
+
+The Home and global Import Song actions open a single preview workflow for local Guitar Pro and Standard MIDI files. Users can choose or drop one file, inspect the score and compatibility details, and select instrument tracks before confirmation. A selected melodic MIDI track can receive a pitch-preserving guitar arrangement. The result opens in Practice as an unsaved native project. Open Project retains the normal .ffsong workflow and save path.
+
+The source registry separates input capabilities from score decoding. Local music files and authorized direct HTTPS links to Guitar Pro and MIDI files use the same validated candidate, preview, track selection and confirmation. Direct retrieval requires an explicit download action and runs on the bounded background worker. Provider candidates and community sources remain unavailable. See [online import policy and limits](ONLINE_IMPORT.md).
+
+Milestone 007-B.1 adds an explicit offline Songsterr revision JSON interpreter. The native Rust adapter converts user-supplied track revisions directly into the current score and recording-reference models and surfaces fidelity warnings in the shared candidate workflow. A local command can save a new .ffsong for the existing desktop workflow. Live provider retrieval remains a separate 007-B.2 milestone. Milestone 007-C proposes unified search with independent search, metadata, score and recording capabilities and explicit unknown result fields. Milestone 008 retains authorized YouTube playback and synchronization editing.

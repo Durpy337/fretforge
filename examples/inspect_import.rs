@@ -10,8 +10,9 @@ use std::{collections::HashSet, error::Error, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [file, track, first, last, voice_args @ ..] = args.as_slice() else {
-        return Err("usage: cargo run --example inspect_import -- FILE TRACK FIRST_MEASURE LAST_MEASURE [VOICE] (one-based)".into());
+    let songsterr = args.first().is_some_and(|arg| arg == "--songsterr-json");
+    let [file, track, first, last, voice_args @ ..] = &args[usize::from(songsterr)..] else {
+        return Err("usage: cargo run --example inspect_import -- [--songsterr-json] FILE TRACK FIRST_MEASURE LAST_MEASURE [VOICE] (one-based)".into());
     };
     let voice = match voice_args {
         [] => None,
@@ -33,8 +34,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         .checked_sub(1)
         .ok_or("measure must be positive")?;
     let last: usize = last.parse()?;
-    let data = import::read_input(Path::new(file))?;
-    let imported = import::import(&data, Path::new(file).file_name().and_then(|n| n.to_str()))?;
+    let path = Path::new(file);
+    let (data, imported) = if songsterr {
+        let data = import::songsterr::read_input(path)?;
+        let imported = import::songsterr::interpret(&data)?;
+        (data, imported)
+    } else {
+        let data = import::read_input(path)?;
+        let imported = import::import(&data, path.file_name().and_then(|n| n.to_str()))?;
+        (data, imported)
+    };
     let song = &imported.project.song;
     let native = song.tracks.get(track).ok_or("track out of range")?;
     if first >= last || last > song.measures.len() {
@@ -110,6 +119,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             "GPIF container {:?} version {:?}",
             imported.report.container, imported.report.version
         ),
+        Format::SongsterrJson => {
+            println!("Songsterr revision schema {:?}", imported.report.version)
+        }
     }
     for asset in &imported.report.assets {
         println!("Skipped asset: {asset:?}");

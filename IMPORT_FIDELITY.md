@@ -45,3 +45,13 @@ For export checks, compare normalized scheduled events and conductor data agains
 ## Calculated fingerings and readable rhythm
 
 Always compare MIDI pitch, note IDs, timing, control events and articulation links against the original score before and after a pitch-preserving arrangement. Derived physical positions are optional and are identified as calculated. The MIDI visual grouping can use closely spaced columns and tentative rhythm glyphs. Exact tick tooltips and playback refer to the original event timing. Test any pitch-changing option as a separate derived score.
+
+## Candidate selection regression
+
+Direct HTTPS retrieval and local reads share the candidate, decoder and conversion rules. Compare normalized native musical graphs for identical encoded inputs. Cover timings, repeated measures and endings, tuplets, string and fret information, articulation references and MIDI controller data. Ignore independently generated UUID values while preserving their relationships. A filename hint or MIME type must never override content validation. Test provider-specific access and provenance separately from musical conversion. Use a [controlled transport or isolated fixture server](ONLINE_IMPORT.md) and keep private URLs and credentials out of traces and native attribution.
+
+Validate the complete candidate before preview and the selected project before replacement. Remove tracks as units and preserve the shared time map and remaining note IDs, ties and effects. A selected MIDI channel retains all contributing physical-track controller state. Source diagnostics keep original locations after selection. Test cancellation and failed decoding before replacement, and perform pitch-preserving MIDI arrangement through the shared solver.
+
+## Songsterr revisions
+
+Compare the source whole-note fraction and authored written rhythm to cumulative native boundaries and the scheduled event gate. Songsterr fractions already include tuplet scaling. Check the high-string-first source index and effective capo before assigning concert pitch. For drum parts, the source fret field can carry a MIDI percussion key. Explicit MIDI pitch takes precedence over a conflicting inferred fingering. Verify sounding-versus-written grace placement, bend curve units, same-string link adjacency, repeat passes and part/revision identity. Keep unresolved source metadata in compatibility warnings and retain supported inert effect details where possible. Synthetic tests must use the actual revision and bundle JSON fields without retrieving private or copyrighted scores.

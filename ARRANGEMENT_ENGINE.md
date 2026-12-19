@@ -25,3 +25,7 @@ In readable MIDI mode, distinct overlapping attacks within 20 ticks can share a 
 The development debug build assigned a 4,000-note eight-string melody in roughly 39–43 ms. The first locally available melodic track contained 978 notes and took about 39–42 ms per conversion. Six-string E standard assigned 975, while seven-string B standard and Drop A each assigned 978. The source remained unchanged and each generated arrangement passed project validation. All assignment runs outside the audio callback.
 
 Milestone 006-C.1 delivers the foundational Milestone 008 controls for working with instrument profiles, capos, tuning and transposition in Practice. It brings forward Milestone 009's pitch-preserving position enumeration, bounded passage assignment, unresolved-note reports and alternate arrangements. Advanced technique-aware optimization and composition editing remain future work.
+
+## Import preview
+
+Unified Import Song can preview and save a pitch-preserving alternate for one selected melodic MIDI track. It uses the same target tuning editor and solver as Practice and shows unresolved notes before confirmation. Other selected tracks keep their original view and sound. Practice can add or switch arrangements after import.

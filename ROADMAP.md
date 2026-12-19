@@ -18,16 +18,34 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-B.3 | Explicit written tuplets, GPIF pickups, alternate repeat endings, inert navigation and swing metadata, and bend and grace fidelity. |
 | 006-C | Implemented. Standard MIDI File type 0 and 1 PPQ import and type 1 performance export. Event tests verify timing, tempo, meter, channel state, percussion and round trips. SMPTE and independent type 2 sequences produce compatibility errors. |
 | 006-C.1 | Implemented. Basic MIDI-to-tab arranging, pitch-preserving alternates, Practice tuning and capo controls, explicit pitch-changing derived scores, and readable MIDI rhythm. |
-| 006-D | Import interface, integration, and verification. |
-| 008 | Instrument and tuning workflows. Practice profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
+| 006-D | Implemented. Unified local import with metadata and compatibility preview, track selection, optional MIDI guitar conversion, and a provider capability registry. |
+| 007-A | Implemented. Direct HTTPS score retrieval with address validation, the existing preview, and the native project workflow. |
+| 007-B.1 | Offline Songsterr revision JSON interpretation and native score fidelity. |
+| 007-B.2 | Document and verify authorized Songsterr access before enabling live retrieval. Keep export-assisted local import available. |
+| 007-C | Unified online song search with independent provider capabilities, normalized results, filters, preview and explicit import. |
+| 007-D | Evaluate permitted alternate provider and community project sources. |
+| 008 | Authorized YouTube playback and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
-| 007 | Integrate local recordings, per-recording sync maps, and official YouTube playback. Add decentralized browsing and permitted provider adapters as practical. |
 | Public release | Confirm first-release scope, choose an open-source license, validate Windows 10 and 11, and prepare distribution and documentation. |
 
 Later extensions include richer engraving, playability optimization, articulation-aware samples, amp effects, and audio plugins.
 
-MusicXML, the provider interface and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Embedded recording activation and repeat-aware synchronization need the later authorized recording workflow.
+MusicXML, authorized provider adapters and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Local recording playback, per-recording sync, embedded recording activation and official YouTube playback remain part of the later authorized recording workflow.
+
+### Proposed 007-C search result
+
+Adapters declare search, result metadata, score retrieval and recording metadata retrieval independently. A provider can implement a subset of those capabilities.
+
+| Proposed result field | Contents |
+| --- | --- |
+| `provider`, `source_id` | Required provider identity and provider-scoped result ID |
+| `title`, `artist`, `arrangement_author`, `revision` | Optional descriptive fields |
+| `tracks` | Optional instrument track list with optional name, instrument, tuning and string count per track |
+| `source_format`, `duration_ms`, `difficulty` | Optional format, duration and difficulty. Difficulty carries its provider scale or provenance. |
+| `recording_availability`, `import_availability` | Available, unavailable or unknown, with an explanation where supplied |
+
+Sort results and filter by source, instrument and tuning. Allow previews using the data already received or an explicit supported metadata request. Use the existing candidate and confirmation workflow when users select an importable score. An adapter that supports only metadata or search can still contribute results. Preserve unknown values through filtering and display.
 
 ### Milestone 003 articulation display
 

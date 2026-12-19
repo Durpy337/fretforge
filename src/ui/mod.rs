@@ -1,5 +1,6 @@
 mod audio_ui;
 mod audition;
+mod browser;
 mod import_dialog;
 mod new_song;
 mod preferences;

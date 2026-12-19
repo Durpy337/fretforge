@@ -2,6 +2,18 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 007-C.3
+
+- Added GuitarProTabs.org catalog search, published exact tuning collections and distinct file results alongside Songsterr. Arrangement-level instrument labels stay separate from track tuning evidence.
+- Added a GuitarProTabs.org Import Song source for song and tab pages. A selected arrangement can enter the existing download, preview, compatibility, track-selection and alternate guitar arrangement workflow.
+- Restricted provider requests to public HTTPS pages and the selected arrangement's advertised same-origin download. The normal Guitar Pro importers validate file bytes.
+
+### Songsterr local browser metadata
+
+- Added a bounded, explicitly selected browser metadata sidecar for local Songsterr JSON imports. The existing preview, track selection and project replacement guard handle the resulting candidate.
+- Preserved inert YouTube references and supported explicit synchronization when the score confirms the song and revision. Isolated URL recognition, metadata, JSON validation, recording conversion and browser actions.
+- Reviewed optional WebView2 hosting for future authorized playback and provider handoffs. Offline imports require no browser runtime or conversion service. Songsterr live score retrieval remains unavailable.
+
 ### Milestone 007-C.2
 
 - Added Find Songs Online to Home, Library and Import Song with a shared resizable desktop window, filters, sortable results, track details and explicit source links.

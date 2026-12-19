@@ -23,6 +23,121 @@ mod timing;
 const GP7: &[u8] = include_bytes!("../../../tests/fixtures/harbor-gp7.gp");
 const ADDRESS: &str = "https://scores.example.org/download";
 
+#[test]
+fn guitar_pro_tabs_download_validates_bytes_and_saves_offline() {
+    use crate::import::workflow::Selection;
+    use crate::project::Project;
+    let origin = "https://guitarprotabs.org/tabs/cedar-clock/harbor-study-901";
+    let address = Url::parse(&format!("{origin}/download")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut last_progress = Progress::Connecting;
+    let candidate = guitar_pro_tabs_score_with(
+        &address,
+        origin.into(),
+        &cancel,
+        &mut |progress| last_progress = progress,
+        |_, _| {
+            Ok(Response::builder()
+                .status(200)
+                .header("content-disposition", "attachment; filename=misleading.mid")
+                .body(Cursor::new(GP7))
+                .unwrap())
+        },
+    )
+    .unwrap();
+    assert_eq!(last_progress, Progress::Parsing);
+    assert_eq!(candidate.report().format, super::super::Format::Gp);
+    assert_eq!(candidate.provenance.source, SourceId::GuitarProTabs);
+    assert_eq!(candidate.provenance.origin.as_deref(), Some(origin));
+    assert!(
+        candidate
+            .preview
+            .tracks
+            .iter()
+            .any(|track| track.notes > 0 && track.can_arrange)
+    );
+    let local = Candidate::from_score_bytes(
+        GP7,
+        Provenance {
+            source: SourceId::LocalMusic,
+            filename: None,
+            origin: Some(origin.into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(normalized(&candidate), normalized(&local));
+    let all_tracks = candidate.all_tracks();
+    let selected = Selection {
+        tracks: all_tracks.into_iter().take(1).collect(),
+        guitar: None,
+    };
+    let prepared = candidate.finish(selected).unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("provider.ffsong");
+    prepared.project.save_new(&path).unwrap();
+    let reopened = Project::load(&path).unwrap();
+    assert_eq!(reopened.song.title, prepared.project.song.title);
+    assert!(reopened.song.attribution.source.contains(origin));
+    assert_eq!(reopened.song.tracks.len(), 1);
+}
+
+#[test]
+fn guitar_pro_tabs_download_reports_failures_without_following_redirects() {
+    let origin = "https://guitarprotabs.org/tabs/cedar-clock/harbor-study-901";
+    let address = Url::parse(&format!("{origin}/download")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let response = |status, data| {
+        guitar_pro_tabs_score_with(&address, origin.into(), &cancel, &mut |_| {}, |_, _| {
+            Ok(Response::builder()
+                .status(status)
+                .header("location", "https://unrelated.example/music.gp")
+                .header("retry-after", "11")
+                .body(Cursor::new(data))
+                .unwrap())
+        })
+    };
+    assert!(matches!(
+        response(200, &b"<html>blocked</html>"[..]),
+        Err(catalog::Error::Network(Error::Webpage))
+    ));
+    assert!(matches!(
+        response(200, &b"not a Guitar Pro file"[..]),
+        Err(catalog::Error::Network(Error::Score(_)))
+    ));
+    let midi = midi::quarter_deck();
+    assert!(matches!(
+        response(200, midi.as_slice()),
+        Err(catalog::Error::Network(Error::Score(_)))
+    ));
+    assert!(matches!(
+        response(404, &[][..]),
+        Err(catalog::Error::Network(Error::Status(404)))
+    ));
+    assert!(matches!(
+        response(302, &[][..]),
+        Err(catalog::Error::Network(Error::Status(302)))
+    ));
+    assert!(matches!(
+        response(429, &[][..]),
+        Err(catalog::Error::RateLimited {
+            retry_after_seconds: Some(11)
+        })
+    ));
+    cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        guitar_pro_tabs_score_with(
+            &address,
+            origin.into(),
+            &cancel,
+            &mut |_| {},
+            |_, _| -> Result<Response<std::io::Empty>, Error> {
+                panic!("cancelled request attempted network access")
+            }
+        ),
+        Err(catalog::Error::Cancelled)
+    ));
+}
+
 fn address() -> DirectUrl {
     DirectUrl::parse(ADDRESS).unwrap()
 }

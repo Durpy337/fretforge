@@ -144,13 +144,23 @@ impl Row {
             item.title.clone(),
             item.artist.clone(),
             Some(item.provider_name().into()),
-            track.and_then(track_instrument).map(str::to_owned),
+            track
+                .and_then(track_instrument)
+                .map(str::to_owned)
+                .or_else(|| {
+                    (!item.instrument_families.is_empty())
+                        .then(|| item.instrument_families.join(", "))
+                }),
             track.and_then(tuning),
             strings.map(|count| count.to_string()),
             track.and_then(track_difficulty),
             Some(
                 import_label(
-                    if item.import == ImportAvailability::LiveScore && !retrievable {
+                    if matches!(
+                        item.import,
+                        ImportAvailability::LiveScore | ImportAvailability::CheckDownload
+                    ) && !retrievable
+                    {
                         ImportAvailability::Unavailable
                     } else {
                         item.import
@@ -186,6 +196,7 @@ fn import_label(availability: ImportAvailability) -> &'static str {
         ImportAvailability::Unknown => UNKNOWN,
         ImportAvailability::LocalFile => "Local file",
         ImportAvailability::LiveScore => "Available",
+        ImportAvailability::CheckDownload => "Check download",
     }
 }
 
@@ -399,10 +410,19 @@ impl Search {
         let item = &row.item;
         ui.horizontal_wrapped(|ui| {
             ui.strong(row.cell(Column::Song));
+            if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
+                ui.small(format!("File {}", item.source_id));
+            }
             if let Some(revision) = &item.revision {
                 ui.label(format!("Revision {revision}"));
             } else {
                 ui.small("Revision unknown");
+            }
+            if let Some(downloads) = item.downloads {
+                ui.small(format!("{downloads} downloads"));
+            }
+            if let Some(format) = item.format {
+                ui.small(format!("{format:?}").to_uppercase());
             }
             if let Some(recording) = &item.recording {
                 ui.small(if recording.available {
@@ -415,16 +435,19 @@ impl Search {
 
         let mut command = ui
             .horizontal_wrapped(|ui| {
-                if let Some(link) = item.external_url(item.source_url.as_ref())
-                    && ui
-                        .button("Open Source Page")
-                        .on_hover_text("Open this public song page in the default browser.")
-                        .clicked()
-                {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(link.as_str()));
-                }
+                crate::ui::browser::open_link_button(
+                    ui,
+                    item.external_url(item.source_url.as_ref()),
+                    "Open Source Page",
+                    "Open this public song page in the default browser.",
+                );
                 if self.coordinator.can_retrieve(item) {
-                    if ui.button("Import to preview…").clicked() {
+                    let label = if item.import == ImportAvailability::CheckDownload {
+                        "Check download and preview…"
+                    } else {
+                        "Import to preview…"
+                    };
+                    if ui.button(label).clicked() {
                         return self
                             .coordinator
                             .score_request(item)
@@ -441,12 +464,15 @@ impl Search {
         }
         match item.tracks.as_deref() {
             None => {
-                ui.small("Track metadata is unknown.");
+                ui.small("Individual track details are unknown.");
             }
             Some([]) => {
                 ui.small("No instrument tracks listed.");
             }
             Some(tracks) => details_scroll(ui, |ui| {
+                if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
+                    ui.small("Parts listed in this tuning collection");
+                }
                 for (index, track) in tracks.iter().enumerate() {
                     ui.push_id(track.source_index, |ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -466,6 +492,13 @@ impl Search {
                                     "Open-string pitches in native order, lowest string first.",
                                 );
                             }
+                            if let Some(capo) = track.capo {
+                                ui.label(if capo == 0 {
+                                    "No capo".to_owned()
+                                } else {
+                                    format!("Capo {capo}")
+                                });
+                            }
                             if let Some(difficulty) = track_difficulty(track) {
                                 ui.label(difficulty);
                             }
@@ -474,14 +507,12 @@ impl Search {
                             {
                                 ui.small("Matches search");
                             }
-                            if let Some(link) = item.external_url(track.source_url.as_ref())
-                                && ui
-                                    .button("Open track")
-                                    .on_hover_text("Open this track on its source website.")
-                                    .clicked()
-                            {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(link.as_str()));
-                            }
+                            crate::ui::browser::open_link_button(
+                                ui,
+                                item.external_url(track.source_url.as_ref()),
+                                "Open track",
+                                "Open this track on its source website.",
+                            );
                         });
                     });
                 }

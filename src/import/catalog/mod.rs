@@ -1,5 +1,6 @@
 //! Read-only catalog search. Results are metadata and never become score candidates.
 mod coordinator;
+pub mod guitar_pro_tabs;
 mod songsterr;
 
 pub use coordinator::{Batch, Coordinator, Event, Generation, ProviderResult, ScoreRequest};
@@ -130,12 +131,15 @@ pub struct ResultItem {
     pub artist: Option<String>,
     pub arrangement_author: Option<String>,
     pub tracks: Option<Vec<Track>>,
+    /// Arrangement-level labels, without a claim about individual tracks.
+    pub instrument_families: Vec<String>,
     /// Indices within tracks that satisfy the request together.
     pub matching_tracks: Vec<usize>,
     pub default_track: Option<usize>,
     pub popular_track: Option<usize>,
     pub views: Option<u64>,
     pub favorites: Option<u64>,
+    pub downloads: Option<u64>,
     pub duration_ms: Option<u64>,
     pub recording: Option<Recording>,
     pub source_url: Option<Url>,
@@ -150,6 +154,11 @@ impl ResultItem {
 
     pub fn supported_retrieval(&self) -> Option<Capability> {
         match self.import {
+            ImportAvailability::CheckDownload
+                if self.provider.supports(Capability::DirectFileRetrieval) =>
+            {
+                Some(Capability::DirectFileRetrieval)
+            }
             ImportAvailability::LiveScore => [
                 Capability::StructuredScoreRetrieval,
                 Capability::DirectFileRetrieval,
@@ -165,8 +174,14 @@ impl ResultItem {
         let link = link?;
         (self.provider.supports(Capability::ExternalNavigation)
             && online::checked_url(link.as_str()).is_ok()
-            && (self.provider != SourceId::Songsterr
-                || link.host_str() == Some("www.songsterr.com")))
+            && match self.provider {
+                SourceId::Songsterr => link.host_str() == Some("www.songsterr.com"),
+                SourceId::GuitarProTabs => matches!(
+                    guitar_pro_tabs::recognize(link.as_str()),
+                    Ok(guitar_pro_tabs::Link::Arrangement(_))
+                ),
+                _ => true,
+            })
         .then_some(link)
     }
 }
@@ -187,6 +202,7 @@ pub struct Track {
     pub difficulty: Option<Difficulty>,
     /// Provider-specific rating. Songsterr uses 1 to 8.
     pub rating: Option<u8>,
+    pub capo: Option<u16>,
     pub views: Option<u64>,
     pub source_url: Option<Url>,
 }

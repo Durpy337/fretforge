@@ -9,9 +9,10 @@ use std::{
 use eframe::egui::{self, ComboBox, Context, Id, ScrollArea, Ui};
 use fretforge::import::{
     WarningKind,
-    catalog::ScoreRequest,
+    catalog::{ScoreRequest, guitar_pro_tabs},
     online::{self, DirectUrl, Progress, SourceMatch},
-    providers::{RECORDING_UNKNOWN, RECORDING_WITHOUT_SYNC, SONGSTERR_LIVE_STATUS, songsterr_link},
+    providers::{SONGSTERR_LIVE_STATUS, songsterr_link},
+    songsterr::BrowserMetadata,
     sources::{
         Availability, Input, MUSIC_EXTENSIONS, SONGSTERR_JSON_EXTENSIONS, SOURCES, SourceId,
     },
@@ -27,7 +28,10 @@ pub(super) struct Dialog {
     open: bool,
     source: SourceId,
     path: Option<PathBuf>,
+    metadata_path: Option<PathBuf>,
+    metadata: Option<Arc<BrowserMetadata>>,
     url: String,
+    arrangements: Vec<guitar_pro_tabs::Choice>,
     download: Option<Arc<Mutex<Progress>>>,
     candidate: Option<Arc<Candidate>>,
     selected: BTreeSet<Uuid>,
@@ -40,6 +44,8 @@ pub(super) struct Dialog {
 
 enum Outcome {
     Read(Box<Candidate>),
+    Metadata(Box<BrowserMetadata>),
+    Arrangements(Vec<guitar_pro_tabs::Choice>),
     Prepared(Box<Completed>, bool),
 }
 
@@ -167,8 +173,12 @@ enum Command {
     #[default]
     Wait,
     Browse,
+    BrowseMetadata,
+    RemoveMetadata,
     Inspect,
     Download,
+    DownloadArrangement(usize),
+    GuitarProTabs,
     Prepare,
     Import,
     Edit,
@@ -210,7 +220,10 @@ impl Dialog {
         self.job.cancel();
         self.open = false;
         self.path = None;
+        self.metadata_path = None;
+        self.metadata = None;
         self.url.clear();
+        self.arrangements.clear();
         self.download = None;
         self.clear_preview();
     }
@@ -296,8 +309,31 @@ impl Dialog {
                     self.path = Some(path);
                 }
             }
+            Command::BrowseMetadata => {
+                let picker = FileDialog::new()
+                    .set_parent(frame)
+                    .set_title("Choose Songsterr Browser Metadata")
+                    .add_filter("Songsterr metadata JSON", SONGSTERR_JSON_EXTENSIONS);
+                if let Some(path) = picker.pick_file() {
+                    self.inspect_metadata(path);
+                }
+            }
+            Command::RemoveMetadata => {
+                self.metadata_path = None;
+                self.metadata = None;
+                self.clear_preview();
+            }
             Command::Inspect => self.inspect(),
             Command::Download => self.download(),
+            Command::DownloadArrangement(index) => {
+                if let Some(choice) = self.arrangements.get(index) {
+                    self.download_guitar_pro_tabs(choice.arrangement.clone());
+                }
+            }
+            Command::GuitarProTabs => {
+                self.source = SourceId::GuitarProTabs;
+                self.error.clear();
+            }
             Command::Prepare => self.prepare(),
             Command::Import => {
                 let project = self.prepared.take().map(Box::new)?;
@@ -320,6 +356,8 @@ impl Dialog {
             Command::Local => {
                 self.source = SourceId::LocalMusic;
                 self.path = None;
+                self.metadata_path = None;
+                self.metadata = None;
                 self.error.clear();
                 self.url.clear();
             }
@@ -357,6 +395,8 @@ impl Dialog {
                     self.selected = candidate.all_tracks();
                     self.candidate = Some(Arc::from(candidate));
                 }
+                Ok(Ok(Outcome::Metadata(metadata))) => self.metadata = Some(Arc::from(metadata)),
+                Ok(Ok(Outcome::Arrangements(choices))) => self.arrangements = choices,
                 Ok(Ok(Outcome::Prepared(project, true))) => self.prepared = Some(*project),
                 Ok(Ok(Outcome::Prepared(project, false))) => {
                     self.close();
@@ -383,6 +423,27 @@ impl Dialog {
     }
 
     fn download(&mut self) {
+        if self.source == SourceId::GuitarProTabs {
+            self.error.clear();
+            match guitar_pro_tabs::recognize(&self.url) {
+                Ok(guitar_pro_tabs::Link::Arrangement(arrangement)) => {
+                    self.download_guitar_pro_tabs(arrangement)
+                }
+                Ok(link) => {
+                    self.arrangements.clear();
+                    match self.job.start_cancellable(move |cancelled| {
+                        guitar_pro_tabs::versions(link, cancelled)
+                            .map(Outcome::Arrangements)
+                            .map_err(|error| error.to_string())
+                    }) {
+                        Ok(()) => self.download = Some(Arc::new(Mutex::new(Progress::Connecting))),
+                        Err(error) => self.error = error.to_string(),
+                    }
+                }
+                Err(error) => self.error = error.to_string(),
+            }
+            return;
+        }
         if self.source != SourceId::DirectMusicUrl {
             return;
         }
@@ -396,6 +457,14 @@ impl Dialog {
         };
         self.start_download(move |cancelled, progress| {
             online::retrieve(address, cancelled, progress).map_err(|error| error.to_string())
+        });
+    }
+
+    fn download_guitar_pro_tabs(&mut self, arrangement: guitar_pro_tabs::Arrangement) {
+        self.error.clear();
+        self.start_download(move |cancelled, progress| {
+            guitar_pro_tabs::retrieve(arrangement, cancelled, progress)
+                .map_err(|error| error.to_string())
         });
     }
 
@@ -423,16 +492,42 @@ impl Dialog {
         }
     }
 
+    fn inspect_metadata(&mut self, path: PathBuf) {
+        self.clear_preview();
+        self.metadata = None;
+        self.metadata_path = Some(path.clone());
+        if let Err(error) = self.job.start(move || {
+            BrowserMetadata::from_file(&path)
+                .map(|metadata| Outcome::Metadata(Box::new(metadata)))
+                .map_err(|error| error.to_string())
+        }) {
+            self.error = error.to_string();
+        }
+    }
+
+    fn can_inspect(&self) -> bool {
+        self.path.is_some()
+            && (self.source != SourceId::Songsterr
+                || self.metadata_path.is_none()
+                || self.metadata.is_some())
+    }
+
     fn inspect(&mut self) {
-        let open = match self.source {
-            SourceId::Songsterr => Candidate::from_songsterr_file,
-            SourceId::LocalMusic => Candidate::from_local,
-            _ => return,
-        };
+        if !self.can_inspect() || !matches!(self.source, SourceId::Songsterr | SourceId::LocalMusic)
+        {
+            return;
+        }
         if let Some(path) = self.path.clone() {
+            let source = self.source;
+            let metadata = self.metadata.clone();
             self.error.clear();
             if let Err(error) = self.job.start(move || {
-                open(&path)
+                let result = if source == SourceId::Songsterr {
+                    Candidate::from_songsterr_file_with_metadata(&path, metadata.as_deref())
+                } else {
+                    Candidate::from_local(&path)
+                };
+                result
                     .map(|candidate| Outcome::Read(Box::new(candidate)))
                     .map_err(|error| error.to_string())
             }) {
@@ -556,10 +651,7 @@ impl Dialog {
                 Input::File | Input::FileAndUrl
             ) && self.source.capability().availability == Availability::Available
                 && ui
-                    .add_enabled(
-                        self.path.is_some(),
-                        egui::Button::new("Continue to preview"),
-                    )
+                    .add_enabled(self.can_inspect(), egui::Button::new("Continue to preview"))
                     .clicked()
             {
                 command = Command::Inspect;
@@ -600,6 +692,8 @@ impl Dialog {
                 "Finishing the cancelled job…"
             } else if self.candidate.is_some() {
                 "Validating the selected tracks…"
+            } else if self.metadata_path.is_some() && self.metadata.is_none() {
+                "Validating browser metadata…"
             } else if self.source == SourceId::Songsterr {
                 "Validating Songsterr JSON and converting notation…"
             } else {
@@ -625,12 +719,18 @@ impl Dialog {
         if previous != self.source {
             self.error.clear();
             self.path = None;
+            self.metadata_path = None;
+            self.metadata = None;
             self.url.clear();
+            self.arrangements.clear();
         }
         ui.label(self.source.capability().limits);
         match self.source.capability().availability {
             Availability::Available if self.source == SourceId::DirectMusicUrl => {
                 self.url_input(ui)
+            }
+            Availability::Available if self.source == SourceId::GuitarProTabs => {
+                self.guitar_pro_tabs_input(ui)
             }
             Availability::Available if self.source == SourceId::Songsterr => {
                 self.songsterr_input(ui)
@@ -683,11 +783,38 @@ impl Dialog {
     }
 
     fn songsterr_input(&mut self, ui: &mut Ui) -> Command {
-        let command = self.file_input(
+        let mut command = self.file_input(
             ui,
             "Browse Songsterr JSON…",
             "Or drop a .json file into this window.",
         );
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Browse browser metadata…")
+                .on_hover_text(
+                    "Choose decoded Songsterr metadata JSON to pair with the selected local score.",
+                )
+                .clicked()
+            {
+                command = Command::BrowseMetadata;
+            }
+            if let Some(path) = &self.metadata_path {
+                ui.label(recent_label(path));
+                if ui.button("Remove metadata").clicked() {
+                    command = Command::RemoveMetadata;
+                }
+            }
+        });
+        if let Some(metadata) = &self.metadata {
+            let (song, revision) = metadata.identity();
+            if let Some(title) = metadata.title() {
+                ui.strong(title);
+            }
+            ui.small(format!(
+                "Metadata · song {song} · revision {revision} · {} tracks",
+                metadata.track_count()
+            ));
+        }
         ui.separator();
         let label = ui.label("Songsterr song URL");
         ui.add(
@@ -723,6 +850,52 @@ impl Dialog {
         }
     }
 
+    fn guitar_pro_tabs_input(&mut self, ui: &mut Ui) -> Command {
+        let label = ui.label("Song or tab page URL");
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut self.url)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(2048)
+                    .hint_text("https://guitarprotabs.org/"),
+            )
+            .labelled_by(label.id)
+            .changed()
+        {
+            self.arrangements.clear();
+            self.error.clear();
+        }
+        let recognized = guitar_pro_tabs::recognize(&self.url);
+        let label = match recognized {
+            Ok(guitar_pro_tabs::Link::Song(_)) => "Find arrangements",
+            _ => "Check download and preview",
+        };
+        if self.arrangements.is_empty() {
+            if !self.url.is_empty() && recognized.is_err() {
+                ui.small("Paste a public GuitarProTabs.org song or individual tab page.");
+            }
+            if ui
+                .add_enabled(recognized.is_ok(), egui::Button::new(label))
+                .on_hover_text("Connect to GuitarProTabs.org only when selected.")
+                .clicked()
+            {
+                return Command::Download;
+            }
+        } else {
+            ui.label("Select an arrangement to check its download");
+            for (index, choice) in self.arrangements.iter().enumerate() {
+                if ui.button(&choice.label).clicked() {
+                    return Command::DownloadArrangement(index);
+                }
+            }
+        }
+        if ui.button("Use a local music file").clicked() {
+            Command::Local
+        } else {
+            Command::Wait
+        }
+    }
+
     fn url_input(&mut self, ui: &mut Ui) -> Command {
         let label = ui.label("Music file URL");
         if ui
@@ -742,6 +915,18 @@ impl Dialog {
             ui.label(SONGSTERR_LIVE_STATUS);
             return if ui.button("Use Songsterr JSON").clicked() {
                 Command::Songsterr
+            } else {
+                Command::Wait
+            };
+        }
+        if matches!(
+            identified,
+            Ok(SourceMatch::Provider(SourceId::GuitarProTabs))
+        ) && guitar_pro_tabs::recognize(&self.url).is_ok()
+        {
+            ui.label("Use the GuitarProTabs.org source to inspect this page.");
+            return if ui.button("Use GuitarProTabs.org").clicked() {
+                Command::GuitarProTabs
             } else {
                 Command::Wait
             };
@@ -799,11 +984,7 @@ impl Dialog {
             if let Some(revision) = &provider.revision {
                 ui.small(format!("Revision {revision}"));
             }
-            ui.small(if provider.recording_available == Some(true) {
-                RECORDING_WITHOUT_SYNC
-            } else {
-                RECORDING_UNKNOWN
-            });
+            ui.small(candidate.recording_status());
         }
         if let Some(version) = &report.version {
             ui.small(format!("Source version · {version}"));
@@ -916,7 +1097,7 @@ impl Dialog {
                                 ui.small(format!("Capo {}", source.capo));
                             }
                         }
-                        if info.can_arrange {
+                        if info.can_arrange && info.unresolved > 0 {
                             ui.small(format!(
                                 "{} pitches without guitar fingerings",
                                 info.unresolved
@@ -1131,6 +1312,44 @@ mod tests {
         dialog.close();
         assert!(finish_job(&mut dialog, &ctx).is_none());
         assert!(!dialog.open && dialog.candidate.is_none());
+    }
+
+    #[test]
+    fn songsterr_sidecar_requires_an_explicit_score_and_uses_shared_preview() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let metadata = dir.path().join("browser-metadata.json");
+        let score = dir.path().join("local-revision.json");
+        std::fs::write(&metadata, "<html>Blocked</html>").unwrap();
+        std::fs::write(&score, SONGSTERR_SCORE).unwrap();
+        let mut dialog = Dialog::default();
+        dialog.open_source(SourceId::Songsterr, None);
+        dialog.inspect_metadata(metadata.clone());
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        assert!(dialog.error.contains("Expected browser metadata JSON"));
+        dialog.path = Some(score.clone());
+        dialog.inspect();
+        assert!(!dialog.job.busy() && dialog.candidate.is_none());
+
+        std::fs::write(
+            &metadata,
+            include_bytes!("../../tests/fixtures/lantern-circuit-browser-metadata.json"),
+        )
+        .unwrap();
+        dialog.path = None;
+        dialog.inspect_metadata(metadata);
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        assert!(!dialog.can_inspect() && dialog.candidate.is_none());
+        dialog.path = Some(score);
+        dialog.inspect();
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        assert_eq!(
+            dialog.candidate.as_ref().unwrap().format_name(),
+            "Songsterr JSON"
+        );
+        assert_eq!(dialog.selected.len(), 6);
+        dialog.close();
+        assert!(dialog.candidate.is_none() && dialog.metadata.is_none());
     }
 
     fn finish_job(dialog: &mut Dialog, ctx: &Context) -> Option<Action> {

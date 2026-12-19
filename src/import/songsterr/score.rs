@@ -1,11 +1,9 @@
 //! Shared measure, metadata and instrument conversion.
 use std::collections::{BTreeSet, HashSet};
 
-use crate::recording::Recording;
-
 use super::{
-    BTreeMap, ImportError, MAX_MEASURES, MAX_TRACKS, MAX_VOICES, Project, Report, W, events,
-    malformed, missing_or_same, nonempty,
+    BTreeMap, ImportError, MAX_MEASURES, MAX_TRACKS, MAX_VOICES, Report, W, events, malformed,
+    missing_or_same, nonempty,
     schema::{Bar, Endings, Entry, Meta, TrackMeta},
 };
 use crate::{
@@ -22,6 +20,30 @@ pub(super) struct Sources<'a> {
     pub metadata: Metadata,
 }
 
+pub(super) fn source_identity(
+    meta: &Meta,
+    entries: &[Entry],
+) -> Result<(Option<u64>, Option<u64>), ImportError> {
+    if entries.len() > MAX_TRACKS {
+        return Err(ImportError::Limit("32 Songsterr tracks"));
+    }
+    let song = missing_or_same(
+        entries
+            .iter()
+            .map(|entry| entry.revision.song_id)
+            .chain([meta.song_id]),
+        "song IDs",
+    )?;
+    let revision = missing_or_same(
+        entries
+            .iter()
+            .map(|entry| entry.revision.revision_id)
+            .chain([meta.revision_id]),
+        "revision IDs",
+    )?;
+    Ok((song, revision))
+}
+
 impl<'a> Sources<'a> {
     pub fn new(
         meta: &'a Meta,
@@ -35,20 +57,7 @@ impl<'a> Sources<'a> {
         if entries.len() > MAX_TRACKS || meta.tracks.len() > MAX_TRACKS {
             return Err(ImportError::Limit("32 Songsterr tracks"));
         }
-        let song_id = missing_or_same(
-            entries
-                .iter()
-                .map(|entry| entry.revision.song_id)
-                .chain([meta.song_id]),
-            "song IDs",
-        )?;
-        let revision_id = missing_or_same(
-            entries
-                .iter()
-                .map(|entry| entry.revision.revision_id)
-                .chain([meta.revision_id]),
-            "revision IDs",
-        )?;
+        let (song_id, revision_id) = source_identity(meta, entries)?;
         let mut versions = BTreeSet::new();
         versions.extend(entries.iter().filter_map(|entry| entry.revision.version));
         if !versions.is_empty() {
@@ -504,23 +513,8 @@ pub(super) fn instrument(
         report.warn_at(W::Fingering, "Songsterr pitch-carrier tuning on an unfretted instrument is used to recover pitch; guitar fingerings are omitted.", || name.into());
     }
     if revision.extra.keys().any(|key| {
-        ![
-            "newLyrics",
-            "withLyrics",
-            "tuningFlat",
-            "youtubeVideoId",
-            "youtubeId",
-            "youtubeUrl",
-            "recording",
-            "recordings",
-            "offset",
-            "timings",
-            "sync",
-            "syncPoints",
-            "measureTimes",
-            "beatTimes",
-        ]
-        .contains(&key.as_str())
+        !matches!(key.as_str(), "newLyrics" | "withLyrics" | "tuningFlat")
+            && !super::recordings::is_recording_field(key)
     }) {
         report.warn_at(
             W::Metadata,
@@ -602,62 +596,5 @@ fn scale_mix(
             fallback
         }
         None => fallback,
-    }
-}
-
-pub(super) fn recordings(
-    meta: &Meta,
-    revisions: &[Entry],
-    project: &mut Project,
-    report: &mut Report,
-) {
-    // The upstream revision types have no recording schema. Accept a direct
-    // reference only when explicitly identified in locally supplied metadata.
-    let extras =
-        || std::iter::once(&meta.extra).chain(revisions.iter().map(|entry| &entry.revision.extra));
-    let reference = extras()
-        .flat_map(|extra| {
-            ["youtubeVideoId", "youtubeId", "youtubeUrl"]
-                .iter()
-                .filter_map(|key| extra.get(*key))
-        })
-        .collect::<Vec<_>>();
-    let ids = reference
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .and_then(|text| crate::recording::normalize_youtube_id(text).ok())
-        })
-        .collect::<Option<BTreeSet<_>>>();
-    if let Some(id) = ids
-        .as_ref()
-        .filter(|ids| ids.len() == 1)
-        .and_then(|ids| ids.first())
-    {
-        if let Ok(mut recording) = Recording::youtube(project.song.title.clone(), id) {
-            recording.attribution.source = project.song.attribution.source.clone();
-            project.recordings.push(recording);
-        }
-    } else if !reference.is_empty() {
-        report.warn(
-            W::Metadata,
-            "Invalid or conflicting explicit Songsterr YouTube references were omitted.",
-        );
-    }
-    if extras().flat_map(|extra| extra.keys()).any(|key| {
-        [
-            "recording",
-            "recordings",
-            "offset",
-            "timings",
-            "sync",
-            "syncPoints",
-            "measureTimes",
-            "beatTimes",
-        ]
-        .contains(&key.as_str())
-    }) {
-        report.warn(W::Metadata, "Songsterr recording or synchronization fields lack verified units and revision semantics. No alignment was imported.");
     }
 }

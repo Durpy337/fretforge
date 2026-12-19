@@ -44,7 +44,7 @@ fn registry_separates_available_files_native_open_and_planned_providers() {
             .iter()
             .filter(|s| s.availability == Availability::Available)
             .count(),
-        3
+        4
     );
     assert_eq!(SourceId::default().capability().input, Input::File);
     assert_eq!(
@@ -55,7 +55,8 @@ fn registry_separates_available_files_native_open_and_planned_providers() {
     assert!(
         SOURCES
             .iter()
-            .filter(|s| s.requires_network && s.id != SourceId::DirectMusicUrl)
+            .filter(|s| s.requires_network
+                && !matches!(s.id, SourceId::DirectMusicUrl | SourceId::GuitarProTabs))
             .all(|s| s.availability == Availability::Planned)
     );
     assert_eq!(

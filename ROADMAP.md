@@ -24,9 +24,9 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 007-B.2 | Desktop import of local Songsterr revision JSON, offline link recognition and provider access review. Live score retrieval awaits a verified authorized contract. |
 | 007-C.1 | Native catalog coordinator, normalized results, independent provider capabilities and Songsterr public metadata search. |
 | 007-C.2 | Implemented. Shared desktop search, sortable results and track inspection, source navigation, local imports and a capability-checked route to the shared import preview. |
-| 007-C.3 | Additional live catalog providers with documented, authorized contracts and independent capabilities. |
-| 007-D | Evaluate permitted alternate provider and community project sources. |
-| 008 | Authorized YouTube playback and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
+| 007-C.3 | Implemented. GuitarProTabs.org public search, exact tuning collections and selected Guitar Pro downloads. |
+| 007-D | Added the optional Songsterr local metadata handoff. Evaluate documented access for alternate providers and community project sources. |
+| 008 | Authorized YouTube playback, an optional reusable Windows browser surface, and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
 | 008-D.1 | Multi-project tabs and independent project state. |
 | 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. |
 | 008-D.3 | Modern dark and light themes, rounded controls, icon-based buttons, quick animated tooltips and submenu transitions. |
@@ -41,7 +41,7 @@ MusicXML, authorized provider adapters and native library expansion remain plann
 
 ### 007-C catalog results and desktop workflow
 
-The source registry declares catalog search, result metadata, direct file retrieval, structured score retrieval, recording metadata and external navigation independently. Songsterr supports catalog search, metadata from search and external links. Direct HTTPS file retrieval continues through its separate source.
+The source registry declares catalog search, result metadata, direct file retrieval, structured score retrieval, recording metadata and external navigation independently. Songsterr supports catalog search, metadata from search and external links. GuitarProTabs.org also supports checking and retrieving an individually selected public arrangement. Direct HTTPS file retrieval continues through its separate source.
 
 | Result field | Contents |
 | --- | --- |
@@ -53,7 +53,7 @@ The source registry declares catalog search, result metadata, direct file retrie
 
 The desktop table displays Song, Artist, Instrument, Tuning, Strings, Website, Difficulty and Import availability. Select a song to inspect its tracks. Search submission, provider-specific pagination and retry, cancellation and opening a source link are explicit actions. When an installed adapter can retrieve the selected result, the existing candidate and confirmation workflow handles track selection and project replacement. Metadata-only results offer source navigation and compatible local imports.
 
-In 007-C.3, assess additional providers against documented access terms. Test each adapter's track identity, filter behavior, links, pagination, cancellation and error handling. Enable retrieval only for sources with verified, authorized access and bounded score validation that meets the import fidelity requirements.
+007-C.3 adds the GuitarProTabs.org public web catalog adapter. The public pages expose specific tuning collections and individual file links. A future provider should document its access route, supported metadata and retrieval limits independently before enabling access. See [online import](ONLINE_IMPORT.md#guitarprotabsorg).
 
 ### Post-YouTube project tabs and desktop modernization
 

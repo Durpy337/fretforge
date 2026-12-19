@@ -1,5 +1,11 @@
 # FretForge importers
 
+## GuitarProTabs.org
+
+Catalog search and a GuitarProTabs.org URL in Import Song can lead to a selected public arrangement. Search preserves distinct file IDs and published titles, including any variant suffix. The site's GP version badges identify file formats. Exact tuning collections expose individual matching parts with low-to-high open pitches and reported capo. Other catalog rows may supply arrangement-wide instrument families. Missing part names, tunings, revisions, difficulty and instrument information remain unknown. Search fetches metadata pages only.
+
+After selection, the arrangement's public Download action provides a candidate for the existing GP3–GP8 parser, compatibility report, track selection and optional pitch-preserving guitar arrangement. Content detection takes precedence over the filename. The selected public page is saved as provenance, and the native project can be reopened offline. See [online import](ONLINE_IMPORT.md#guitarprotabsorg).
+
 The GUI-independent import entry point accepts bytes and an optional filename hint. It selects a reader from the file contents and returns a validated native project plus structured compatibility information. The local file wrapper bounds reading before parsing. The desktop picker passes successful results through the normal unsaved-changes guard. Saving uses the existing native project path and retains format 2.
 
 See [IMPORT_FIDELITY.md](IMPORT_FIDELITY.md) for the standards applied to this and future adapters. The accepted legacy headers are GP 3.00, 4.00, 4.06, 5.00 and 5.10.
@@ -167,6 +173,14 @@ cargo run --locked --example inspect_import -- --songsterr-json INPUT.json 1 1 4
 
 Choose **Import Song → Songsterr → Browse Songsterr JSON** or drop a `.json` file into Import Song. Continue to preview the song, track tunings and compatibility report. Select tracks and confirm the import to open an unsaved project in Practice. The worker handles bounded reads, conversion and cancellation. The original JSON remains unchanged.
 
+### Local browser metadata
+
+Use **Browse browser metadata** to attach decoded metadata JSON obtained through a permitted source. The dialog validates the metadata on its worker and displays its identity. Use **Browse Songsterr JSON** to select the actual score separately, then choose **Continue to preview**. If the metadata is rejected, remove it or choose a replacement. For an authorized Guitar Pro or MIDI export, choose **Use a local Guitar Pro or MIDI file**. That route preserves the export's own provenance and uses the existing file importer.
+
+The sidecar accepts the bookmarklet's decoded JSON shape with positive `songId` and `revisionId`, up to 32 unique track `partId`s, and optional `title`, `artist`, and `byLinkUrl`. Track names can fill missing score labels by part ID. Score tuning, pitches, rhythms and techniques come from the revision interpreter. A supplied link must describe the same song and, when present, revision. The importer drops transport hints and unknown fields. The sidecar is limited to 128 KiB. Metadata by itself cannot create a project or retrieve a score. [Original browser metadata fixture](tests/fixtures/lantern-circuit-browser-metadata.json).
+
+Local metadata can include `youtubeVideoId`, `youtubeId`, or `youtubeUrl` for a validated, inert YouTube reference. An optional, explicitly authored `fretforgeRecording` object can supply synchronization in the existing native model. Its version 1 fields are `songId`, `revisionId`, `video`, optional `durationMs` and `markers`. Each marker specifies a zero-based written `measure`, an optional zero-based `beat`, and `timeMs` in the recording timeline. FretForge checks the positions, duration and increasing timestamps, and imports markers only when the selected score itself confirms both IDs. The reviewed bookmarklet has no such alignment fields. Bare provider offsets or timing maps with unknown units remain diagnostics. [Recording and trust boundaries](ONLINE_IMPORT.md#local-browser-handoff).
+
 The Songsterr public catalog adapter publishes searchable song and track metadata with source links and an independent import availability field. In **Find Songs Online**, select a result to inspect its tracks, open a source page, or choose a local music file or revision JSON. Songsterr score retrieval remains unavailable. A result with an installed, capability-checked score adapter launches the same import worker and preview as other sources. Track selection, optional guitar arrangements and the unsaved-project guard apply before project replacement. Authorized direct Guitar Pro and MIDI links also use the direct-file source. [Catalog and retrieval contracts](ONLINE_IMPORT.md#catalog-search).
 
 `import::songsterr::interpret`, `Candidate::from_songsterr_json` and `Candidate::from_songsterr_file` provide explicit local entry points. The optional conversion command writes a new native project and refuses to overwrite an existing file. [Original synthetic fixture](tests/fixtures/lantern-circuit.songsterr.json).
@@ -183,4 +197,4 @@ Unsupported score labels, brush strokes, arbitrary source effects, advanced grac
 
 The parser caps inputs at 8 MiB, 48 levels, 8 KiB per JSON string and a bounded structural count before deserialization. Conversion caps include 32 tracks, 4,096 measures, 16 voices per measure, 120,000 authored beats, 100,000 source note records and 64 bend points per supported curve. Shared native validation checks score references, overlaps and timing.
 
-`Report.provider` preserves known identity, metadata, instrument and effective tuning for supplied revisions. Native display defaults stay out of normalized fields. A missing recording association stays unknown. Safe attribution and a validated YouTube ID survive native save and reopen. Offsets, multiple recording choices and sync fields with unverified semantics remain diagnostic information.
+`Report.provider` preserves known identity, metadata, instrument and effective tuning for supplied revisions. Native display defaults stay out of normalized fields. A missing recording association stays unknown. Safe attribution, a validated YouTube ID and supported explicit markers survive native save and reopen. Offsets, multiple recording choices and sync fields with unverified semantics remain diagnostic information.

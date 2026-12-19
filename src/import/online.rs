@@ -335,6 +335,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Provider(SourceId::GuitarProTabs) => f.write_str("Choose the GuitarProTabs.org source to import a public song or tab page."),
             Self::Provider(source) => write!(f, "{} links are unavailable. Download an authorized score and import it as a local music file.", source.capability().name),
             Self::Status(status) => write!(f, "The server returned HTTP {status}. Check the link and retry manually."),
             Self::Score(error) => write!(f, "The download could not be imported as a score. {error}"),
@@ -453,22 +454,39 @@ fn retrieve_catalog<R: Read>(
     if endpoint.as_str() != SONGSTERR_SEARCH {
         return Err(Error::Destination.into());
     }
+    read_catalog_page(address, cancelled, true, request)
+}
+
+pub(super) fn guitar_pro_tabs_page(
+    address: &Url,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, catalog::Error> {
+    check_guitar_pro_tabs_host(address)?;
+    read_catalog_page(address, cancelled, false, request_http)
+}
+
+fn check_guitar_pro_tabs_host(address: &Url) -> Result<(), Error> {
+    if checked_url(address.as_str())?.host_str() != Some(catalog::guitar_pro_tabs::SITE_HOST) {
+        return Err(Error::Destination);
+    }
+    Ok(())
+}
+
+fn read_catalog_page<R: Read>(
+    address: &Url,
+    cancelled: &AtomicBool,
+    allow_not_found: bool,
+    request: impl FnOnce(&Url, Duration) -> Result<ureq::http::Response<R>, Error>,
+) -> Result<Vec<u8>, catalog::Error> {
     let deadline = Instant::now() + TOTAL_TIMEOUT;
     let check = || remaining(cancelled, deadline);
     let response = request(address, check()?)?;
     check()?;
     let (parts, mut body) = response.into_parts();
     match parts.status.as_u16() {
-        200 | 404 => {}
-        429 => {
-            let retry_after_seconds = header_value(&parts.headers, header::RETRY_AFTER)
-                .ok()
-                .flatten()
-                .and_then(|value| value.parse().ok());
-            return Err(catalog::Error::RateLimited {
-                retry_after_seconds,
-            });
-        }
+        200 => {}
+        404 if allow_not_found => {}
+        429 => return Err(rate_limited(&parts.headers)),
         status => return Err(Error::Status(status).into()),
     }
     let total = response_length(&parts.headers, CATALOG_LIMIT)?;
@@ -520,38 +538,103 @@ fn retrieve_with<R: Read>(
         if status != 200 {
             return Err(Error::Status(status));
         }
-        let max = super::modern::MAX_INPUT;
-        let total = response_length(headers, max)?;
-        let bytes = read_bounded(
+        return read_score(
+            headers,
             &mut body,
-            total,
-            max,
+            SourceId::DirectMusicUrl,
+            address.origin(),
             check,
-            |received| progress(Progress::Downloading { received, total }),
-            input_limit,
-        )?;
-        let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        if text.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<') {
-            return Err(Error::Webpage);
-        }
-        let filename = header_value(headers, header::CONTENT_DISPOSITION)
-            .ok()
-            .flatten()
-            .and_then(disposition_filename);
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|time| time.as_secs());
-        progress(Progress::Parsing);
-        check()?;
-        let candidate = Candidate::from_download(&bytes, filename, address.origin(), timestamp)
-            .map_err(Error::Score);
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
-        }
-        return candidate;
+            &mut progress,
+        );
     }
     Err(Error::RedirectLimit)
+}
+
+pub(super) fn guitar_pro_tabs_score(
+    address: &Url,
+    origin: String,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Candidate, catalog::Error> {
+    check_guitar_pro_tabs_host(address)?;
+    guitar_pro_tabs_score_with(address, origin, cancelled, progress, request_http)
+}
+
+fn guitar_pro_tabs_score_with<R: Read>(
+    address: &Url,
+    origin: String,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+    request: impl FnOnce(&Url, Duration) -> Result<ureq::http::Response<R>, Error>,
+) -> Result<Candidate, catalog::Error> {
+    let deadline = Instant::now() + TOTAL_TIMEOUT;
+    let check = || remaining(cancelled, deadline);
+    let (parts, mut body) = request(address, check()?)?.into_parts();
+    check()?;
+    match parts.status.as_u16() {
+        200 => Ok(read_score(
+            &parts.headers,
+            &mut body,
+            SourceId::GuitarProTabs,
+            origin,
+            check,
+            progress,
+        )?),
+        429 => Err(rate_limited(&parts.headers)),
+        status => Err(Error::Status(status).into()),
+    }
+}
+
+fn rate_limited(headers: &HeaderMap) -> catalog::Error {
+    catalog::Error::RateLimited {
+        retry_after_seconds: header_value(headers, header::RETRY_AFTER)
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse().ok()),
+    }
+}
+
+fn read_score(
+    headers: &HeaderMap,
+    body: &mut impl Read,
+    source: SourceId,
+    origin: String,
+    check: impl Fn() -> Result<Duration, Error>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Candidate, Error> {
+    let max = super::modern::MAX_INPUT;
+    let total = response_length(headers, max)?;
+    let bytes = read_bounded(
+        body,
+        total,
+        max,
+        &check,
+        |received| progress(Progress::Downloading { received, total }),
+        input_limit,
+    )?;
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if text.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<') {
+        return Err(Error::Webpage);
+    }
+    let filename = header_value(headers, header::CONTENT_DISPOSITION)
+        .ok()
+        .flatten()
+        .and_then(disposition_filename);
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_secs());
+    progress(Progress::Parsing);
+    check()?;
+    let format = super::Format::detect(&bytes).map_err(Error::Score)?;
+    if !source.capability().formats.contains(&format) {
+        return Err(Error::Score(ImportError::UnsupportedFormat));
+    }
+    let candidate =
+        Candidate::from_download(&bytes, source, filename, origin, timestamp).map_err(Error::Score);
+    // Parsing can finish after explicit cancellation. The worker discards obsolete results.
+    check()?;
+    candidate
 }
 
 fn response_length(headers: &HeaderMap, max: usize) -> Result<Option<usize>, Error> {

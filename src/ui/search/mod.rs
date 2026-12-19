@@ -187,7 +187,7 @@ impl Preferences {
                     ui.selectable_value(&mut self.order, Order::Popularity, "Popularity");
                     ui.selectable_value(&mut self.order, Order::LatestRevision, "Latest revision");
                 })
-                .response.on_hover_text("Provider ordering for the next search. Click a table heading to sort loaded results.");
+                .response.on_hover_text("Order for providers that support this option. GuitarProTabs.org uses its published order. Click a table heading to sort loaded results.");
             name_combo(&response, "Provider order", order);
             if ui.button("Clear filters").clicked() {
                 self.clear_filters();

@@ -1,0 +1,14 @@
+{
+  "songId": 901,
+  "revisionId": 17,
+  "image": "original.fixture.901",
+  "title": "Lantern Circuit",
+  "artist": "FretForge Original Studies",
+  "artistId": 71,
+  "tracks": [
+    { "partId": 0, "instrumentId": 29, "title": "Handed-off lead", "tuning": [64, 59, 55, 50, 45, 40] },
+    { "partId": 1, "instrumentId": 30, "name": "Seven-string part", "tuning": [64, 59, 55, 50, 45, 40, 35] },
+    { "partId": 5, "instrumentId": 1024, "name": "Percussion", "isDrums": true }
+  ],
+  "byLinkUrl": "https://www.songsterr.com/a/wsa/lantern-circuit-tab-s901t1/r17"
+}

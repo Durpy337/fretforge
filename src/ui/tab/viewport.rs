@@ -115,8 +115,9 @@ impl Viewport {
         &mut self,
         ui: &mut Ui,
         display: &Display,
-        pos: Position,
+        pos: Option<Position>,
         playing: bool,
+        discontinuity: bool,
     ) -> Option<Interaction> {
         if !self.select_loop {
             self.drag_start = None;
@@ -154,7 +155,7 @@ impl Viewport {
             .filter(|layout| layout.options != options);
         let anchor = previous.map(|layout| layout.anchor_tick(self.offset));
         let visible_cursor = previous.and_then(|layout| {
-            let (_, cursor) = layout.point_at(pos.tick)?;
+            let (_, cursor) = layout.point_at(pos?.tick)?;
             let size = self.rect?.size();
             let relative = cursor.to_vec2() - self.offset;
             (display.auto_follow
@@ -224,7 +225,7 @@ impl Viewport {
         if self.rect.is_none() {
             desired = Some(Vec2::ZERO);
         }
-        if let Some(relative_y) = visible_cursor
+        if let (Some(relative_y), Some(pos)) = (visible_cursor, pos)
             && let Some((system, cursor)) = layout.point_at(pos.tick)
         {
             let offset = desired.get_or_insert(self.offset);
@@ -232,11 +233,12 @@ impl Viewport {
             offset.y =
                 (cursor.y - relative_y.clamp(0.0, staff_room)).max(layout.systems[system].top);
         }
-        if display.auto_follow
+        if let Some(pos) = pos
+            && display.auto_follow
             && !self.suspended
             && self.drag_start.is_none()
             && !manual
-            && (playing || self.reveal)
+            && (playing || self.reveal || discontinuity)
         {
             let start = desired.unwrap_or(self.offset).clamp(Vec2::ZERO, limit);
             let horizontal = display.mode == Mode::Horizontal;
@@ -251,8 +253,11 @@ impl Viewport {
                 || self.last_tick.is_some_and(|tick| {
                     pos.tick + 0.01 < tick || (goal.x - start.x).abs() > size.x
                 });
-            if horizontal && (display.smooth_horizontal_follow || jump) {
+            if horizontal && (display.smooth_horizontal_follow || jump || discontinuity) {
                 goal.x = horizontal_offset(layout, pos.tick, size.x, region);
+                desired = Some(goal);
+                self.reveal = false;
+            } else if discontinuity {
                 desired = Some(goal);
                 self.reveal = false;
             } else {
@@ -269,7 +274,7 @@ impl Viewport {
                 }
             }
         }
-        self.last_tick = Some(pos.tick);
+        self.last_tick = pos.map(|pos| pos.tick);
         if display.mode == Mode::Horizontal && layout.size.y <= height - 24.0 {
             let hovered = self.rect.is_some_and(|r| ui.rect_contains_pointer(r));
             if hovered {
@@ -373,8 +378,7 @@ impl Viewport {
             scene.paint(
                 ui,
                 &Overlay {
-                    tick: pos.tick,
-                    beat: pos.beat,
+                    position: pos,
                     hovered,
                     selected: self.selected,
                     loop_range: drag_tick

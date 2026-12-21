@@ -27,8 +27,14 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 007-C.3 | Implemented. GuitarProTabs.org public search, exact tuning collections and selected Guitar Pro downloads. |
 | 007-D | Added the optional Songsterr local metadata handoff. Evaluate documented access for alternate providers and community project sources. |
 | 008 | Authorized YouTube playback, an optional reusable Windows browser surface, and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
+| 008-A.1 | Optional Windows WebView2 child host, saved YouTube associations and official embedded playback in Sync Editor. |
+| 008-A.2 | Implemented. Shared synthesized, silent and YouTube transport source selection, bidirectional controls, confirmed recording time, and a compact resizable player with pause-on-hide and retained position. |
+| 008-B.1 | Implemented. Manual Sync Editor, repeat-aware anchors, confirmed timestamp capture, marker validation and native persistence. |
+| 008-B.2 | Implemented. Repeat-aware bidirectional timing, bounded synchronization coverage and a recording-driven tablature cursor with automatic following. |
+| 008-B.2.1 | Quick Sync defaults for new videos, preserved advanced marker projects, replacement confirmation, and search focus improvements. |
+| 008-C | Score-driven video seeking, synchronized A–B loops, progressive speed training, interruption recovery and detailed advertisement timing investigation. |
 | 008-D.1 | Multi-project tabs and independent project state. |
-| 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. |
+| 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. Move recording association and synchronization into Practice. Keep Quick Sync in a compact menu or popover and Advanced Sync in an expandable section or dedicated dialog. Retire the standalone Sync Editor sidebar entry after its workflow and keyboard access are covered in Practice. |
 | 008-D.3 | Modern dark and light themes, rounded controls, icon-based buttons, quick animated tooltips and submenu transitions. |
 | 008-D.4 | UI usability, accessibility and performance testing. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |

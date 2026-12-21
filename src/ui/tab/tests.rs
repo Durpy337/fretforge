@@ -382,39 +382,23 @@ fn follow_targets_keep_a_visible_system_still_and_leave_room_to_read_ahead() -> 
 #[test]
 fn entering_practice_resumes_follow_only_during_enabled_playback() {
     use crate::ui::preferences::Workspace;
-    use fretforge::transport::State;
     let mut practice = super::Practice::default();
     let mut display = super::Display::default();
     practice.viewport.suspended = true;
-    practice.workspace_changed(
-        Some(Workspace::Mixer),
-        Workspace::Practice,
-        State::Paused,
-        &display,
-    );
+    practice.workspace_changed(Some(Workspace::Mixer), Workspace::Practice, false, &display);
     assert!(practice.viewport.suspended);
     display.auto_follow = false;
-    practice.workspace_changed(
-        Some(Workspace::Mixer),
-        Workspace::Practice,
-        State::Playing,
-        &display,
-    );
+    practice.workspace_changed(Some(Workspace::Mixer), Workspace::Practice, true, &display);
     assert!(practice.viewport.suspended && !practice.viewport.reveal);
     display.auto_follow = true;
-    practice.workspace_changed(
-        Some(Workspace::Mixer),
-        Workspace::Practice,
-        State::Playing,
-        &display,
-    );
+    practice.workspace_changed(Some(Workspace::Mixer), Workspace::Practice, true, &display);
     assert!(!practice.viewport.suspended && practice.viewport.reveal);
     practice.viewport.suspended = true;
     practice.viewport.reveal = false;
     practice.workspace_changed(
         Some(Workspace::Practice),
         Workspace::Practice,
-        State::Playing,
+        true,
         &display,
     );
     assert!(practice.viewport.suspended && !practice.viewport.reveal);
@@ -631,7 +615,7 @@ fn measure_horizontal_tab_updates() -> TestResult {
         let start = Instant::now();
         let _ = ctx.run(input, |ctx| {
             eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                viewport.show(ui, &display, pos, true);
+                viewport.show(ui, &display, Some(pos), true, false);
             });
         });
         if i >= 60 {

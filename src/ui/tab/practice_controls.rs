@@ -353,6 +353,13 @@ impl FretForge {
         if !self.show_transport() {
             return;
         }
+        if self.session.source == crate::ui::PlaybackSource::YouTube {
+            #[cfg(all(windows, feature = "webview2"))]
+            if consume(Key::Space, Modifiers::NONE) {
+                self.video.toggle_play();
+            }
+            return;
+        }
         let playback = &mut self.session.playback;
         let now = Instant::now();
         let viewport = &mut self.practice.viewport;
@@ -402,10 +409,11 @@ impl FretForge {
     pub(in crate::ui) fn show_transport(&self) -> bool {
         use crate::ui::preferences::Workspace::*;
         self.session.document.is_some()
-            && matches!(
-                self.preferences.workspace,
-                Practice | Arrange | Composer | Mixer
-            )
+            && (self.session.source == crate::ui::PlaybackSource::YouTube
+                || matches!(
+                    self.preferences.workspace,
+                    Practice | Arrange | Composer | Mixer | SyncEditor
+                ))
     }
 
     pub(in crate::ui) fn capture_practice(&mut self) {

@@ -1,8 +1,5 @@
 use eframe::egui::{Frame, RichText, Ui};
-use fretforge::{
-    music::Track,
-    recording::{LocalAudio, RecordingSource},
-};
+use fretforge::music::Track;
 
 use super::{
     Action, FretForge,
@@ -74,41 +71,7 @@ impl FretForge {
                 });
             }
             Workspace::Mixer => self.mix_workspace(ui),
-            Workspace::SyncEditor => {
-                card(ui, |ui| {
-                    ui.strong("Recordings");
-                    if let Some(project) = self.project() {
-                        if project.recordings.is_empty() {
-                            ui.label("No associated recordings");
-                        }
-                        for recording in &project.recordings {
-                            let source = match &recording.source {
-                                RecordingSource::Youtube { video_id } => {
-                                    format!("YouTube · {video_id}")
-                                }
-                                RecordingSource::LocalAudio {
-                                    reference: LocalAudio::Embedded(name),
-                                } => format!("Embedded audio · {name}"),
-                                RecordingSource::LocalAudio {
-                                    reference: LocalAudio::External(_),
-                                } => "External audio reference".into(),
-                            };
-                            ui.label(format!(
-                                "{} · {} · {} markers",
-                                recording.title,
-                                source,
-                                recording.markers.len()
-                            ));
-                        }
-                    } else {
-                        ui.label("No project open");
-                    }
-                });
-                card(ui, |ui| {
-                    ui.strong("Synchronization");
-                    ui.label("Recording playback and marker editing are not yet implemented.");
-                });
-            }
+            Workspace::SyncEditor => self.video_workspace(ui),
             Workspace::Settings => {
                 self.settings(ui);
                 self.audio_settings(ui);

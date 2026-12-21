@@ -136,6 +136,8 @@ fn open_string_study() -> Project {
             reference: LocalAudio::Embedded("study.wav".into()),
         },
         duration: Some(Milliseconds(3500)),
+        sync_markers: Vec::new(),
+        synchronization: None,
         markers: vec![
             Marker {
                 position: MusicalPosition::Measure { measure: 0 },

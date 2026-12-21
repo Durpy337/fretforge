@@ -2,6 +2,34 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-B.2.1 — Quick Sync
+
+- Added a signed Quick Sync offset as the default for new video associations, with fine adjustment, confirmed-time alignment, and a compact Practice menu. Existing Advanced Sync projects retain their markers and mode.
+- Confirm replacement when synchronization work exists, then load the new association paused at zero offset.
+- Kept search query focus after Enter, suppressed repeated submissions from holding Enter, and returned keyboard focus to the app before disposing a focused video child.
+
+### Milestone 008-B.2
+
+- Added a bidirectional map between expanded, tempo-aware score timing and video timestamps, with partial and full coverage and terminal anchors.
+- Connected confirmed YouTube time to the Practice cursor, beat highlighting and automatic following. Out-of-range and invalid maps report their status. Structural edits flag stamped anchors for review.
+
+### Milestone 008-B.1
+
+- Added manual synchronization markers in Sync Editor, including exact written ticks, repeat occurrences, confirmed YouTube timestamps, fine adjustments, edit, jump and clear confirmation.
+- Stored repeat-aware anchors per recording in native format 2. Older imported markers remain available for review. Synchronized playback remains scheduled for 008-B.2.
+
+### Milestone 008-A.2
+
+- Defaulted the embedded player to 480 × 270 CSS pixels. Added a resizable divider with double-click reset, a compact playback mode, and locally saved dimensions.
+- Added pause-on-hide and an explicit Show player action that restores the same loaded video and position. Clarified playback-mode names and the Milestone 008-B synchronization boundary.
+- Added one shared playback source selector for synthesized, silent, and YouTube playback. The video stays docked when switching workspaces and releases before local output resumes.
+- Added bidirectional YouTube playback controls, acknowledged seek, reported speed choices, volume and mute, and a recording clock independent of the score. Recording controls work without creating synchronization markers.
+
+### Milestone 008-A.1
+
+- Added an optional native Windows WebView2 child player in Sync Editor using the official YouTube IFrame API. It opens on request and leaves offline projects and synthesis available without the runtime.
+- Added saved YouTube association controls, playback status, runtime guidance and native disposal on workspace and project changes. Video playback has its own controls and does not use score synchronization yet.
+
 ### Milestone 007-C.3
 
 - Added GuitarProTabs.org catalog search, published exact tuning collections and distinct file results alongside Songsterr. Arrangement-level instrument labels stay separate from track tuning evidence.

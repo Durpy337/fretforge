@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>FretForge YouTube Player</title>
+<style nonce="__SESSION__">
+html, body, #player { border: 0; margin: 0; width: 100%; height: 100%; background: #000; }
+iframe { display: block; }
+</style>
+<iframe id="player" title="YouTube video player" width="100%" height="100%"
+  referrerpolicy="strict-origin-when-cross-origin"
+  allow="autoplay; encrypted-media; picture-in-picture"></iframe>
+<script nonce="__SESSION__">
+"use strict";
+const session = "__SESSION__";
+const video = "__VIDEO__";
+const frame = document.getElementById("player");
+const url = new URL("https://www.youtube.com/embed/" + video);
+url.search = new URLSearchParams({
+  enablejsapi: "1", origin: location.origin, autoplay: "0", start: "__START__",
+  controls: "1", playsinline: "1", fs: "0"
+});
+frame.src = url.href;
+
+let sequence = 0;
+let handled = 0;
+let player;
+let polling;
+const send = (event) => window.chrome.webview.postMessage({ session, sequence: ++sequence, event });
+const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+
+function sample() {
+  if (!player) return;
+  const state = player.getPlayerState();
+  const position = Math.round(player.getCurrentTime() * 1000);
+  const duration = Math.round(player.getDuration() * 1000);
+  const rate = Math.round(player.getPlaybackRate() * 1000);
+  const volume = Math.round(player.getVolume());
+  if (!integer(position, 0, 604800000) || !integer(duration, 0, 604800000)
+      || !integer(rate, 100, 8000) || !integer(volume, 0, 100)) return;
+  let videoId = null;
+  try { videoId = new URL(player.getVideoUrl()).searchParams.get("v"); } catch {}
+  const rates = player.getAvailablePlaybackRates().slice(0, 24)
+    .map(value => Math.round(value * 1000)).filter(value => integer(value, 100, 8000));
+  send({ kind: "sample", video_id: videoId, handled, state: state ?? -1, position, duration, rate, rates, volume, muted: player.isMuted() });
+}
+
+window.chrome.webview.addEventListener("message", ({data}) => {
+  if (!player || !data || data.session !== session || !integer(data.id, handled + 1, 0xffffffff)
+      || !data.command) return;
+  handled = data.id;
+  const {kind, value} = data.command;
+  try {
+    switch (kind) {
+      case "play": player.playVideo(); break;
+      case "pause": player.pauseVideo(); break;
+      case "stop": player.cueVideoById({videoId: video, startSeconds: 0}); break;
+      case "seek": {
+        const duration = Math.round(player.getDuration() * 1000);
+        if (!integer(value, 0, Math.min(duration, 604800000)) || duration <= 0) throw new Error();
+        const state = player.getPlayerState();
+        if (state === -1 || state === 0 || state === 5) {
+          player.cueVideoById({videoId: video, startSeconds: value / 1000});
+        } else {
+          player.seekTo(value / 1000, true);
+        }
+        break;
+      }
+      case "rate":
+        if (!integer(value, 100, 8000) || !player.getAvailablePlaybackRates().includes(value / 1000)) throw new Error();
+        player.setPlaybackRate(value / 1000); break;
+      case "volume":
+        if (!integer(value, 0, 100)) throw new Error();
+        player.setVolume(value); break;
+      case "mute":
+        if (typeof value !== "boolean") throw new Error();
+        if (value) player.mute();
+        else player.unMute();
+        break;
+      default: throw new Error();
+    }
+    sample();
+  } catch {
+    send({kind: "rejected", id: handled});
+  }
+});
+
+window.onYouTubeIframeAPIReady = () => {
+  new YT.Player(frame, { events: {
+    onReady: (event) => {
+      player = event.target;
+      sample();
+      polling = setInterval(sample, 250);
+    },
+    onStateChange: sample,
+    onPlaybackRateChange: sample,
+    onAutoplayBlocked: () => send({kind: "autoplay_blocked", id: handled}),
+    onError: (event) => {
+      clearInterval(polling);
+      send({kind: "error", code: event.data});
+    }
+  } });
+};
+const api = document.createElement("script");
+api.src = "https://www.youtube.com/iframe_api";
+api.onerror = () => send({kind: "api_unavailable"});
+document.head.append(api);
+</script>
+</html>

@@ -125,11 +125,37 @@ impl RepeatPlan {
     }
 }
 
+/// Stable FNV-1a change detector for the written measure and repeat structure.
+/// Tempo and performance data are deliberately excluded.
+pub(crate) fn measure_structure(song: &Song) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    let mut add = |byte: u8| {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    };
+    for bar in &song.measures {
+        for byte in [
+            bar.meter.beats,
+            bar.meter.denominator,
+            u8::from(bar.repeat_start),
+            bar.repeat_end.unwrap_or(0),
+        ]
+        .into_iter()
+        .chain(bar.length_ticks.unwrap_or(0).to_le_bytes())
+        .chain(bar.ending_passes.iter().copied())
+        .chain([0])
+        {
+            add(byte);
+        }
+    }
+    hash
+}
+
 #[derive(Default)]
 pub struct PlaybackMap {
     occurrences: Vec<Occurrence>,
     passes: Vec<Vec<usize>>,
     end: f64,
+    structure: u64,
 }
 
 impl PlaybackMap {
@@ -181,6 +207,7 @@ impl PlaybackMap {
     ) -> Self {
         let mut result = Self {
             passes: vec![Vec::new(); song.measures.len()],
+            structure: measure_structure(song),
             ..Self::default()
         };
         let mut expanded_start = 0;
@@ -207,8 +234,22 @@ impl PlaybackMap {
     pub fn occurrences(&self) -> &[Occurrence] {
         &self.occurrences
     }
+
+    pub fn occurrences_for_measure(&self, measure: usize) -> &[usize] {
+        self.passes.get(measure).map_or(&[], Vec::as_slice)
+    }
     pub fn end(&self) -> f64 {
         self.end
+    }
+
+    pub fn expanded_end_tick(&self) -> Tick {
+        self.occurrences
+            .last()
+            .map_or(0, |occ| occ.expanded_start + occ.length)
+    }
+
+    pub fn structure(&self) -> u64 {
+        self.structure
     }
 
     pub fn resolve(&self, timeline: &Timeline, seconds: f64) -> (usize, f64, f64) {
@@ -218,9 +259,13 @@ impl PlaybackMap {
             .partition_point(|occ| occ.seconds <= seconds)
             .saturating_sub(1);
         self.occurrences.get(index).map_or((0, 0.0, 0.0), |occ| {
-            let local = (timeline.tick_at(occ.written_seconds + seconds - occ.seconds)
-                - occ.written_start as f64)
-                .clamp(0.0, occ.length as f64);
+            let local = if seconds == self.end {
+                occ.length as f64
+            } else {
+                (timeline.tick_at(occ.written_seconds + (seconds - occ.seconds))
+                    - occ.written_start as f64)
+                    .clamp(0.0, occ.length as f64)
+            };
             (
                 index,
                 occ.written_start as f64 + local,
@@ -289,17 +334,18 @@ impl PlaybackMap {
     }
 
     pub fn seconds_at_expanded(&self, timeline: &Timeline, tick: Tick) -> f64 {
+        self.seconds_at_fractional_tick(timeline, tick as f64)
+    }
+
+    pub fn seconds_at_fractional_tick(&self, timeline: &Timeline, tick: f64) -> f64 {
         let index = self
             .occurrences
-            .partition_point(|occ| occ.expanded_start <= tick)
+            .partition_point(|occ| occ.expanded_start as f64 <= tick)
             .saturating_sub(1);
         let Some(occ) = self.occurrences.get(index) else {
             return 0.0;
         };
-        self.at_written_tick(
-            timeline,
-            index,
-            occ.written_start + (tick - occ.expanded_start).min(occ.length),
-        )
+        let offset = (tick - occ.expanded_start as f64).clamp(0.0, occ.length as f64);
+        occ.seconds + (timeline.seconds_at(occ.written_start as f64 + offset) - occ.written_seconds)
     }
 }

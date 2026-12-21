@@ -2,7 +2,7 @@
 use eframe::egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, vec2,
 };
-use fretforge::music::Tick;
+use fretforge::{music::Tick, transport::Position};
 use uuid::Uuid;
 
 use super::{
@@ -12,8 +12,7 @@ use super::{
 };
 
 pub(super) struct Overlay {
-    pub tick: f64,
-    pub beat: u32,
+    pub position: Option<Position>,
     pub hovered: Option<Hit>,
     pub selected: Option<(Tick, Option<Uuid>)>,
     pub loop_range: Option<(Tick, Tick)>,
@@ -100,7 +99,7 @@ impl Scene<'_> {
         let layout = self.layout;
         let m = layout.metrics;
         let font = FontId::proportional(m.text_font);
-        let active = layout.measure_at(overlay.tick);
+        let active = overlay.position.map(|pos| layout.measure_at(pos.tick));
         for system in &layout.systems[layout.visible_systems(self.bounds)] {
             let staff_top = system.top + system.staff;
             let staff_bottom = staff_top + layout.staff_height;
@@ -143,10 +142,12 @@ impl Scene<'_> {
                 }
             }
             let mut beat_range = None;
-            if visible.contains(&active) {
+            if let (Some(active), Some(pos)) = (active, overlay.position)
+                && visible.contains(&active)
+            {
                 let geom = &layout.measures[active];
                 let spec = &self.score.measures[active];
-                let left_tick = spec.start + Tick::from(spec.beat_ticks) * Tick::from(overlay.beat);
+                let left_tick = spec.start + Tick::from(spec.beat_ticks) * Tick::from(pos.beat);
                 let right_tick = (left_tick + Tick::from(spec.beat_ticks)).min(spec.end);
                 let left = if left_tick == spec.start {
                     geom.x
@@ -255,7 +256,7 @@ impl Scene<'_> {
                 }
             }
         }
-        if let Some((index, p)) = layout.point_at(overlay.tick) {
+        if let Some((index, p)) = overlay.position.and_then(|pos| layout.point_at(pos.tick)) {
             let system = &layout.systems[index];
             let left = if layout.options.mode == super::layout::Mode::Horizontal {
                 self.bounds.left() + layout.gutter

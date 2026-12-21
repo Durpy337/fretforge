@@ -108,6 +108,12 @@ impl AudioPanel {
         }
     }
 
+    pub(super) fn release_preview(&mut self) {
+        self.preview = Audition::default();
+        self.preview_armed = false;
+        self.preview_settings = None;
+    }
+
     fn audition(&mut self, draft: &Settings) {
         let mut settings = draft.clone();
         settings.silent = false;
@@ -152,6 +158,7 @@ impl AudioPanel {
 
 impl FretForge {
     pub(super) fn audio_settings(&mut self, ui: &mut Ui) {
+        let can_audition = self.session.source != super::PlaybackSource::YouTube;
         let panel = &mut self.audio_panel;
         if panel.draft.is_none() {
             panel.draft = Some(self.preferences.audio.clone());
@@ -413,7 +420,13 @@ impl FretForge {
                         }
                     }
                 });
-            if ui.button("Audition Instrument").clicked() {
+            if ui
+                .add_enabled(can_audition, egui::Button::new("Audition Instrument"))
+                .on_disabled_hover_text(
+                    "Choose Synthesized playback or Silent practice to audition an instrument.",
+                )
+                .clicked()
+            {
                 panel.audition(&draft);
             }
             if ui.button("Stop Audition").clicked() {

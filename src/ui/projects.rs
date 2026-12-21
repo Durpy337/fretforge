@@ -448,6 +448,8 @@ impl FretForge {
     }
 
     fn set_document(&mut self, document: Option<Document>) {
+        self.video.reset();
+        self.session.source = super::PlaybackSource::score(self.preferences.audio.silent);
         self.last_import_report = None;
         self.show_import_report = false;
         self.capture_practice();

@@ -8,6 +8,7 @@ use eframe::egui;
 mod ui;
 
 fn main() -> eframe::Result {
+    ui::identify_process();
     eframe::run_native(
         "FretForge",
         eframe::NativeOptions {

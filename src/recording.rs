@@ -1,4 +1,9 @@
 //! Recording references and synchronization data. This module performs no media I/O.
+pub mod clock;
+pub mod mapping;
+pub mod quick;
+pub mod sync;
+
 use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +42,12 @@ pub struct Recording {
     pub duration: Option<Milliseconds>,
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Repeat-aware anchors confirmed in the editor. Legacy markers stay available for review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync_markers: Vec<sync::SyncMarker>,
+    /// Absent in older projects. Their original marker workflow remains selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synchronization: Option<quick::SyncSettings>,
     #[serde(default)]
     pub attribution: Attribution,
 }
@@ -126,8 +137,20 @@ impl Recording {
             },
             duration: None,
             markers: Vec::new(),
+            sync_markers: Vec::new(),
+            synchronization: Some(quick::SyncSettings::quick_default()),
             attribution: Attribution::default(),
         })
+    }
+
+    pub fn sync_settings(&self) -> quick::SyncSettings {
+        self.synchronization.unwrap_or_default()
+    }
+
+    pub fn has_sync_work(&self) -> bool {
+        !self.markers.is_empty()
+            || !self.sync_markers.is_empty()
+            || self.sync_settings().quick != quick::QuickSync::default()
     }
 
     pub(crate) fn validate(
@@ -141,6 +164,10 @@ impl Recording {
         require(self.duration.is_none_or(|duration| duration.0 > 0), || {
             "Recording duration must be positive.".into()
         })?;
+        require(
+            self.sync_settings().quick.offset_ms.unsigned_abs() <= quick::MAX_OFFSET_MS as u64,
+            || "Quick Sync offset exceeds seven days.".into(),
+        )?;
         match &self.source {
             RecordingSource::Youtube { video_id } => require(is_video_id(video_id), || {
                 "Invalid stored YouTube video ID.".into()

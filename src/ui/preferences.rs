@@ -122,5 +122,6 @@ pub struct Preferences {
     pub tablature: super::tab::Display,
     pub audio: fretforge::audio::device::Settings,
     pub search: super::search::Preferences,
+    pub(super) video_dock: super::video::DockPreferences,
     pub personal: std::collections::BTreeMap<uuid::Uuid, super::tab::practice_controls::Personal>,
 }

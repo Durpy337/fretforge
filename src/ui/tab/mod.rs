@@ -83,6 +83,12 @@ impl FretForge {
     pub(super) fn practice(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
         ui.spacing_mut().slider_width = 70.0;
+        let now = Instant::now();
+        let recording_active = self.session.source == super::PlaybackSource::YouTube;
+        if recording_active && !self.practice.focus() {
+            self.quick_practice_controls(ui, now);
+        }
+        let recording = recording_active.then(|| self.recording_projection(now));
         let Some(document) = &mut self.session.document else {
             ui.heading("Practice");
             ui.label("Open a song to view its tablature and try silent playback.");
@@ -126,34 +132,6 @@ impl FretForge {
             {
                 viewer.focus = !viewer.focus;
                 viewer.selecting_loop = false;
-            }
-            if viewer.focus {
-                return;
-            }
-            let mut silent = playback.prefers_silent();
-            egui::ComboBox::from_label("Playback mode")
-                .selected_text(if playback.synthesized() {
-                    "Synthesized playback"
-                } else {
-                    "Silent preview"
-                })
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_value(&mut silent, false, "Synthesized playback")
-                        .clicked()
-                    {
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_value(&mut silent, true, "Silent preview")
-                        .clicked()
-                    {
-                        ui.close();
-                    }
-                });
-            if silent != playback.prefers_silent() {
-                self.preferences.audio.silent = silent;
-                playback.use_silent(silent, Instant::now());
             }
         });
         if !viewer.focus {
@@ -238,6 +216,9 @@ impl FretForge {
         }
         ui.separator();
 
+        if let Some(recording) = &recording {
+            recording.show(ui);
+        }
         if playback.pending_setup() {
             ui.label("Preparing synthesized playback…");
         }
@@ -247,8 +228,9 @@ impl FretForge {
         if let Some(error) = playback.repeat_error() {
             ui.label(error);
         }
-        let now = Instant::now();
-        let pos = playback.position(now);
+        let pos = (!recording_active)
+            .then(|| playback.position(now))
+            .flatten();
         if !viewer.focus {
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_label("Layout")
@@ -292,7 +274,8 @@ impl FretForge {
                     viewer.viewport.reveal = true;
                 }
             });
-
+        }
+        if !viewer.focus && !recording_active {
             let controls_height = (ui.available_height() * 0.48).clamp(85.0, 300.0);
             egui::ScrollArea::vertical()
                 .id_salt("practice_settings")
@@ -354,7 +337,17 @@ impl FretForge {
                 });
         }
 
-        if let (Some(track), Some(pos)) = (song.tracks.get(viewer.track), playback.position(now)) {
+        let (cursor, playing, discontinuity) = recording.as_ref().map_or_else(
+            || {
+                (
+                    playback.position(now),
+                    playback.state() == State::Playing,
+                    false,
+                )
+            },
+            |video| (video.position, video.playing, video.jump),
+        );
+        if let Some(track) = song.tracks.get(viewer.track) {
             let active = tuning::selected(
                 &document.project.arrangements,
                 &personal.arrangements,
@@ -383,24 +376,25 @@ impl FretForge {
                         ui.label("Pitch and rhythm");
                     }
                 }
-                let range = playback
-                    .enabled
+                let range = (playback.enabled && !recording_active)
                     .then(|| playback.bounds.0.zip(playback.bounds.1))
                     .flatten();
                 viewer.viewport.loop_range = range;
-                viewer.viewport.select_loop = viewer.selecting_loop;
+                viewer.viewport.select_loop = viewer.selecting_loop && !recording_active;
                 if let Some(action) =
                     viewer
                         .viewport
-                        .show(ui, display, pos, playback.state() == State::Playing)
+                        .show(ui, display, cursor, playing, discontinuity)
                 {
                     match action {
                         viewport::Interaction::Seek(selection) => {
                             viewer.viewport.selected = Some(selection);
-                            playback.seek(selection.0, now);
-                            viewer
-                                .viewport
-                                .resume_on_navigation(display.auto_follow, true);
+                            if !recording_active {
+                                playback.seek(selection.0, now);
+                                viewer
+                                    .viewport
+                                    .resume_on_navigation(display.auto_follow, true);
+                            }
                         }
                         viewport::Interaction::Boundary(tick) => {
                             let bounds = match playback.bounds {
@@ -429,7 +423,7 @@ impl FretForge {
         } else {
             ui.label("This project has no instrument tracks.");
         }
-        if playback.state() == State::Playing {
+        if playing {
             ui.ctx().request_repaint();
         }
         if viewer.guide {
@@ -523,7 +517,7 @@ fn finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 }
 
 impl FretForge {
-    pub(super) fn shared_controls(&mut self, ui: &mut Ui) {
+    pub(super) fn score_controls(&mut self, ui: &mut Ui) {
         let now = Instant::now();
         if practice_controls::controls(
             ui,
@@ -547,14 +541,14 @@ impl Practice {
         &mut self,
         previous: Option<Workspace>,
         current: Workspace,
-        state: State,
+        following: bool,
         display: &Display,
     ) {
         if current == Workspace::Practice
             && previous.is_some_and(|from| from != Workspace::Practice)
         {
             self.viewport
-                .resume_on_navigation(display.auto_follow, state == State::Playing);
+                .resume_on_navigation(display.auto_follow, following);
         }
     }
     fn show_guide(&mut self, context: &egui::Context) {

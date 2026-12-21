@@ -196,3 +196,36 @@ fn search_open_and_close_leave_project_and_transport_intact() {
     assert_eq!(app.session.playback.position(now).unwrap().tick, position);
     assert_eq!(app.session.playback.bounds, (Some(480), Some(960)));
 }
+
+#[test]
+fn enter_keeps_catalog_query_focused_for_the_next_typing_pass() {
+    let ctx = Context::default();
+    let mut search = Search::with_coordinator(Coordinator::with_providers([]));
+    let mut prefs = Preferences::default();
+    search.open();
+    let mut draw = |events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                search.show(ctx, &mut prefs);
+            },
+        );
+    };
+    draw(vec![]);
+    draw(vec![egui::Event::Text("clean".into())]);
+    let focus = ctx.memory(|memory| memory.focused());
+    assert!(focus.is_some());
+    draw(vec![egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert_eq!(ctx.memory(|memory| memory.focused()), focus);
+    draw(vec![egui::Event::Text(" tone".into())]);
+    assert_eq!(search.pattern, "clean tone");
+}

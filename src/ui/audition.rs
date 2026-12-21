@@ -42,6 +42,7 @@ pub(super) struct Audition {
     pub training_target: u16,
     pub countdown: Option<u16>,
     played: bool,
+    parked: bool,
 }
 
 struct Prepared {
@@ -76,6 +77,9 @@ impl Audition {
         self.pending.clear();
         self.job = None;
         self.status.clear();
+        if self.parked {
+            return;
+        }
         let Some(song) = song else {
             return;
         };
@@ -94,6 +98,7 @@ impl Audition {
     }
 
     pub fn set_song(&mut self, song: Option<&Song>, settings: Settings) {
+        self.parked = false;
         self.output = None;
         self.job = None;
         self.pending.clear();
@@ -119,9 +124,6 @@ impl Audition {
     }
     pub fn synthesized(&self) -> bool {
         !self.settings.silent && self.output.is_some()
-    }
-    pub fn prefers_silent(&self) -> bool {
-        self.settings.silent
     }
     pub fn state(&self) -> State {
         self.transport.state()
@@ -254,6 +256,13 @@ impl Audition {
         })
     }
 
+    pub(super) fn sync_order(&self) -> Option<&fretforge::audio::repeats::PlaybackMap> {
+        self.transport
+            .repeat_error()
+            .is_none()
+            .then(|| self.transport.order())
+    }
+
     pub fn occurrence(&self, now: Instant) -> (usize, f64) {
         let (pass, _, tick) = self.transport.expanded_position(now);
         (pass, tick)
@@ -288,6 +297,9 @@ impl Audition {
     }
 
     pub fn play(&mut self, now: Instant) {
+        if self.parked {
+            return;
+        }
         self.update(now);
         if self.state() == State::Playing {
             return;
@@ -318,6 +330,21 @@ impl Audition {
             }
         }
         self.played = true;
+    }
+
+    pub(super) fn park(&mut self, now: Instant) {
+        self.pause(now);
+        self.cancel_training();
+        self.transport.set_external(false, now);
+        self.parked = true;
+        self.output = None;
+        self.job = None;
+        self.pending.clear();
+    }
+
+    pub(super) fn resume_local(&mut self, song: Option<&Song>, settings: Settings) {
+        self.parked = false;
+        self.reconfigure(settings, song);
     }
 
     pub fn pause(&mut self, now: Instant) {

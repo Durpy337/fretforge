@@ -467,6 +467,7 @@ impl Search {
             .and_then(|response| response.inner)
             .flatten();
         if result.is_some() || !open {
+            ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("catalog_query")));
             self.close();
         }
         result
@@ -479,6 +480,8 @@ impl Search {
             let edit = ui
                 .add(
                     TextEdit::singleline(&mut self.pattern)
+                        .id(egui::Id::new("catalog_query"))
+                        .return_key(None)
                         .char_limit(250)
                         .desired_width((ui.available_width() - 158.0).clamp(120.0, 490.0))
                         .hint_text("Search song titles or artists"),
@@ -487,8 +490,26 @@ impl Search {
             if std::mem::take(&mut self.focus_query) {
                 edit.request_focus();
             }
-            submit = edit.lost_focus()
-                && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+            submit = edit.has_focus()
+                && ui.input_mut(|input| {
+                    let mut pressed = false;
+                    input.events.retain(|event| {
+                        if let egui::Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            repeat,
+                            modifiers,
+                            ..
+                        } = event
+                            && modifiers.matches_exact(Modifiers::NONE)
+                        {
+                            pressed |= !repeat;
+                            return false;
+                        }
+                        true
+                    });
+                    pressed
+                });
             submit |= ui
                 .button("Search")
                 .on_hover_text("Search the selected website. An empty query lists popular songs.")

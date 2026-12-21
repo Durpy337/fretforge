@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    audio::repeats::PlaybackMap,
     music::{
         Attribution, EventKind, Fingering, InstrumentPreset, Song, Track, Tuning, ValidationError,
         require, validate_lanes,
     },
-    recording::{LocalAudio, Recording, RecordingSource},
+    recording::{LocalAudio, Recording, RecordingSource, sync::SyncScore},
+    transport::Timeline,
 };
 
 pub use archive::{FORMAT_VERSION, ProjectError};
@@ -127,9 +129,25 @@ impl Project {
             validate_lanes(&mut strings, "arrangement string")?;
         }
 
+        let order = self
+            .recordings
+            .iter()
+            .any(|recording| !recording.sync_markers.is_empty())
+            .then(|| PlaybackMap::expanded(&self.song, &Timeline::new(&self.song)))
+            .transpose()
+            .map_err(|error| {
+                ValidationError(format!("Cannot resolve recording sync markers: {error}"))
+            })?;
         for recording in &self.recordings {
             index.add_id(recording.id)?;
             recording.validate(&self.song, &index)?;
+            if let Some(order) = &order {
+                SyncScore::new(&self.song, order)
+                    .validate_markers(&recording.sync_markers, recording.duration)?;
+                for marker in &recording.sync_markers {
+                    index.add_id(marker.id)?;
+                }
+            }
             if let RecordingSource::LocalAudio {
                 reference: LocalAudio::Embedded(name),
             } = &recording.source

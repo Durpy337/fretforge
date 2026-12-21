@@ -3,11 +3,13 @@ mod audition;
 mod browser;
 mod import_dialog;
 mod new_song;
+mod playback;
 mod preferences;
 mod projects;
 mod search;
 mod tab;
 mod theme;
+mod video;
 mod workspaces;
 
 use eframe::egui::{self, Align, Button, Frame, Layout, RichText, Stroke, Ui, pos2, vec2};
@@ -18,6 +20,8 @@ use std::path::PathBuf;
 
 use preferences::{Preferences, Workspace};
 
+pub(crate) use video::identify_process;
+
 const PREFERENCES_KEY: &str = "preferences_v1";
 
 /// Session data belongs to the app so changing workspaces cannot reset the transport.
@@ -25,7 +29,34 @@ const PREFERENCES_KEY: &str = "preferences_v1";
 struct Session {
     document: Option<Document>,
     playback: audition::Audition,
+    source: PlaybackSource,
     generation: u64,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PlaybackSource {
+    #[default]
+    Synthesized,
+    Silent,
+    YouTube,
+}
+
+impl PlaybackSource {
+    fn score(silent: bool) -> Self {
+        if silent {
+            Self::Silent
+        } else {
+            Self::Synthesized
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Synthesized => "Synthesized playback",
+            Self::Silent => "Silent practice",
+            Self::YouTube => "YouTube recording",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,6 +75,7 @@ pub struct FretForge {
     open_recent: Option<PathBuf>,
     open_demo: bool,
     practice: tab::Practice,
+    video: video::Panel,
     allow_close: bool,
     audio_panel: audio_ui::AudioPanel,
     last_workspace: Option<Workspace>,
@@ -137,6 +169,7 @@ impl FretForge {
 
 impl eframe::App for FretForge {
     fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
+        self.video.begin_frame();
         self.session.playback.update(std::time::Instant::now());
         self.window_close(context);
         if !self.practice.focus() {
@@ -216,10 +249,17 @@ impl eframe::App for FretForge {
                 self.shared_controls(ui);
             });
         }
+        if self.session.source == PlaybackSource::YouTube
+            && self.video.wants_video()
+            && !self.video.is_hidden()
+        {
+            self.video.dock(context, &mut self.preferences.video_dock);
+        }
         self.practice.workspace_changed(
             self.last_workspace,
             self.preferences.workspace,
-            self.session.playback.state(),
+            self.session.source == PlaybackSource::YouTube
+                || self.session.playback.state() == State::Playing,
             &self.preferences.tablature,
         );
         self.last_workspace = Some(self.preferences.workspace);
@@ -263,6 +303,19 @@ impl eframe::App for FretForge {
         self.audio_panel.update(context, self.preferences.workspace);
         self.practice_shortcuts(context);
         self.handle_projects(context, frame);
+        let video_visible = self.session.source == PlaybackSource::YouTube
+            && !self.allow_close
+            && self.session.document.is_some()
+            && !self.import_dialog.is_open()
+            && !self.catalog_search.is_open()
+            && self.new_song.is_none()
+            && self.pending.is_none()
+            && self.pending_midi_export.is_none()
+            && !self.show_import_report
+            && !context.input(|input| {
+                input.viewport().minimized.unwrap_or(false) || input.viewport().close_requested()
+            });
+        self.video.update_host(context, frame, video_visible);
         if self.show_import_report
             && !self.import_dialog.is_open()
             && self.pending.is_none()
@@ -279,6 +332,10 @@ impl eframe::App for FretForge {
                     ui.label(report);
                 });
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.video.close();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

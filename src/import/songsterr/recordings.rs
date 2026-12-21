@@ -112,6 +112,8 @@ pub(super) fn apply(
         Some(ids) if ids.len() == 1 => {
             let id = ids.first().expect("one recording ID");
             if let Ok(mut recording) = Recording::youtube(project.song.title.clone(), id) {
+                // Imported references keep the explicit-marker workflow and stay inert until aligned.
+                recording.synchronization = None;
                 recording.attribution.source = project.song.attribution.source.clone();
                 if let Some(authored) = authored {
                     recording.duration = authored.duration_ms.map(Milliseconds);

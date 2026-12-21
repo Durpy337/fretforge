@@ -8,7 +8,7 @@ Milestone 004 adds synthesized multitrack playback and retains a selectable sile
 2. `audio::sequence::Sequence` compiles score events into scheduled attacks and releases. It resolves ties, articulation timing, concurrent voices and tracks, and indexes active notes for seeking. Note-offs sort before note-ons at the same position.
 3. `audio::synth::Renderer` owns one RustySynth instance per track. Each instance shares the immutable bank. Per-track gain, stereo balance, mute, and solo are applied after synthesis. Six-millisecond gain smoothing handles mixer changes. The master output uses a soft knee above 0.8 and remains within the output range.
 4. `audio::device` selects the CPAL device and builds the stream. On Windows this uses the default WASAPI backend. It supports PCM float and signed or unsigned integer formats, mono downmix, stereo, and front left/right mapping with surplus channels silent.
-5. `transport::Transport` and the session controller share one playback position across workspaces. In synthesized mode the device callback publishes sample-derived positions. Silent mode uses a monotonic elapsed-time anchor with the same repeat and tempo rules.
+5. The project session owns one selected playback source across workspaces. Synthesized playback uses `transport::Transport` and sample-derived positions published by the device callback. Silent practice uses the same score transport and repeat and tempo rules with a monotonic elapsed-time anchor. YouTube playback uses its independent [recording clock](VIDEO_ENGINE.md#shared-controls-and-recording-clock).
 
 ## Threads and ownership
 
@@ -120,6 +120,10 @@ Score compilation keeps note gate, pedal-extended release and expanded onset ind
 The default is ±2 semitones and the renderer clips to its existing ±48-semitone range. Sustain extends the scheduled sounding gate without modifying the written note or exported MIDI gate. Program changes and other unsupported native controllers are retained for export. Native synthesized voices keep their instrument throughout a live mixer preset change. The eight-frame grace path, SoundFont selection and sample clock remain in use.
 
 The encoded MIDI PCM test measures the recorded low F-sharp at 46.25 Hz, then an authored +600-cent bend at 65.41 Hz. At both 100% and 200% playback the bent output matches the expected spectral peak and remains present after the written gate while the pedal is down. One release run compiled the note plan in 5–53 µs and generated 24,000 frames in 0.60–0.75 ms at 48 kHz. The worst observed callback was 45.3 µs with 120-, 240- and 400-frame blocks. These are offline measurements on the development machine. Human listening is separate.
+
+## Source switching
+
+Selecting a recording pauses the local score transport and releases the device output, including pending output setup and instrument audition. Its position is retained. Returning to synthesized or silent playback disposes of the video before preparing paused local output. Video and browser messages stay on the desktop thread and do not enter the real-time audio callback. The recording clock is projected through the validated marker map for the same tablature paint and follow logic. The existing score tempo and repeat map provide coordinates. The projection leaves local audio at its parked position. Video error, buffering and completion do not start local playback. [Timing and coverage](VIDEO_ENGINE.md#bidirectional-timing-and-coverage).
 
 ## Practice arrangement playback
 

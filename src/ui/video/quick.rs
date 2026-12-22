@@ -22,10 +22,8 @@ pub(super) fn alignment_label(source: OffsetSource) -> &'static str {
 }
 
 fn set_offset(sync: &mut QuickSync, offset_ms: i64, source: OffsetSource) {
-    *sync = QuickSync {
-        offset_ms: offset_ms.clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS),
-        source,
-    };
+    sync.offset_ms = offset_ms.clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS);
+    sync.source = source;
 }
 
 fn controls(ui: &mut Ui, sync: &mut QuickSync, capture: Option<Milliseconds>) {
@@ -33,7 +31,11 @@ fn controls(ui: &mut Ui, sync: &mut QuickSync, capture: Option<Milliseconds>) {
     ui.horizontal_wrapped(|ui| {
         let mut seconds = sync.offset_ms as f64 / 1000.0;
         let limit = (seconds.abs() / 10.0).ceil().max(1.0) * 10.0;
-        let label = ui.label("Recording offset");
+        let label = ui.label(if sync.drift.is_some() {
+            "First alignment offset"
+        } else {
+            "Recording offset"
+        });
         if ui
             .add(Slider::new(&mut seconds, -limit..=limit).show_value(false))
             .labelled_by(label.id)
@@ -78,11 +80,11 @@ fn controls(ui: &mut Ui, sync: &mut QuickSync, capture: Option<Milliseconds>) {
             }
         }
         if ui.button("Reset to zero").clicked() {
-            *sync = QuickSync::default();
+            set_offset(sync, 0, OffsetSource::Assumed);
         }
         if ui
-            .add_enabled(capture.is_some(), Button::new("Set song start here"))
-            .on_disabled_hover_text("Load the recording and wait for a confirmed video time.")
+            .add_enabled(capture.is_some() && sync.drift.is_none(), Button::new("Set song start here"))
+            .on_disabled_hover_text("With timing correction active, capture alignment points in Sync Editor. Otherwise load the recording and wait for a confirmed time.")
             .clicked()
             && let Some(time) = capture
         {
@@ -99,9 +101,26 @@ impl Panel {
         timeline: &Timeline,
         recording: &mut Recording,
         now: Instant,
+        generation: u64,
     ) -> super::editor::Action {
         let old = recording.sync_settings();
         let mut settings = old;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Authored score (100%) {}",
+                super::editor::time_label(Milliseconds(
+                    (score.order().end() * 1000.0).round() as u64
+                ),)
+            ));
+            let duration = self.live_duration(recording, now).or(recording.duration);
+            ui.label(duration.map_or_else(
+                || "Recording duration unknown".to_owned(),
+                |time| format!("Recording {}", super::editor::time_label(time)),
+            ));
+        });
+        if score.order().unresolved_navigation() {
+            ui.small("Score duration excludes unsupported navigation instructions.");
+        }
         egui::ComboBox::from_label("Synchronization mode")
             .selected_text(match settings.mode {
                 SyncMode::Quick => "Quick Sync",
@@ -121,7 +140,7 @@ impl Panel {
                 }
             });
         let mut action = if settings.mode == SyncMode::Advanced {
-            self.edit_markers(ui, score, recording, now)
+            self.edit_markers(ui, score, timeline, recording, now, generation)
         } else {
             let capture = self.confirmed_time(recording, now);
             controls(ui, &mut settings.quick, capture);
@@ -133,7 +152,7 @@ impl Panel {
                     .and_then(|position| score.resolve(position).ok());
                 if ui
                     .add_enabled(
-                        position.is_some() && capture.is_some(),
+                        position.is_some() && capture.is_some() && settings.quick.drift.is_none(),
                         Button::new("Align selected score position"),
                     )
                     .on_disabled_hover_text(
@@ -154,6 +173,9 @@ impl Panel {
                     );
                 }
             });
+            ui.collapsing("Correct gradual drift", |ui| {
+                self.drift_controls(ui, score, timeline, &mut settings.quick, capture);
+            });
             super::editor::Action::default()
         };
         if settings != old {
@@ -161,6 +183,85 @@ impl Panel {
             action.changed = true;
         }
         action
+    }
+
+    fn drift_controls(
+        &mut self,
+        ui: &mut Ui,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        quick: &mut QuickSync,
+        capture: Option<Milliseconds>,
+    ) {
+        ui.small("Capture two confirmed video times at distinct playback positions. Use points far apart for a more reliable correction.");
+        ui.push_id("quick_drift_position", |ui| {
+            self.editor.position_fields(ui, score)
+        });
+        let selected = self
+            .editor
+            .selected_position(score)
+            .filter(|&position| score.resolve(position).is_ok());
+        let capture = selected.zip(capture);
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(capture.is_some(), Button::new("Set first alignment point")).clicked() {
+                self.editor.first_alignment = capture;
+                self.editor.alignment_error = None;
+            }
+            if ui.add_enabled(
+                self.editor.first_alignment.is_some() && capture.is_some(),
+                Button::new("Set second alignment point"),
+            ).clicked()
+                && let (Some(first), Some(second)) = (self.editor.first_alignment, capture)
+            {
+                match QuickSync::from_alignment_points(score, timeline, first, second) {
+                    Some(corrected) => {
+                        *quick = corrected;
+                        self.editor.first_alignment = None;
+                        self.editor.alignment_error = None;
+                    }
+                    None => self.editor.alignment_error = Some(
+                        "Choose a later expanded score position and a later confirmed video time.",
+                    ),
+                }
+            }
+            if ui.add_enabled(
+                quick.drift.is_some() || self.editor.first_alignment.is_some(),
+                Button::new("Reset drift correction"),
+            ).clicked() {
+                if let Some((origin, _)) = quick.transform(score, timeline) {
+                    let source = quick.source;
+                    set_offset(quick, origin.round() as i64, source);
+                }
+                quick.drift = None;
+                self.editor.first_alignment = None;
+                self.editor.alignment_error = None;
+            }
+        });
+        if let Some((position, time)) = self.editor.first_alignment {
+            ui.small(format!(
+                "First point · Measure {} · Occurrence {} · Video {}",
+                position.measure + 1,
+                position.occurrence + 1,
+                super::editor::time_label(time)
+            ));
+        }
+        if let Some(drift) = quick.drift {
+            if let Some((origin, scale)) = quick.transform(score, timeline) {
+                ui.small(format!(
+                    "Recording time scale {:.6}× ({:+.3}%) · Start offset {:+.3} s · Second point offset {:+.3} s",
+                    scale, (scale - 1.0) * 100.0, origin / 1000.0,
+                    (quick.offset_ms + drift.offset_delta_ms) as f64 / 1000.0,
+                ));
+            } else {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Score timing changed. Recapture both points or reset the correction.",
+                );
+            }
+        }
+        if let Some(error) = self.editor.alignment_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
     }
 
     pub(super) fn quick_menu(
@@ -214,6 +315,7 @@ mod tests {
             let initial = QuickSync {
                 offset_ms,
                 source: OffsetSource::Manual,
+                ..QuickSync::default()
             };
             let mut sync = initial;
             let context = egui::Context::default();

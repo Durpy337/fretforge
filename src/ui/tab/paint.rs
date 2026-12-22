@@ -11,10 +11,12 @@ use super::{
     symbols::{Mark, Symbol, paint_mark},
 };
 
-pub(super) struct Overlay {
+pub(super) struct Overlay<'a> {
     pub position: Option<Position>,
     pub hovered: Option<Hit>,
     pub selected: Option<(Tick, Option<Uuid>)>,
+    pub sync_selection: Option<Tick>,
+    pub anchors: &'a [(usize, Tick)],
     pub loop_range: Option<(Tick, Tick)>,
     pub cursor: Color32,
     pub thickness: f32,
@@ -89,11 +91,32 @@ impl Palette {
 }
 
 impl Scene<'_> {
+    pub(super) fn recording_line(&self, tick: f64) -> Option<[Pos2; 2]> {
+        let (_, p) = self.layout.point_at(tick)?;
+        let left = self.bounds.left()
+            + if self.layout.options.mode == super::layout::Mode::Horizontal {
+                self.layout.gutter
+            } else {
+                0.0
+            };
+        let margin = self.layout.metrics.unit * 6.0;
+        (p.x >= left
+            && p.x <= self.bounds.right()
+            && p.y + self.layout.staff_height + margin >= self.bounds.top()
+            && p.y - margin <= self.bounds.bottom())
+        .then(|| {
+            [
+                self.at(p.x, p.y - margin),
+                self.at(p.x, p.y + self.layout.staff_height + margin),
+            ]
+        })
+    }
+
     fn at(&self, x: f32, y: f32) -> Pos2 {
         self.origin + vec2(x, y)
     }
 
-    pub fn paint(&self, ui: &Ui, overlay: &Overlay) {
+    pub fn paint(&self, ui: &Ui, overlay: &Overlay) -> Option<Pos2> {
         let painter = ui.painter();
         let palette = Palette::new(ui, overlay);
         let layout = self.layout;
@@ -123,7 +146,7 @@ impl Scene<'_> {
                             } else if tick == spec.end {
                                 geom.x + geom.width
                             } else {
-                                geom.x_at(tick as f64, spec.end, 6.0 * m.unit)
+                                geom.x_at(tick as f64, spec.start, spec.end, 6.0 * m.unit)
                             }
                         };
                         let color = if ui.visuals().dark_mode {
@@ -152,12 +175,12 @@ impl Scene<'_> {
                 let left = if left_tick == spec.start {
                     geom.x
                 } else {
-                    geom.x_at(left_tick as f64, spec.end, 6.0 * m.unit)
+                    geom.x_at(left_tick as f64, spec.start, spec.end, 6.0 * m.unit)
                 };
                 let right = if right_tick == spec.end {
                     geom.x + geom.width
                 } else {
-                    geom.x_at(right_tick as f64, spec.end, 6.0 * m.unit)
+                    geom.x_at(right_tick as f64, spec.start, spec.end, 6.0 * m.unit)
                 };
                 beat_range = Some(left..right);
                 if overlay.highlight_measure {
@@ -231,6 +254,32 @@ impl Scene<'_> {
                     index,
                     beat_range.as_ref(),
                 );
+                let start = layout.starts[index];
+                let end = layout.starts[index + 1];
+                let anchors = &overlay.anchors[overlay
+                    .anchors
+                    .partition_point(|&(measure, _)| measure < index)..];
+                for &(_, tick) in anchors.iter().take_while(|&&(measure, _)| measure == index) {
+                    let geom = &layout.measures[index];
+                    let x = geom.x_at(tick as f64, start, end, 6.0 * m.unit);
+                    if x >= left && x <= right {
+                        let p = self.at(x, staff_top - 3.0 * m.unit);
+                        let amber = if ui.visuals().dark_mode {
+                            Color32::from_rgb(245, 188, 91)
+                        } else {
+                            Color32::from_rgb(139, 78, 12)
+                        };
+                        painter.add(Shape::convex_polygon(
+                            vec![
+                                p,
+                                p + vec2(-4.0, -7.0) * m.unit,
+                                p + vec2(4.0, -7.0) * m.unit,
+                            ],
+                            amber,
+                            Stroke::NONE,
+                        ));
+                    }
+                }
             }
 
             if pinned > 1.0 {
@@ -254,6 +303,34 @@ impl Scene<'_> {
                         );
                     }
                 }
+            }
+        }
+        if let Some((_, p)) = overlay
+            .sync_selection
+            .and_then(|tick| layout.point_at(tick as f64))
+        {
+            let left = self.bounds.left()
+                + if layout.options.mode == super::layout::Mode::Horizontal {
+                    layout.gutter
+                } else {
+                    0.0
+                };
+            if p.x >= left && p.x <= self.bounds.right() {
+                let amber = ui.visuals().warn_fg_color;
+                let head = self.at(p.x, p.y - 23.0 * m.unit);
+                painter.add(Shape::convex_polygon(
+                    [
+                        vec2(0.0, -5.0),
+                        vec2(5.0, 0.0),
+                        vec2(0.0, 5.0),
+                        vec2(-5.0, 0.0),
+                    ]
+                    .into_iter()
+                    .map(|delta| head + delta * m.unit)
+                    .collect(),
+                    amber,
+                    Stroke::NONE,
+                ));
             }
         }
         if let Some((index, p)) = overlay.position.and_then(|pos| layout.point_at(pos.tick)) {
@@ -287,8 +364,10 @@ impl Scene<'_> {
                     overlay.cursor,
                     Stroke::NONE,
                 ));
+                return Some(head);
             }
         }
+        None
     }
 
     fn paint_measure(

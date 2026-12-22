@@ -138,12 +138,17 @@ pub(super) struct Measure {
 }
 
 impl Measure {
-    pub fn x_at(&self, tick: f64, end: Tick, pad: f32) -> f32 {
+    pub fn x_at(&self, tick: f64, start: Tick, end: Tick, pad: f32) -> f32 {
         let upper = self
             .columns
             .partition_point(|column| column.tick as f64 <= tick);
         if upper == 0 {
-            return self.columns.first().map_or(self.x, |col| self.x + col.x);
+            let (next, x) = self
+                .columns
+                .first()
+                .map_or((end, self.width - pad), |col| (col.tick, col.x));
+            let fraction = (tick - start as f64) / next.saturating_sub(start).max(1) as f64;
+            return self.x + x * fraction.clamp(0.0, 1.0) as f32;
         }
         let previous = &self.columns[upper - 1];
         let (next_tick, next_x) = self
@@ -157,6 +162,20 @@ impl Measure {
             ((tick - previous.tick as f64) / span as f64).clamp(0.0, 1.0)
         };
         self.x + previous.x + (next_x - previous.x) * fraction as f32
+    }
+
+    fn tick_at(&self, x: f32, start: Tick, end: Tick, pad: f32) -> Tick {
+        let x = x - self.x;
+        let upper = self.columns.partition_point(|column| column.x <= x);
+        let left = upper.checked_sub(1).map(|index| &self.columns[index]);
+        let (first, left_x) = left.map_or((start, 0.0), |col| (col.tick, col.x));
+        let (last, right_x) = self
+            .columns
+            .get(upper)
+            .map_or((end, self.width - pad), |col| (col.tick, col.x));
+        let fraction = ((x - left_x) / (right_x - left_x).max(1.0)).clamp(0.0, 1.0);
+        (first + ((last - first) as f64 * f64::from(fraction)).round() as Tick)
+            .min(end.saturating_sub(1))
     }
 }
 
@@ -314,19 +333,77 @@ impl Layout {
     }
 
     fn playhead_x(&self, index: usize, tick: f64) -> f32 {
+        self.measures[index].x_at(
+            tick,
+            self.starts[index],
+            self.starts[index + 1],
+            self.playhead_pad(index),
+        )
+    }
+
+    fn playhead_pad(&self, index: usize) -> f32 {
         let measure = &self.measures[index];
         let pad = 6.0 * self.metrics.unit;
-        // Bridge the barline to the next onset in the continuous strip.
-        // Wrapped systems retain their own right margin.
-        let pad = if self.options.mode == Mode::Horizontal {
-            self.measures
-                .get(index + 1)
-                .and_then(|next| next.columns.first())
-                .map_or(pad, |column| -column.x)
-        } else {
-            pad
-        };
-        measure.x_at(tick, self.starts[index + 1], pad)
+        // End at the next bar's actual start point while both bars share a staff.
+        // A new wrapped system has a different staff and retains its right margin.
+        self.measures
+            .get(index + 1)
+            .filter(|next| next.system == measure.system)
+            .map_or(pad, |next| {
+                let next_start = self.starts[index + 1];
+                measure.x + measure.width
+                    - next.x_at(next_start as f64, next_start, self.starts[index + 2], pad)
+            })
+    }
+
+    pub fn scrub_tick(&self, mut index: usize, x: f32) -> Tick {
+        if index > 0
+            && self.measures[index - 1].system == self.measures[index].system
+            && x < self.playhead_x(index, self.starts[index] as f64)
+        {
+            index -= 1;
+        }
+        self.measures[index].tick_at(
+            x,
+            self.starts[index],
+            self.starts[index + 1],
+            self.playhead_pad(index),
+        )
+    }
+
+    pub fn seek_tick(&self, index: usize, x: f32) -> Tick {
+        self.measures[index].tick_at(
+            x,
+            self.starts[index],
+            self.starts[index + 1],
+            6.0 * self.metrics.unit,
+        )
+    }
+
+    pub fn anchor_hit(&self, index: usize, p: Pos2, anchors: &[(usize, Tick)]) -> Option<Tick> {
+        let geom = &self.measures[index];
+        let system = &self.systems[geom.system];
+        let unit = self.metrics.unit;
+        let y = system.top + system.staff - 6.5 * unit;
+        if (p.y - y).abs() > 5.0 * unit {
+            return None;
+        }
+        let first = anchors.partition_point(|&(measure, _)| measure < index);
+        anchors[first..]
+            .iter()
+            .take_while(|&&(measure, _)| measure == index)
+            .map(|&(_, tick)| {
+                let x = geom.x_at(
+                    tick as f64,
+                    self.starts[index],
+                    self.starts[index + 1],
+                    6.0 * unit,
+                );
+                ((x - p.x).abs(), tick)
+            })
+            .filter(|&(distance, _)| distance <= 6.0 * unit)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, tick)| tick)
     }
 
     pub fn visible_systems(&self, bounds: Rect) -> Range<usize> {

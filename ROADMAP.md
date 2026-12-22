@@ -32,18 +32,28 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 008-B.1 | Implemented. Manual Sync Editor, repeat-aware anchors, confirmed timestamp capture, marker validation and native persistence. |
 | 008-B.2 | Implemented. Repeat-aware bidirectional timing, bounded synchronization coverage and a recording-driven tablature cursor with automatic following. |
 | 008-B.2.1 | Quick Sync defaults for new videos, preserved advanced marker projects, replacement confirmation, and search focus improvements. |
-| 008-C | Score-driven video seeking, synchronized A–B loops, progressive speed training, interruption recovery and detailed advertisement timing investigation. |
+| 008-C.1 | Authored and effective score durations, two-point Quick Sync correction, tablature-driven seeking, and an interactive Advanced Sync preview. |
+| 008-C.1.1-A | Investigate gradual recording drift, verify the clock-to-cursor path, and fix coverage-edge timing. Capture matched recording observations and score anchors if the reported drift persists. |
+| 008-C.1.1-B | Local trace and matched-beat capture, Windows reproduction on the affected score, tempo-map verification, continuous adjacent-bar rendering and Practice navigation. Review the audible landmarks near M22 and M255 before closing the synchronization investigation. |
+| 008-C.1 Assisted Sync | Preview and apply repeat-aware recording corrections directly from Practice using the existing synchronization models, with per-session undo. |
+| 008-C.2 | Synchronized A–B loops, progressive speed training, and interruption recovery. Investigate advertisement timing through documented player behavior. |
+| 008-C.3 | Optional synthesized reference monitoring alongside YouTube playback, with independent volume controls. |
+| 008-D.0 | Audit workflows, keyboard interaction, accessibility and UI performance before redesign. |
 | 008-D.1 | Multi-project tabs and independent project state. |
-| 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. Move recording association and synchronization into Practice. Keep Quick Sync in a compact menu or popover and Advanced Sync in an expandable section or dedicated dialog. Retire the standalone Sync Editor sidebar entry after its workflow and keyboard access are covered in Practice. |
-| 008-D.3 | Modern dark and light themes, rounded controls, icon-based buttons, quick animated tooltips and submenu transitions. |
+| 008-D.2 | FretForge application dropdown menu, compact toolbar and workspace redesign. Consolidate and simplify the entire recording synchronization interface in Practice, including recording reassociation, Quick, Assisted and Advanced Sync, marker editing, diagnostics, and preview seeking and scrubbing. Retire the standalone Sync Editor entry after its workflow and keyboard access are covered. Replace the default Difficulty search column with Downloads and preserve genuine download counts separately from views. Show unavailable counts as unknown. |
+| 008-D.3 | Modern dark and light themes, rounded controls, icons, tooltips and transitions. Highlight sounding notes and chords with a green glow and an initial 100 ms fade-out with reduced-motion support. Show measure, beat, pitch, string, fret, duration and articulation in note information. |
 | 008-D.4 | UI usability, accessibility and performance testing. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
-| 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. |
+| 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. The Practice and Sync Editor tempo utility was delivered during 008-C.1.1-B. Integrate tempo editing with the Composer and its undo history. Keep recording corrections and anchors separate from authored tempo edits. |
 | Public release | Confirm first-release scope, choose an open-source license, validate Windows 10 and 11, and prepare distribution and documentation. |
 
 Later extensions include richer engraving, playability optimization, articulation-aware samples, amp effects, and audio plugins.
 
+For Composer (010), plan music theory tools for keys, intervals, and harmony, plus searchable chord and scale libraries. Generate playable chord voicings for the selected instrument, tuning, capo, and fret range. Support dragging chords, scale patterns, and musical phrases into the composition with undo and redo.
+
 MusicXML, authorized provider adapters and native library expansion remain planned work. Preserve imported technique metadata and explicit tuplet information when those features are defined. Local recording playback, per-recording sync, embedded recording activation and official YouTube playback remain part of the later authorized recording workflow.
+
+Plan automatic alignment research using appropriately supplied local recordings. Keep user review and manual corrections available when the recording and arrangement differ.
 
 ### 007-C catalog results and desktop workflow
 
@@ -60,6 +70,8 @@ The source registry declares catalog search, result metadata, direct file retrie
 The desktop table displays Song, Artist, Instrument, Tuning, Strings, Website, Difficulty and Import availability. Select a song to inspect its tracks. Search submission, provider-specific pagination and retry, cancellation and opening a source link are explicit actions. When an installed adapter can retrieve the selected result, the existing candidate and confirmation workflow handles track selection and project replacement. Metadata-only results offer source navigation and compatible local imports.
 
 007-C.3 adds the GuitarProTabs.org public web catalog adapter. The public pages expose specific tuning collections and individual file links. A future provider should document its access route, supported metadata and retrieval limits independently before enabling access. See [online import](ONLINE_IMPORT.md#guitarprotabsorg).
+
+Extend catalog results with authored tempo, tempo-change count, score duration, and arrangement information when the provider supplies them. Keep unavailable fields unknown.
 
 ### Post-YouTube project tabs and desktop modernization
 

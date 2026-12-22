@@ -1,4 +1,5 @@
 //! Recording references and synchronization data. This module performs no media I/O.
+pub mod assisted;
 pub mod clock;
 pub mod mapping;
 pub mod quick;
@@ -167,6 +168,12 @@ impl Recording {
         require(
             self.sync_settings().quick.offset_ms.unsigned_abs() <= quick::MAX_OFFSET_MS as u64,
             || "Quick Sync offset exceeds seven days.".into(),
+        )?;
+        require(
+            self.sync_settings().quick.drift.is_none_or(|drift| {
+                drift.offset_delta_ms.unsigned_abs() <= 2 * quick::MAX_OFFSET_MS as u64
+            }),
+            || "The Quick Sync offset difference exceeds the supported media range.".into(),
         )?;
         match &self.source {
             RecordingSource::Youtube { video_id } => require(is_video_id(video_id), || {

@@ -76,11 +76,7 @@ impl TimingMap {
                 let position = score.resolve(marker.position)?;
                 Ok(Anchor {
                     position,
-                    seconds: order.at_written_tick(
-                        timeline,
-                        position.occurrence_index,
-                        position.written_tick,
-                    ),
+                    seconds: order.seconds_at_expanded(timeline, position.expanded_tick),
                     milliseconds: marker.timestamp.0 as f64,
                 })
             })

@@ -1,4 +1,5 @@
 //! Sync Editor association controls and one explicitly requested embedded player.
+mod assisted;
 #[cfg(all(windows, feature = "webview2"))]
 mod bridge;
 #[cfg(all(windows, feature = "webview2"))]
@@ -7,6 +8,8 @@ mod dock;
 mod editor;
 mod quick;
 mod sync;
+#[cfg(all(windows, feature = "webview2"))]
+mod trace;
 #[cfg(all(windows, feature = "webview2"))]
 mod windows;
 
@@ -160,6 +163,7 @@ pub(super) struct Panel {
     runtime: Runtime,
     selected: Option<Uuid>,
     editor: editor::Editor,
+    pub(super) assisted: assisted::Panel,
     synchronization: sync::DisplayMap,
     input: String,
     pending_replacement: Option<(Uuid, String)>,
@@ -178,11 +182,39 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) fn diagnostic_settings(&mut self, ui: &mut Ui) {
+        ui.strong("Synchronization diagnostics");
+        let mut enabled = self.runtime.trace_path().is_some();
+        if ui
+            .checkbox(&mut enabled, "Record local sync trace")
+            .changed()
+        {
+            self.runtime
+                .toggle_trace(enabled, self.player.as_ref().map(|player| &player.host));
+        }
+        ui.small("In Sync Editor, open Trace a matched beat. Tracing ends when FretForge closes.");
+        if let Some(path) = self.runtime.trace_path() {
+            let path = path.display().to_string();
+            if ui.button("Copy trace file path").clicked() {
+                ui.ctx().copy_text(path.clone());
+            }
+            ui.small(path);
+        }
+        if let Some(error) = &self.runtime.trace_error {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Could not start trace. {error}"),
+            );
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         self.close();
         self.selected = None;
         self.pending_replacement = None;
         self.editor = editor::Editor::default();
+        self.assisted = assisted::Panel::default();
         self.synchronization = sync::DisplayMap::default();
         self.input.clear();
         self.positions.clear();
@@ -191,6 +223,7 @@ impl Panel {
     }
 
     pub(super) fn close(&mut self) {
+        self.assisted.cancel();
         self.synchronization.clear_cursor();
         self.presentation = Presentation::Visible;
         #[cfg(all(windows, feature = "webview2"))]
@@ -389,6 +422,7 @@ impl Panel {
             self.selected = selection;
             self.pending_replacement = None;
             self.editor = editor::Editor::default();
+            self.assisted = assisted::Panel::default();
             self.synchronization = sync::DisplayMap::default();
             self.input = selection
                 .and_then(|id| recordings.iter().find(|recording| recording.id == id))
@@ -608,6 +642,9 @@ pub(super) fn video_id(recording: &Recording) -> Option<&str> {
 
 impl FretForge {
     pub(super) fn video_workspace(&mut self, ui: &mut Ui) {
+        if self.session.document.is_some() {
+            self.tempo_editor(ui);
+        }
         let Some(document) = self.session.document.as_mut() else {
             ui.label("Open or create a project to associate a recording.");
             return;
@@ -628,12 +665,21 @@ impl FretForge {
             let now = std::time::Instant::now();
             if let Some(order) = self.session.playback.sync_order() {
                 let score = SyncScore::new(&document.project.song, order);
+                #[cfg(all(windows, feature = "webview2"))]
+                self.video.matched_beat_trace(
+                    ui,
+                    &score,
+                    self.session.playback.timeline(),
+                    recording,
+                    now,
+                );
                 let action = self.video.synchronization_editor(
                     ui,
                     &score,
                     self.session.playback.timeline(),
                     recording,
                     now,
+                    self.session.generation,
                 );
                 document.dirty |= action.changed;
                 if action.changed

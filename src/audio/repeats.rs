@@ -156,6 +156,8 @@ pub struct PlaybackMap {
     passes: Vec<Vec<usize>>,
     end: f64,
     structure: u64,
+    timing: u64,
+    unresolved_navigation: bool,
 }
 
 impl PlaybackMap {
@@ -208,9 +210,21 @@ impl PlaybackMap {
         let mut result = Self {
             passes: vec![Vec::new(); song.measures.len()],
             structure: measure_structure(song),
+            unresolved_navigation: song.measures.iter().any(|bar| !bar.navigation.is_empty()),
             ..Self::default()
         };
+        result.timing = song.tempos.iter().fold(result.structure, |hash, change| {
+            change
+                .tick
+                .to_le_bytes()
+                .into_iter()
+                .chain(change.milli_bpm.to_le_bytes())
+                .fold(hash, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                })
+        });
         let mut expanded_start = 0;
+        let mut rounding = 0.0;
         for measure in order {
             let start = timeline.starts()[measure];
             let end = timeline.starts()[measure + 1];
@@ -225,7 +239,11 @@ impl PlaybackMap {
                 seconds: result.end,
                 written_seconds,
             });
-            result.end += timeline.seconds_at(end as f64) - written_seconds;
+            // Carry floating-point addition error across repeated boundaries.
+            let duration = (timeline.seconds_at(end as f64) - written_seconds) - rounding;
+            let next = result.end + duration;
+            rounding = (next - result.end) - duration;
+            result.end = next;
             expanded_start += length;
         }
         result
@@ -242,6 +260,15 @@ impl PlaybackMap {
         self.end
     }
 
+    /// Unlooped running time at a positive rate, excluding count-in and pauses between loops.
+    pub fn duration_at_speed(&self, speed: f64) -> f64 {
+        self.end / speed
+    }
+
+    pub fn unresolved_navigation(&self) -> bool {
+        self.unresolved_navigation
+    }
+
     pub fn expanded_end_tick(&self) -> Tick {
         self.occurrences
             .last()
@@ -250,6 +277,54 @@ impl PlaybackMap {
 
     pub fn structure(&self) -> u64 {
         self.structure
+    }
+
+    pub fn timing(&self) -> u64 {
+        self.timing
+    }
+
+    /// Select a playable occurrence, preferring the one currently sounding.
+    /// When coverage is limited, consider only occurrences accepted by the caller.
+    pub fn seek_occurrence(
+        &self,
+        timeline: &Timeline,
+        tick: Tick,
+        current: f64,
+        covered: impl Fn(Tick) -> bool,
+    ) -> Option<Tick> {
+        if tick == timeline.end() {
+            let end = self.expanded_end_tick();
+            return covered(end).then_some(end);
+        }
+        if tick > timeline.end() {
+            return None;
+        }
+        let position = timeline.position(tick as f64)?;
+        let current_index = self.resolve(timeline, current).0;
+        let offset = tick - timeline.starts()[position.measure];
+        if let Some(occurrence) = self.occurrences.get(current_index)
+            && occurrence.measure == position.measure
+        {
+            let expanded = occurrence.expanded_start + offset;
+            if covered(expanded) {
+                return Some(expanded);
+            }
+        }
+        let passes = self.occurrences_for_measure(position.measure);
+        let seconds = |index| self.at_written_tick(timeline, index, tick);
+        let split = passes.partition_point(|&index| seconds(index) < current);
+        let candidate = |&index: &usize| {
+            let expanded = self.occurrences[index].expanded_start + offset;
+            covered(expanded).then(|| ((seconds(index) - current).abs(), expanded))
+        };
+        passes[..split]
+            .iter()
+            .rev()
+            .find_map(candidate)
+            .into_iter()
+            .chain(passes[split..].iter().find_map(candidate))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, tick)| tick)
     }
 
     pub fn resolve(&self, timeline: &Timeline, seconds: f64) -> (usize, f64, f64) {
@@ -276,28 +351,8 @@ impl PlaybackMap {
 
     /// Uses the current pass when inside this measure, otherwise the nearest occurrence.
     pub fn seek(&self, timeline: &Timeline, tick: Tick, current: f64) -> f64 {
-        if tick >= timeline.end() {
-            return self.end;
-        }
-        let Some(position) = timeline.position(tick as f64) else {
-            return 0.0;
-        };
-        let index = self.resolve(timeline, current).0;
-        if self
-            .occurrences
-            .get(index)
-            .is_some_and(|occ| occ.measure == position.measure)
-        {
-            return self.at_written_tick(timeline, index, tick);
-        }
-        let passes = &self.passes[position.measure];
-        let after = passes.partition_point(|&index| self.occurrences[index].seconds < current);
-        let candidates = &passes[after.saturating_sub(1)..(after + 1).min(passes.len())];
-        candidates
-            .iter()
-            .map(|&i| self.at_written_tick(timeline, i, tick))
-            .min_by(|a, b| (a - current).abs().total_cmp(&(b - current).abs()))
-            .unwrap_or_default()
+        self.seek_occurrence(timeline, tick.min(timeline.end()), current, |_| true)
+            .map_or(0.0, |expanded| self.seconds_at_expanded(timeline, expanded))
     }
 
     /// Anchor A to the current or nearest pass. Use the first occurrence of
@@ -327,10 +382,14 @@ impl PlaybackMap {
 
     pub fn at_written_tick(&self, timeline: &Timeline, index: usize, tick: Tick) -> f64 {
         let occ = &self.occurrences[index];
+        if tick >= occ.written_start + occ.length {
+            return self
+                .occurrences
+                .get(index + 1)
+                .map_or(self.end, |next| next.seconds);
+        }
         occ.seconds
-            + (timeline
-                .seconds_at(tick.clamp(occ.written_start, occ.written_start + occ.length) as f64)
-                - occ.written_seconds)
+            + (timeline.seconds_at(tick.max(occ.written_start) as f64) - occ.written_seconds)
     }
 
     pub fn seconds_at_expanded(&self, timeline: &Timeline, tick: Tick) -> f64 {
@@ -338,6 +397,9 @@ impl PlaybackMap {
     }
 
     pub fn seconds_at_fractional_tick(&self, timeline: &Timeline, tick: f64) -> f64 {
+        if tick >= self.expanded_end_tick() as f64 {
+            return self.end;
+        }
         let index = self
             .occurrences
             .partition_point(|occ| occ.expanded_start as f64 <= tick)

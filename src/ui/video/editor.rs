@@ -10,11 +10,15 @@ use super::{
 #[cfg(all(windows, feature = "webview2"))]
 use fretforge::recording::clock::PlaybackState;
 
+#[cfg(any(test, all(windows, feature = "webview2")))]
+use super::super::tab::ScrubPhase;
+use super::super::tab::{PreviewAction, SyncPreview};
 use eframe::egui::{self, Button, DragValue, Grid, ScrollArea, TextEdit, Ui};
 use fretforge::recording::{
     Milliseconds, MusicalPosition, Recording,
     sync::{ResolvedPosition, SyncMarker, SyncPosition, SyncScore},
 };
+use fretforge::{music::Tick, transport::Timeline};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Default)]
@@ -36,6 +40,57 @@ pub(super) struct Editor {
     description: String,
     confirming_clear: bool,
     message: Option<String>,
+    pub(super) first_alignment: Option<(SyncPosition, Milliseconds)>,
+    pub(super) alignment_error: Option<&'static str>,
+    preview: SyncPreview,
+    preview_message: Option<&'static str>,
+    #[cfg(all(windows, feature = "webview2"))]
+    preview_scrub: Option<(Milliseconds, ScrubRequests)>,
+}
+
+#[cfg(any(test, all(windows, feature = "webview2")))]
+#[derive(Default)]
+struct ScrubRequests(Option<(Instant, Milliseconds)>);
+
+#[cfg(any(test, all(windows, feature = "webview2")))]
+impl ScrubRequests {
+    fn allows(&self, now: Instant, target: Milliseconds, phase: ScrubPhase) -> bool {
+        phase == ScrubPhase::Release
+            || self.0.is_none_or(|(last, previous)| {
+                previous != target
+                    && now.saturating_duration_since(last) >= std::time::Duration::from_millis(200)
+            })
+    }
+
+    fn sent(&mut self, now: Instant, target: Milliseconds) {
+        self.0 = Some((now, target));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_scrub_limits_intermediate_requests_and_always_allows_release() {
+    use std::time::Duration;
+    let now = Instant::now();
+    let mut requests = ScrubRequests::default();
+    assert!(requests.allows(now, Milliseconds(1000), ScrubPhase::Start));
+    requests.sent(now, Milliseconds(1000));
+    assert!(!requests.allows(
+        now + Duration::from_millis(199),
+        Milliseconds(1200),
+        ScrubPhase::Drag
+    ));
+    assert!(requests.allows(
+        now + Duration::from_millis(200),
+        Milliseconds(1200),
+        ScrubPhase::Drag
+    ));
+    assert!(!requests.allows(
+        now + Duration::from_secs(1),
+        Milliseconds(1000),
+        ScrubPhase::Drag
+    ));
+    assert!(requests.allows(now, Milliseconds(1000), ScrubPhase::Release));
 }
 
 #[derive(Default)]
@@ -57,46 +112,264 @@ impl Panel {
         &mut self,
         ui: &mut Ui,
         score: &SyncScore<'_>,
+        timeline: &Timeline,
         recording: &mut Recording,
         now: Instant,
+        generation: u64,
     ) -> Action {
         #[cfg(all(windows, feature = "webview2"))]
-        let player = self
+        let media = self
             .player
             .as_ref()
-            .filter(|player| video_id(recording) == Some(player.id.as_str()));
-        #[cfg(all(windows, feature = "webview2"))]
-        let media = player.map_or_else(Media::default, |player| {
-            let view = player.host.view(now);
-            let observation = view.observation.filter(|_| {
-                matches!(view.status, Status::Playback(_))
-                    && !self.is_hidden()
-                    && !self.is_pausing()
+            .filter(|player| video_id(recording) == Some(player.id.as_str()))
+            .map_or_else(Media::default, |player| {
+                let view = player.host.view(now);
+                let observation = view.observation.filter(|_| {
+                    matches!(view.status, Status::Playback(_))
+                        && !self.is_hidden()
+                        && !self.is_pausing()
+                });
+                Media {
+                    capture: observation.and_then(|sample| sample.capture_time(now, view.pending)),
+                    duration: view.duration,
+                    can_seek: !view.pending
+                        && observation.is_some_and(|sample| {
+                            sample.fresh(now) && sample.state != PlaybackState::Buffering
+                        }),
+                }
             });
-            Media {
-                capture: observation.and_then(|sample| sample.capture_time(now, view.pending)),
-                duration: view.duration,
-                can_seek: !view.pending
-                    && observation.is_some_and(|sample| {
-                        sample.fresh(now) && sample.state != PlaybackState::Buffering
-                    }),
-            }
-        });
         #[cfg(not(all(windows, feature = "webview2")))]
         let media = {
             let _ = now;
             Media::default()
         };
+        ui.collapsing("Tablature preview", |ui| {
+            let projection = self.project_recording(recording, generation, score, timeline, now);
+            projection.show(ui);
+            if projection.playing {
+                ui.ctx().request_repaint();
+            }
+            self.editor.preview.recording_playhead(
+                projection.position,
+                projection.playing,
+                projection.jump,
+            );
+            let selection = self
+                .editor
+                .selected_position(score)
+                .and_then(|position| {
+                    score
+                        .resolve(position)
+                        .ok()
+                        .map(|resolved| (position.measure as usize, resolved.written_tick))
+                })
+                .or_else(|| {
+                    let measure = self.editor.measure as usize;
+                    timeline
+                        .starts()
+                        .get(measure)
+                        .map(|&start| (measure, start + Tick::from(self.editor.offset)))
+                });
+            let preview_action = self.editor.preview.show(
+                ui,
+                score,
+                timeline,
+                &recording.sync_markers,
+                selection,
+                generation,
+            );
+            #[cfg(all(windows, feature = "webview2"))]
+            {
+                let (position, scroll) = self.editor.preview.traced_cursor();
+                self.trace_frame(&projection, position, scroll);
+            }
+            if let Some(action) = preview_action {
+                self.editor.preview_message = None;
+                match action {
+                    PreviewAction::Select { measure, tick } => self
+                        .editor
+                        .select_written_tick(score, timeline, measure, tick),
+                    action => {
+                        if let Err(message) =
+                            self.seek_from_preview(action, score, timeline, recording, now)
+                        {
+                            self.editor.preview_message = Some(message);
+                        }
+                    }
+                }
+            }
+            if let Some(message) = self.editor.preview_message {
+                ui.small(message);
+            }
+            if let Some(position) = self.editor.selected_position(score)
+                && let Some(marker) = recording
+                    .sync_markers
+                    .iter()
+                    .find(|marker| marker.position == position && !score.stale(marker))
+                && ui.button("Edit marker at selected position").clicked()
+            {
+                self.editor.fill(score, marker, Editing::Marker(marker.id));
+            }
+        });
         let action = self.editor.show(ui, score, recording, media);
         #[cfg(all(windows, feature = "webview2"))]
-        if let (Some(player), Some(time)) = (player, action.seek_video) {
+        if let Some(player) = self
+            .player
+            .as_ref()
+            .filter(|player| video_id(recording) == Some(player.id.as_str()))
+            && let Some(time) = action.seek_video
+        {
             player.host.send(Command::Seek(time.0), now);
         }
         action
     }
+
+    #[cfg(all(windows, feature = "webview2"))]
+    fn seek_from_preview(
+        &mut self,
+        action: PreviewAction,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        recording: &Recording,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        use super::sync::preview_seek_target;
+        let (written, phase, explicit) = match action {
+            PreviewAction::Seek { measure, tick } => {
+                self.editor.preview_scrub = None;
+                self.editor
+                    .select_written_tick(score, timeline, measure, tick);
+                (tick, None, self.editor.selected_position(score))
+            }
+            PreviewAction::Scrub { tick, phase } => (tick, Some(phase), None),
+            PreviewAction::Select { .. } => return Ok(()),
+        };
+        let released = if phase == Some(ScrubPhase::Release) {
+            self.editor.preview_scrub.take()
+        } else {
+            None
+        };
+        let player = self
+            .player
+            .as_ref()
+            .filter(|player| {
+                !self.is_hidden()
+                    && !self.is_pausing()
+                    && video_id(recording) == Some(player.id.as_str())
+            })
+            .ok_or("Show the YouTube player to seek from the preview.")?;
+        let view = player.host.view(now);
+        let current = view
+            .observation
+            .filter(|obs| obs.fresh(now))
+            .ok_or("Wait for a confirmed recording time.")?
+            .position;
+        let end = view
+            .duration
+            .ok_or("Wait for YouTube to report the recording duration.")?;
+        if phase == Some(ScrubPhase::Start) {
+            self.editor.preview_scrub = Some((current, ScrubRequests::default()));
+        }
+        let origin = released
+            .as_ref()
+            .or(self.editor.preview_scrub.as_ref())
+            .map_or(current, |(origin, _)| *origin);
+        let map = self
+            .synchronization
+            .advanced(score, timeline, recording)
+            .map_err(|_| "Review the saved synchronization markers before seeking.")?;
+        if map
+            .recording_range()
+            .is_some_and(|media| *media.end() > end.0 as f64)
+        {
+            return Err("A synchronization marker is past the recording duration.");
+        }
+        let Some((expanded, target)) = preview_seek_target(
+            score,
+            timeline,
+            map,
+            written,
+            explicit,
+            origin,
+            phase.is_some(),
+        ) else {
+            return Err("This score position is outside synchronization coverage.");
+        };
+        if phase == Some(ScrubPhase::Release) {
+            if released.is_some() && !player.host.seek_preview(target.0, now) {
+                return Err("YouTube is unable to finish the scrub. Try seeking again.");
+            }
+        } else if let Some(phase) = phase {
+            if let Some((_, requests)) = &mut self.editor.preview_scrub
+                && requests.allows(now, target, phase)
+                && player.host.seek_preview(target.0, now)
+            {
+                requests.sent(now, target);
+            }
+        } else if player.host.seek_preview(target.0, now) {
+            let appearances = score.occurrences(self.editor.measure);
+            let index = score
+                .order()
+                .occurrences()
+                .partition_point(|occ| occ.expanded_start <= expanded)
+                .saturating_sub(1);
+            self.editor.occurrence = appearances
+                .iter()
+                .position(|&occ| occ == index)
+                .map(|pass| pass as u32);
+        } else {
+            return Err("YouTube is unable to seek now.");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(all(windows, feature = "webview2")))]
+    fn seek_from_preview(
+        &mut self,
+        action: PreviewAction,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        _recording: &Recording,
+        _now: Instant,
+    ) -> Result<(), &'static str> {
+        match action {
+            PreviewAction::Seek { measure, tick } => self
+                .editor
+                .select_written_tick(score, timeline, measure, tick),
+            PreviewAction::Scrub { tick, phase } => {
+                let _ = (tick, phase);
+            }
+            _ => {}
+        }
+        Err("Embedded video is unavailable in this build.")
+    }
 }
 
 impl Editor {
+    fn select_written_tick(
+        &mut self,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        measure: usize,
+        tick: Tick,
+    ) {
+        let offset = (tick - timeline.starts()[measure]) as u32;
+        let measure = measure as u32;
+        if let Some(end) = score.terminal_position()
+            && end.measure == measure
+            && end.offset_ticks == offset
+        {
+            self.score_end = true;
+            return;
+        }
+        if measure != self.measure || self.score_end {
+            self.occurrence = (score.occurrences(measure).len() == 1).then_some(0);
+        }
+        self.measure = measure;
+        self.offset = offset;
+        self.score_end = false;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,

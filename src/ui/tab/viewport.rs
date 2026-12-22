@@ -19,9 +19,32 @@ type ScoreKey = (u64, Uuid, bool);
 type Selection = (Tick, Option<Uuid>);
 
 pub(super) enum Interaction {
-    Seek(Selection),
+    Seek { sounding: Selection, written: Tick },
+    SelectSync(Tick),
+    Anchor { measure: usize, tick: Tick },
     Boundary(Tick),
     Range(Tick, Tick),
+    PreviewSeek { measure: usize, tick: Tick },
+    PreviewScrub { tick: Tick, phase: ScrubPhase },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum ScrubPhase {
+    Start,
+    Drag,
+    Release,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PreviewPlayback {
+    pub position: Option<Position>,
+    pub playing: bool,
+    pub jump: bool,
+}
+
+struct PreviewDrag {
+    tick: Tick,
+    started: bool,
 }
 
 #[derive(Default)]
@@ -83,18 +106,30 @@ impl Cache {
 pub(super) struct Viewport {
     pub cache: Cache,
     pub selected: Option<Selection>,
+    pub anchors: Vec<(usize, Tick)>,
     pub suspended: bool,
     pub reveal: bool,
     pub loop_range: Option<(Tick, Tick)>,
     pub select_loop: bool,
+    pub select_sync: bool,
+    pub sync_selection: Option<Tick>,
+    pub preview_playback: Option<PreviewPlayback>,
+    preview_drag: Option<PreviewDrag>,
     drag_start: Option<Tick>,
     offset: Vec2,
     rect: Option<Rect>,
     last_tick: Option<f64>,
     scrollbar_drag: bool,
+    #[cfg(all(windows, feature = "webview2"))]
+    drawn_cursor: Option<(f64, Pos2)>,
 }
 
 impl Viewport {
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) fn traced_cursor(&self) -> (Option<(f64, Pos2)>, Vec2) {
+        (self.drawn_cursor, self.offset)
+    }
+
     pub fn resume_on_navigation(&mut self, enabled: bool, playing: bool) {
         if enabled && playing {
             self.suspended = false;
@@ -119,9 +154,23 @@ impl Viewport {
         playing: bool,
         discontinuity: bool,
     ) -> Option<Interaction> {
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.drawn_cursor = None;
+        }
         if !self.select_loop {
             self.drag_start = None;
         }
+        if self.preview_playback.is_none() {
+            self.preview_drag = None;
+        }
+        let recording_position = self.preview_playback.and_then(|playback| playback.position);
+        let (follow_pos, playing, discontinuity) = match self.preview_playback {
+            Some(playback) if recording_position.is_some() && !self.reveal => {
+                (recording_position, playback.playing, playback.jump)
+            }
+            _ => (pos, playing, discontinuity),
+        };
         let font_size = egui::TextStyle::Body.resolve(ui.style()).size;
         let font_measurement = ui.fonts_mut(|fonts| {
             fonts
@@ -155,7 +204,7 @@ impl Viewport {
             .filter(|layout| layout.options != options);
         let anchor = previous.map(|layout| layout.anchor_tick(self.offset));
         let visible_cursor = previous.and_then(|layout| {
-            let (_, cursor) = layout.point_at(pos?.tick)?;
+            let (_, cursor) = layout.point_at(follow_pos?.tick)?;
             let size = self.rect?.size();
             let relative = cursor.to_vec2() - self.offset;
             (display.auto_follow
@@ -225,7 +274,7 @@ impl Viewport {
         if self.rect.is_none() {
             desired = Some(Vec2::ZERO);
         }
-        if let (Some(relative_y), Some(pos)) = (visible_cursor, pos)
+        if let (Some(relative_y), Some(pos)) = (visible_cursor, follow_pos)
             && let Some((system, cursor)) = layout.point_at(pos.tick)
         {
             let offset = desired.get_or_insert(self.offset);
@@ -233,10 +282,11 @@ impl Viewport {
             offset.y =
                 (cursor.y - relative_y.clamp(0.0, staff_room)).max(layout.systems[system].top);
         }
-        if let Some(pos) = pos
+        if let Some(pos) = follow_pos
             && display.auto_follow
             && !self.suspended
             && self.drag_start.is_none()
+            && self.preview_drag.is_none()
             && !manual
             && (playing || self.reveal || discontinuity)
         {
@@ -274,7 +324,7 @@ impl Viewport {
                 }
             }
         }
-        self.last_tick = pos.map(|pos| pos.tick);
+        self.last_tick = follow_pos.map(|pos| pos.tick);
         if display.mode == Mode::Horizontal && layout.size.y <= height - 24.0 {
             let hovered = self.rect.is_some_and(|r| ui.rect_contains_pointer(r));
             if hovered {
@@ -300,7 +350,7 @@ impl Viewport {
         }
         let viewport_left = ui.available_rect_before_wrap().left();
         let output = area.show_viewport(ui, |ui, visible| {
-            let sense = if self.select_loop {
+            let sense = if self.select_loop || self.preview_playback.is_some() {
                 Sense::click_and_drag()
             } else {
                 Sense::click()
@@ -359,7 +409,12 @@ impl Viewport {
                                 } else if t == spec.end {
                                     geo.x + geo.width
                                 } else {
-                                    geo.x_at(t as f64, spec.end, 6.0 * layout.metrics.unit)
+                                    geo.x_at(
+                                        t as f64,
+                                        spec.start,
+                                        spec.end,
+                                        6.0 * layout.metrics.unit,
+                                    )
                                 }
                             };
                             (x(a) - local.x).abs().total_cmp(&(x(b) - local.x).abs())
@@ -375,12 +430,14 @@ impl Viewport {
             let drag_tick = self
                 .drag_start
                 .zip(response.interact_pointer_pos().and_then(boundary));
-            scene.paint(
+            let _painted = scene.paint(
                 ui,
                 &Overlay {
                     position: pos,
                     hovered,
                     selected: self.selected,
+                    sync_selection: self.sync_selection,
+                    anchors: &self.anchors,
                     loop_range: drag_tick
                         .map(|(a, b)| (a.min(b), a.max(b)))
                         .or(self.loop_range),
@@ -394,7 +451,90 @@ impl Viewport {
                     high_contrast: display.high_contrast,
                 },
             );
-
+            let recording_line = recording_position.and_then(|pos| {
+                let [mut top, mut bottom] = scene.recording_line(pos.tick)?;
+                let clip = ui.clip_rect();
+                top.y = top.y.max(clip.top());
+                bottom.y = bottom.y.min(clip.bottom());
+                (top.y < bottom.y && clip.x_range().contains(top.x)).then_some([top, bottom])
+            });
+            if let Some(line) = recording_line {
+                ui.painter()
+                    .line_segment(line, egui::Stroke::new(3.0_f32, Color32::from_gray(32)));
+                ui.painter()
+                    .line_segment(line, egui::Stroke::new(1.2_f32, Color32::WHITE));
+            }
+            #[cfg(all(windows, feature = "webview2"))]
+            {
+                self.drawn_cursor = if self.preview_playback.is_some() {
+                    recording_position
+                        .zip(recording_line)
+                        .map(|(position, [top, bottom])| (position.tick, top.lerp(bottom, 0.5)))
+                } else {
+                    pos.zip(_painted)
+                        .map(|(position, pixel)| (position.tick, pixel))
+                };
+            }
+            if self.preview_playback.is_some() {
+                let on_playhead = recording_line.is_some_and(|line| {
+                    let handle = Rect::from_two_pos(line[0], line[1]).expand(9.0);
+                    response
+                        .hover_pos()
+                        .is_some_and(|point| handle.contains(point))
+                });
+                let (pressed, down) = ui.input(|input| {
+                    (
+                        input.pointer.primary_pressed(),
+                        input.pointer.primary_down(),
+                    )
+                });
+                if pressed && on_playhead && response.is_pointer_button_down_on() {
+                    self.preview_drag = recording_position.map(|position| PreviewDrag {
+                        tick: position.tick.round() as Tick,
+                        started: false,
+                    });
+                }
+                if on_playhead || self.preview_drag.as_ref().is_some_and(|drag| drag.started) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                let released = response.drag_stopped_by(egui::PointerButton::Primary);
+                if let Some(drag) = &mut self.preview_drag {
+                    if (released || response.dragged_by(egui::PointerButton::Primary))
+                        && let Some(local) = response.interact_pointer_pos().map(to_content)
+                        && let Some(hit) = hit_at(local)
+                    {
+                        let measure = match hit {
+                            Hit::Measure(measure)
+                            | Hit::Note { measure, .. }
+                            | Hit::Mark { measure, .. } => measure,
+                        };
+                        drag.tick = layout.scrub_tick(measure, local.x);
+                    }
+                    if released && drag.started {
+                        let tick = drag.tick;
+                        self.preview_drag = None;
+                        return Some(Interaction::PreviewScrub {
+                            tick,
+                            phase: ScrubPhase::Release,
+                        });
+                    }
+                    if response.dragged_by(egui::PointerButton::Primary) {
+                        let phase = if drag.started {
+                            ScrubPhase::Drag
+                        } else {
+                            ScrubPhase::Start
+                        };
+                        drag.started = true;
+                        return Some(Interaction::PreviewScrub {
+                            tick: drag.tick,
+                            phase,
+                        });
+                    }
+                }
+                if !down {
+                    self.preview_drag = None;
+                }
+            }
             if let Some(local) = pointer {
                 let text = (match hovered {
                     Some(Hit::Note {
@@ -435,7 +575,12 @@ impl Viewport {
                 })
                 .or_else(|| scene.link_tooltip(local))
                 .or_else(|| match hovered {
-                    Some(Hit::Measure(index)) => Some(format!("Seek to measure {}", index + 1)),
+                    Some(Hit::Measure(index)) => {
+                        let spec = &score.measures[index];
+                        let beat = (layout.seek_tick(index, local.x) - spec.start)
+                            / Tick::from(spec.beat_ticks).max(1);
+                        Some(format!("Measure {} · Beat {}", index + 1, beat + 1))
+                    }
                     _ => None,
                 });
                 if let Some(text) = text {
@@ -455,13 +600,65 @@ impl Viewport {
                 return boundary(response.interact_pointer_pos()?).map(Interaction::Boundary);
             }
             let local = to_content(response.interact_pointer_pos()?);
-            Some(Interaction::Seek(match hit_at(local)? {
-                Hit::Note { id, tick, .. } => (tick, Some(id)),
-                Hit::Measure(index) => (score.measures[index].start, None),
+            let hit = hit_at(local)?;
+            let alt_seek = self.preview_playback.is_some() && ui.input(|input| input.modifiers.alt);
+            let (sounding, written) = match hit {
+                Hit::Note {
+                    id,
+                    tick,
+                    measure,
+                    column,
+                    ..
+                } => (
+                    (tick, Some(id)),
+                    layout.measures[measure].columns[column].tick,
+                ),
+                Hit::Measure(index) => {
+                    if let Some(tick) = layout.anchor_hit(index, local, &self.anchors) {
+                        return Some(if alt_seek {
+                            Interaction::PreviewSeek {
+                                measure: index,
+                                tick,
+                            }
+                        } else {
+                            Interaction::Anchor {
+                                measure: index,
+                                tick,
+                            }
+                        });
+                    }
+                    let mut tick = layout.seek_tick(index, local.x);
+                    if self.select_sync {
+                        let measure = &score.measures[index];
+                        let unit = Tick::from(measure.beat_ticks).max(1);
+                        let last = (measure.end - measure.start - 1) / unit;
+                        tick = measure.start
+                            + ((tick - measure.start + unit / 2) / unit).min(last) * unit;
+                    }
+                    ((tick, None), tick)
+                }
                 Hit::Mark {
                     column, measure, ..
-                } => (layout.measures[measure].columns[column].tick, None),
-            }))
+                } => {
+                    let tick = layout.measures[measure].columns[column].tick;
+                    ((tick, None), tick)
+                }
+            };
+            Some(if alt_seek {
+                let measure = match hit {
+                    Hit::Measure(measure)
+                    | Hit::Note { measure, .. }
+                    | Hit::Mark { measure, .. } => measure,
+                };
+                Interaction::PreviewSeek {
+                    measure,
+                    tick: written,
+                }
+            } else if self.select_sync {
+                Interaction::SelectSync(written)
+            } else {
+                Interaction::Seek { sounding, written }
+            })
         });
         self.offset = output.state.offset;
         self.rect = Some(output.inner_rect);
@@ -520,4 +717,270 @@ pub(super) fn follow_goal(
         }
     }
     goal
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use eframe::egui::{Event, Modifiers, PointerButton, pos2, vec2};
+
+    #[test]
+    fn preview_distinguishes_selection_alt_seek_and_playhead_drag_in_both_layouts() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let timeline = Timeline::new(&project.song);
+        for mode in [Mode::Wrapped, Mode::Horizontal] {
+            let mut viewport = Viewport {
+                preview_playback: Some(PreviewPlayback {
+                    position: timeline.position(480.0),
+                    playing: false,
+                    jump: false,
+                }),
+                ..Viewport::default()
+            };
+            assert!(viewport.cache.interpret(
+                0,
+                &project.song,
+                &project.song.tracks[0],
+                &timeline,
+                false
+            ));
+            let context = egui::Context::default();
+            let display = Display {
+                mode,
+                ..Display::default()
+            };
+            let frame = |viewport: &mut Viewport, modifiers, events| {
+                let mut result = None;
+                let _ = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(950.0, 600.0))),
+                        modifiers,
+                        events,
+                        ..egui::RawInput::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            result = viewport.show(ui, &display, None, false, false);
+                        });
+                    },
+                );
+                result
+            };
+            frame(&mut viewport, Modifiers::NONE, vec![]);
+            let layout = viewport.cache.layout.as_ref().unwrap();
+            let point = |tick| {
+                viewport.rect.unwrap().min
+                    + layout.point_at(tick).unwrap().1.to_vec2()
+                    + vec2(0.0, 5.0)
+            };
+            let (white, click, end) = (point(480.0), point(960.0), point(1440.0));
+            let button = |pos, pressed, modifiers| Event::PointerButton {
+                pos,
+                pressed,
+                modifiers,
+                button: PointerButton::Primary,
+            };
+            for modifiers in [Modifiers::NONE, Modifiers::ALT] {
+                frame(
+                    &mut viewport,
+                    modifiers,
+                    vec![Event::PointerMoved(click), button(click, true, modifiers)],
+                );
+                let released = frame(
+                    &mut viewport,
+                    modifiers,
+                    vec![button(click, false, modifiers)],
+                );
+                if modifiers.alt {
+                    assert!(matches!(
+                        released,
+                        Some(Interaction::PreviewSeek {
+                            measure: 0,
+                            tick: 960
+                        })
+                    ));
+                } else {
+                    assert!(matches!(
+                        released,
+                        Some(Interaction::Seek { written: 960, .. })
+                    ));
+                }
+            }
+            frame(
+                &mut viewport,
+                Modifiers::NONE,
+                vec![
+                    Event::PointerMoved(white),
+                    button(white, true, Modifiers::NONE),
+                ],
+            );
+            assert!(matches!(
+                frame(
+                    &mut viewport,
+                    Modifiers::NONE,
+                    vec![Event::PointerMoved(click)]
+                ),
+                Some(Interaction::PreviewScrub {
+                    tick: 960,
+                    phase: ScrubPhase::Start
+                })
+            ));
+            assert!(matches!(
+                frame(
+                    &mut viewport,
+                    Modifiers::NONE,
+                    vec![
+                        Event::PointerMoved(end),
+                        button(end, false, Modifiers::NONE)
+                    ]
+                ),
+                Some(Interaction::PreviewScrub {
+                    tick: 1440,
+                    phase: ScrubPhase::Release
+                })
+            ));
+            assert!(viewport.preview_drag.is_none());
+        }
+    }
+
+    #[test]
+    fn follow_uses_the_current_cursor_on_barline_crossings_and_repeat_jumps() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let song = &project.song;
+        let timeline = Timeline::new(song);
+        for mode in [Mode::Horizontal, Mode::Wrapped] {
+            let mut viewport = Viewport::default();
+            assert!(
+                viewport
+                    .cache
+                    .interpret(0, song, &song.tracks[0], &timeline, false)
+            );
+            let context = egui::Context::default();
+            let display = Display {
+                mode,
+                ..Display::default()
+            };
+            let frame = |viewport: &mut Viewport, tick, jump| {
+                let position = timeline.position(tick);
+                let _ = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 520.0))),
+                        ..egui::RawInput::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            viewport.show(ui, &display, position, true, jump);
+                        });
+                    },
+                );
+            };
+            frame(&mut viewport, 0.0, false);
+            let barline = timeline.starts()[11] as f64;
+            for (tick, jump) in [
+                (barline - 0.25, true),
+                (barline + 0.25, false),
+                (960.0, true),
+            ] {
+                let old_offset = viewport.offset;
+                let size = viewport.rect.unwrap().size();
+                frame(&mut viewport, tick, jump);
+                let layout = viewport.cache.layout.as_ref().unwrap();
+                assert_eq!(viewport.last_tick, Some(tick));
+                if mode == Mode::Horizontal {
+                    let expected =
+                        horizontal_offset(layout, tick, size.x, display.horizontal_anchor);
+                    assert!((viewport.offset.x - expected).abs() < 1.0);
+                } else if jump {
+                    let expected =
+                        follow_goal(layout, tick, old_offset, size, display.follow_region)
+                            .clamp(Vec2::ZERO, (layout.size - size).max(Vec2::ZERO));
+                    assert!((viewport.offset - expected).length() < 1.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn loop_drag_yields_a_range_and_never_a_seek() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let song = &project.song;
+        let timeline = Timeline::new(song);
+        let mut viewport = Viewport::default();
+        assert!(
+            viewport
+                .cache
+                .interpret(0, song, &song.tracks[0], &timeline, false)
+        );
+        viewport.select_loop = true;
+        let context = egui::Context::default();
+        let display = Display::default();
+        let frame = |viewport: &mut Viewport, events| {
+            let mut action = None;
+            let _ = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+                    events,
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = viewport.show(ui, &display, None, false, false);
+                    });
+                },
+            );
+            action
+        };
+        frame(&mut viewport, vec![]);
+        let origin = viewport.rect.unwrap().min;
+        let layout = viewport.cache.layout.as_ref().unwrap();
+        let measure = &layout.measures[0];
+        let starts = &layout.starts;
+        let point = |tick| {
+            origin
+                + pos2(
+                    measure.x_at(tick, starts[0], starts[1], 6.0 * layout.metrics.unit),
+                    layout.systems[0].top + 12.0,
+                )
+                .to_vec2()
+        };
+        let (start, end) = (point(480.0), point(1440.0));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut viewport, vec![Event::PointerMoved(start)]);
+        assert!(frame(&mut viewport, vec![button(start, true)]).is_none());
+        assert!(frame(&mut viewport, vec![Event::PointerMoved(end)]).is_none());
+        assert!(matches!(
+            frame(&mut viewport, vec![button(end, false)]),
+            Some(Interaction::Range(480, 1440))
+        ));
+        viewport.select_loop = false;
+        viewport.select_sync = true;
+        assert!(frame(&mut viewport, vec![button(end, true)]).is_none());
+        assert!(matches!(
+            frame(&mut viewport, vec![button(end, false)]),
+            Some(Interaction::SelectSync(1440))
+        ));
+        viewport.select_sync = false;
+        assert!(frame(&mut viewport, vec![button(end, true)]).is_none());
+        assert!(matches!(
+            frame(&mut viewport, vec![button(end, false)]),
+            Some(Interaction::Seek {
+                sounding: (1440, None),
+                written: 1440
+            })
+        ));
+    }
 }

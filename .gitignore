@@ -48,6 +48,9 @@ __pycache__/
 !/tests/fixtures/harbor-gp7.gp
 !/tests/fixtures/lantern-circuit.songsterr.json
 
+# Local recording diagnostics
+*.sync-trace.jsonl
+
 # Local secrets and machine credentials
 .env
 .env.*

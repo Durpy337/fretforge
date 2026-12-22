@@ -2,6 +2,38 @@
 
 ## 0.1.0 (unreleased)
 
+### Advanced Sync preview playhead
+
+- Added a thin white recording playhead alongside the blue score selection and amber saved markers. Ordinary clicks still select, Alt-click seeks, and dragging the white cursor scrubs with throttled intermediate requests and a final release seek.
+- Preserve repeat occurrence and playback state while seeking. The preview shows when the recording leaves validated coverage, and scrub gestures leave saved markers untouched.
+
+### Assisted Sync in Practice
+
+- Added selection-only alignment with a distinct amber score indicator, repeat occurrence selection, a confirmed-time preview, and Apply, Cancel and Undo Last Correction.
+- Reuse Quick Sync for offset and uniform drift, and Advanced Sync for additional points. Keep confirmed markers and the authored tempo in the existing project format.
+
+### Milestone 008-C.1.1-B — Recording timing trace
+
+- Added an opt-in local synchronization trace linking browser samples and bounded delivery latency to the projected score and painted playhead.
+- Added seek request and confirmation records and a Sync Editor action for logging a listener-matched score beat and confirmed video time.
+- Made local tracing discoverable in Settings and included the calculated beat, signed alignment differences and adjacent Advanced anchors in matched-beat captures.
+- Fixed fractional-millisecond downbeat seeks landing just before the selected bar and eliminated the cursor jump between adjacent bars on the same wrapped staff.
+- Restored visibility of Practice panels in YouTube mode and enabled synchronized section and bookmark navigation within coverage.
+- Verified encoded tempo steps across legacy and modern Guitar Pro, repeat expansion, local playback and both synchronization maps. Documented the missing tempo events in the reproduction source and the remaining audible landmark checks.
+- Added an authored tempo editor to Practice and Sync Editor. Applying changes refreshes score duration, local playback, notation and recording maps while preserving recording markers.
+
+### Milestone 008-C.1.1-A — Recording drift investigation
+
+- Fixed delayed appearance and disappearance of the recording cursor at synchronization coverage edges. Coverage checks and the cursor now use the same fresh recording time estimate.
+- Added deterministic timing and viewport regressions for long playback, delayed player reports, repeat boundaries and auto-follow.
+
+### Milestone 008-C.1 — Sync accuracy and score seeking
+
+- Display authored score duration and recording duration separately. Use the expanded terminal boundary for progress and distinguish the effective duration at the selected speed.
+- Add optional two-point drift correction to Quick Sync. Keep signed single-offset alignment as the default and retain separate Advanced Sync anchors.
+- Seek from engraved note positions, rests and empty beats in Practice. Recording mode uses the synchronized occurrence and keeps the cursor on confirmed video time.
+- Add an interactive, track-selectable tablature preview for reviewing and editing Advanced Sync marker positions.
+
 ### Milestone 008-B.2.1 — Quick Sync
 
 - Added a signed Quick Sync offset as the default for new video associations, with fine adjustment, confirmed-time alignment, and a compact Practice menu. Existing Advanced Sync projects retain their markers and mode.

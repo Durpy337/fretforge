@@ -226,11 +226,16 @@ pub(in crate::ui) fn controls(
             reveal = true;
         }
         let speed = playback.speed();
+        let duration_hint = if playback.repeat_error().is_some() || playback.unresolved_navigation() {
+            "Duration at the current speed omits unresolved navigation. Loop rests and count-in are excluded."
+        } else {
+            "Score duration at the current speed. Loop rests and count-in are excluded."
+        };
         ui.label(format!(
             "{} / {}",
             time_label(seconds / speed),
-            time_label(end / speed)
-        )).on_hover_text("Position and estimated duration at the current speed. Loop rests and count-in are excluded.");
+            time_label(playback.effective_duration())
+        )).on_hover_text(duration_hint);
         if let Some(p) = playback.position(now) {
             ui.menu_button(format!(
                 "Measure {} · Beat {} · {:.1} BPM",
@@ -568,42 +573,63 @@ pub(super) fn click_panel(ui: &mut Ui, playback: &mut Audition) {
     });
 }
 
+pub(super) enum NavigationPosition {
+    Score(Option<(Tick, Option<Uuid>)>),
+    Recording(Option<fretforge::transport::Position>),
+}
+
+pub(super) struct Navigation {
+    pub tick: Tick,
+    pub track: Option<Uuid>,
+}
+
 pub(super) fn navigation(
     ui: &mut Ui,
     personal: &mut Personal,
     song: &Song,
     track: usize,
-    selected: Option<(Tick, Option<Uuid>)>,
+    position: NavigationPosition,
     playback: &mut Audition,
     now: Instant,
-) -> Option<Option<Uuid>> {
+) -> Option<Navigation> {
     let mut navigation = None;
+    let recording = matches!(position, NavigationPosition::Recording(_));
     ui.collapsing("Sections and personal bookmarks", |ui| {
         egui::ScrollArea::vertical()
             .id_salt("practice_bookmarks")
             .max_height(195.0)
             .show(ui, |ui| {
+                if recording {
+                    ui.small("Choose a section or bookmark within the synchronized range to seek the recording. Bookmark speed and loop settings apply to local playback.");
+                }
                 ui.strong("Song sections");
                 for (index, measure) in song.measures.iter().enumerate() {
                     if let Some(name) = &measure.section
                         && ui.button(format!("{name} · M{}", index + 1)).clicked()
                     {
-                        playback.seek(playback.timeline().starts()[index], now);
-                        navigation = Some(None);
+                        let tick = playback.timeline().starts()[index];
+                        if !recording {
+                            playback.seek(tick, now);
+                        }
+                        navigation = Some(Navigation { tick, track: None });
                     }
                 }
                 ui.separator();
                 ui.strong("Personal bookmarks");
-                if ui.button("Bookmark current position").clicked() {
+                if ui.add_enabled(!matches!(position, NavigationPosition::Recording(None)),
+                    egui::Button::new("Bookmark current position"))
+                    .on_disabled_hover_text("Wait for a position within synchronization coverage.")
+                    .clicked()
+                {
                     let (_, tick) = playback.occurrence(now);
-                    let range = playback
-                        .enabled
+                    let range = (playback.enabled && !recording)
                         .then(|| playback.bounds.0.zip(playback.bounds.1))
                         .flatten();
-                    let (tick, note) = if range.is_some() || playback.state() == State::Playing {
-                        (tick.round() as Tick, None)
-                    } else {
-                        selected.unwrap_or((tick.round() as Tick, None))
+                    let (tick, note) = match position {
+                        NavigationPosition::Recording(Some(position)) => (position.tick.round() as Tick, None),
+                        NavigationPosition::Recording(None) => return,
+                        NavigationPosition::Score(selected) if range.is_none() && playback.state() != State::Playing => selected.unwrap_or((tick.round() as Tick, None)),
+                        NavigationPosition::Score(_) => (tick.round() as Tick, None),
                     };
                     personal.bookmarks.push(Bookmark {
                         name: format!("Bookmark {}", personal.bookmarks.len() + 1),
@@ -686,18 +712,18 @@ pub(super) fn navigation(
                                     .clicked()
                                     && let Some(tick) = destination
                                 {
-                                    playback.seek(tick, now);
-                                    playback.set_speed(bookmark.speed, now);
-                                    playback.set_bounds(
-                                        bookmark
-                                            .range
-                                            .map_or((None, None), |(a, b)| (Some(a), Some(b))),
-                                        bookmark.range.is_some(),
-                                        now,
-                                    );
-                                    navigation = Some(bookmark.track.filter(|id| {
+                                    if !recording {
+                                        playback.seek(tick, now);
+                                        playback.set_speed(bookmark.speed, now);
+                                        playback.set_bounds(
+                                            bookmark.range.map_or((None, None), |(a, b)| (Some(a), Some(b))),
+                                            bookmark.range.is_some(), now,
+                                        );
+                                    }
+                                    let track = bookmark.track.filter(|id| {
                                         song.tracks.iter().any(|track| track.id == *id)
-                                    }));
+                                    });
+                                    navigation = Some(Navigation { tick, track });
                                 }
                                 if ui.button("Delete bookmark").clicked() {
                                     remove = Some(index);

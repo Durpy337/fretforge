@@ -8,6 +8,8 @@ use fretforge::recording::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::trace::SessionTrace;
+
 const MAX_MEDIA_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_RATES: usize = 24;
 const ACK_TIMEOUT: Duration = Duration::from_secs(4);
@@ -29,6 +31,7 @@ pub(super) struct Request {
     session: Uuid,
     id: u32,
     command: Command,
+    seek_paused: bool,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +46,7 @@ struct Report {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Event {
     Sample {
+        browser_us: Option<u64>,
         video_id: Option<String>,
         handled: u32,
         state: i8,
@@ -52,6 +56,11 @@ enum Event {
         rates: Vec<u16>,
         volume: u8,
         muted: bool,
+    },
+    ClockProbe {
+        probe_id: u32,
+        browser_received_us: u64,
+        browser_sent_us: u64,
     },
     Error {
         code: u16,
@@ -118,17 +127,20 @@ struct Pending {
     command: Command,
     sent: Instant,
     prior: Observation,
+    precise_seek: bool,
 }
 
 pub(super) struct State {
-    session: Uuid,
+    pub(super) session: Uuid,
     video_id: String,
     sequence: u32,
     handled: u32,
+    seek_floor: u32,
     serial: u32,
     pending: Option<Pending>,
     clock: Clock,
     view: View,
+    pub(super) trace: Option<SessionTrace>,
 }
 
 impl State {
@@ -138,9 +150,11 @@ impl State {
             video_id,
             sequence: 0,
             handled: 0,
+            seek_floor: 0,
             serial: 0,
             pending: None,
             clock: Clock::default(),
+            trace: None,
             view: View {
                 status: Status::Loading,
                 observation: None,
@@ -172,14 +186,34 @@ impl State {
     }
 
     pub(super) fn ready_command(&mut self, command: Command, now: Instant) -> Option<Request> {
+        self.ready(command, now, false)
+    }
+
+    pub(super) fn ready_preview_seek(&mut self, position: u64, now: Instant) -> Option<Request> {
+        self.ready(Command::Seek(position), now, true)
+    }
+
+    fn ready(&mut self, command: Command, now: Instant, precise_seek: bool) -> Option<Request> {
         let Status::Playback(state) = self.view(now).status else {
             return None;
         };
-        let prior = self.view.observation?;
-        if self.pending.is_some()
-            || (!prior.fresh(now) && !matches!(command, Command::Pause | Command::Stop))
-        {
+        let mut prior = self.view.observation?;
+        let blocked = self.pending.as_ref().is_some_and(|pending| {
+            !matches!(
+                (pending.command, command),
+                (Command::Seek(_), Command::Seek(_))
+            )
+        });
+        if blocked || (!prior.fresh(now) && !matches!(command, Command::Pause | Command::Stop)) {
             return None;
+        }
+        if matches!(command, Command::Seek(_)) {
+            if let Some(pending) = &self.pending {
+                // A second click during the first seek's buffering keeps its play intent.
+                prior.state = pending.prior.state;
+            } else if state == PlaybackState::Buffering {
+                return None;
+            }
         }
         let allowed = match command {
             Command::Play => !matches!(state, PlaybackState::Playing | PlaybackState::Buffering),
@@ -199,7 +233,7 @@ impl State {
         if !allowed {
             return None;
         }
-        self.issue(command, prior, now)
+        self.issue(command, prior, now, precise_seek)
     }
 
     pub(super) fn pause_for_hide(&mut self, now: Instant) -> Option<Request> {
@@ -208,10 +242,16 @@ impl State {
             return None;
         }
         // Supersede a queued Play or Seek with a new Pause on the same ordered lane.
-        self.issue(Command::Pause, prior, now)
+        self.issue(Command::Pause, prior, now, false)
     }
 
-    fn issue(&mut self, command: Command, prior: Observation, now: Instant) -> Option<Request> {
+    fn issue(
+        &mut self,
+        command: Command,
+        prior: Observation,
+        now: Instant,
+        precise_seek: bool,
+    ) -> Option<Request> {
         let id = self.serial.checked_add(1)?;
         self.serial = id;
         self.pending = Some(Pending {
@@ -219,14 +259,28 @@ impl State {
             command,
             sent: now,
             prior,
+            precise_seek,
         });
         self.view.pending = true;
         self.view.warning = None;
+        if let (Some(trace), Command::Seek(target)) = (&self.trace, command) {
+            trace.write(serde_json::json!({
+                "kind": "seek_requested", "command": id, "target_ms": target,
+            }));
+        }
         Some(Request {
             session: self.session,
             id,
             command,
+            seek_paused: matches!(command, Command::Seek(_))
+                && prior.state != PlaybackState::Playing,
         })
+    }
+
+    pub(super) fn delivered(&mut self, request: &Request) {
+        if matches!(request.command, Command::Seek(_)) {
+            self.seek_floor = self.seek_floor.max(request.id);
+        }
     }
 
     pub(super) fn delivery_failed(&mut self) {
@@ -262,6 +316,7 @@ impl State {
         }
         match report.event {
             Event::Sample {
+                browser_us,
                 video_id,
                 handled,
                 state,
@@ -284,7 +339,11 @@ impl State {
                     || (video_id.is_none() && state == PlaybackState::Ready);
                 if !matches_video
                     || handled < self.handled
+                    || handled < self.seek_floor
                     || handled > self.serial
+                    || self.pending.as_ref().is_some_and(|pending| {
+                        matches!(pending.command, Command::Seek(_)) && handled < pending.id
+                    })
                     || position > MAX_MEDIA_MS
                     || duration > MAX_MEDIA_MS
                     || !(100..=8000).contains(&rate)
@@ -315,8 +374,34 @@ impl State {
                         Command::Seek(target) => {
                             let distance = position.abs_diff(target);
                             let initial_distance = pending.prior.position.0.abs_diff(target);
-                            state != PlaybackState::Buffering
-                                && distance <= 1000
+                            let was_playing = pending.prior.state == PlaybackState::Playing;
+                            let matches_play_state = if was_playing {
+                                matches!(state, PlaybackState::Playing | PlaybackState::Ended)
+                            } else {
+                                matches!(
+                                    state,
+                                    PlaybackState::Ready
+                                        | PlaybackState::Paused
+                                        | PlaybackState::Ended
+                                )
+                            };
+                            let near = if pending.precise_seek {
+                                let playing_lead = if was_playing {
+                                    now.saturating_duration_since(pending.sent)
+                                        .min(Duration::from_millis(350))
+                                        .as_millis() as u64
+                                        * u64::from(rate)
+                                        / 1000
+                                } else {
+                                    0
+                                };
+                                (target.saturating_sub(100)..=target + 100 + playing_lead)
+                                    .contains(&position)
+                            } else {
+                                distance <= 1000
+                            };
+                            matches_play_state
+                                && near
                                 && (distance + 80 <= initial_distance
                                     || distance <= 120
                                         && (distance < initial_distance || initial_distance == 0))
@@ -332,6 +417,14 @@ impl State {
                         })
                 });
                 if confirmed.is_some() {
+                    if let (Some(trace), Some(pending)) = (&self.trace, confirmed)
+                        && let Command::Seek(target) = pending.command
+                    {
+                        trace.write(serde_json::json!({
+                            "kind": "seek_confirmed", "command": pending.id, "report": report.sequence,
+                            "target_ms": target, "confirmed_ms": position,
+                        }));
+                    }
                     self.clear_pending(None);
                 }
                 self.clock
@@ -339,12 +432,26 @@ impl State {
                 self.handled = handled;
                 self.view.status = Status::Playback(state);
                 self.view.observation = self.clock.latest();
+                if let (Some(trace), Some(observation)) = (&mut self.trace, self.view.observation) {
+                    trace.sample(report.sequence, browser_us, observation, duration);
+                }
                 if duration > 0 {
                     self.view.duration = Some(Milliseconds(duration));
                 }
                 self.view.rates = rates;
                 self.view.volume = volume;
                 self.view.muted = muted;
+            }
+            Event::ClockProbe {
+                probe_id,
+                browser_received_us,
+                browser_sent_us,
+            } => {
+                if !self.trace.as_mut().is_some_and(|trace| {
+                    trace.calibrated(probe_id, browser_received_us, browser_sent_us, now)
+                }) {
+                    return false;
+                }
             }
             Event::Error { code } => {
                 self.view.status = Status::Error(code);
@@ -444,7 +551,7 @@ mod tests {
         assert!(state.view(now).pending);
         assert!(event(&mut state, now, 5, sample(2, 201, pause.id, 1000)));
         let seek = state.ready_command(Command::Seek(4000), now).unwrap();
-        assert!(state.ready_command(Command::Seek(4500), now).is_none());
+        assert!(state.ready_command(Command::Play, now).is_none());
         assert!(event(&mut state, now, 6, sample(2, 201, seek.id, 1000)));
         assert!(state.view(now).pending);
         assert!(event(&mut state, now, 7, sample(2, 4030, seek.id, 1000)));
@@ -509,6 +616,88 @@ mod tests {
         assert!(state.view(now).pending);
         assert!(event(&mut state, now, 3, sample(2, 1100, seek.id, 1000)));
         assert!(!state.view(now).pending);
+    }
+
+    #[test]
+    fn a_new_seek_supersedes_the_old_one_and_confirms_the_playback_state() {
+        let now = Instant::now();
+        for state in [1, 2] {
+            let mut bridge = State::new(Uuid::new_v4(), "M7lc1UVf-VE".into());
+            assert!(event(&mut bridge, now, 1, sample(state, 1000, 0, 1000)));
+            let old = bridge.ready_command(Command::Seek(3000), now).unwrap();
+            let new = bridge.ready_command(Command::Seek(7000), now).unwrap();
+            assert!(!event(
+                &mut bridge,
+                now,
+                2,
+                sample(state, 3000, old.id, 1000)
+            ));
+            assert_eq!(
+                bridge.view(now).observation.unwrap().position,
+                Milliseconds(1000)
+            );
+            assert!(event(&mut bridge, now, 3, sample(3, 7000, new.id, 1000)));
+            assert!(bridge.view(now).pending);
+            assert!(event(
+                &mut bridge,
+                now,
+                4,
+                sample(state, 7020, new.id, 1000)
+            ));
+            let view = bridge.view(now);
+            assert!(!view.pending);
+            assert_eq!(view.observation.unwrap().position, Milliseconds(7020));
+            assert!(!event(
+                &mut bridge,
+                now,
+                5,
+                sample(state, 3000, old.id, 1000)
+            ));
+        }
+    }
+
+    #[test]
+    fn preview_seek_rejects_the_superseded_landing_and_old_reports_after_timeout() {
+        let now = Instant::now();
+        for transport in [1, 2] {
+            let mut player = State::new(Uuid::new_v4(), "M7lc1UVf-VE".into());
+            assert!(event(&mut player, now, 1, sample(transport, 1000, 0, 1000)));
+            let early = player.ready_preview_seek(3600, now).unwrap();
+            player.delivered(&early);
+            let final_seek = player.ready_preview_seek(3900, now).unwrap();
+            player.delivered(&final_seek);
+            assert_eq!(final_seek.seek_paused, transport == 2);
+            assert!(!event(
+                &mut player,
+                now,
+                2,
+                sample(transport, 3600, early.id, 1000)
+            ));
+            assert!(event(
+                &mut player,
+                now,
+                3,
+                sample(transport, 3600, final_seek.id, 1000)
+            ));
+            assert!(player.view(now).pending);
+            assert!(event(
+                &mut player,
+                now,
+                4,
+                sample(transport, 3900, final_seek.id, 1000)
+            ));
+            assert!(!player.view(now).pending);
+            let later = player.ready_preview_seek(5000, now).unwrap();
+            player.delivered(&later);
+            let timeout = now + ACK_TIMEOUT;
+            assert!(!player.view(timeout).pending);
+            assert!(!event(
+                &mut player,
+                timeout,
+                5,
+                sample(transport, 3900, final_seek.id, 1000)
+            ));
+        }
     }
 
     #[test]

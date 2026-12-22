@@ -999,9 +999,12 @@ impl Dialog {
             if preview.written_duration {
                 " written duration"
             } else {
-                " estimated"
+                " authored duration"
             }
         ));
+        if preview.unresolved_navigation {
+            ui.small("Duration may differ from the source playback because some navigation is unsupported.");
+        }
         ui.small(format!(
             "{:.1} BPM · {}/{} initial meter",
             f64::from(preview.initial_tempo) / 1000.0,

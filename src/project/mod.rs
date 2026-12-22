@@ -129,21 +129,38 @@ impl Project {
             validate_lanes(&mut strings, "arrangement string")?;
         }
 
-        let order = self
+        let playback = self
             .recordings
             .iter()
-            .any(|recording| !recording.sync_markers.is_empty())
-            .then(|| PlaybackMap::expanded(&self.song, &Timeline::new(&self.song)))
+            .any(|recording| {
+                !recording.sync_markers.is_empty()
+                    || recording.sync_settings().quick.drift.is_some()
+            })
+            .then(|| {
+                let timeline = Timeline::new(&self.song);
+                let order = PlaybackMap::expanded(&self.song, &timeline)?;
+                Ok((timeline, order))
+            })
             .transpose()
-            .map_err(|error| {
+            .map_err(|error: &str| {
                 ValidationError(format!("Cannot resolve recording sync markers: {error}"))
             })?;
         for recording in &self.recordings {
             index.add_id(recording.id)?;
             recording.validate(&self.song, &index)?;
-            if let Some(order) = &order {
-                SyncScore::new(&self.song, order)
-                    .validate_markers(&recording.sync_markers, recording.duration)?;
+            if let Some((timeline, order)) = &playback {
+                let score = SyncScore::new(&self.song, order);
+                score.validate_markers(&recording.sync_markers, recording.duration)?;
+                let quick = recording.sync_settings().quick;
+                if quick
+                    .drift
+                    .is_some_and(|drift| drift.score_timing == order.timing())
+                    && quick.transform(&score, timeline).is_none()
+                {
+                    return Err(ValidationError(
+                        "Quick Sync requires two distinct, chronological alignment points.".into(),
+                    ));
+                }
                 for marker in &recording.sync_markers {
                     index.add_id(marker.id)?;
                 }

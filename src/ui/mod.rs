@@ -8,6 +8,7 @@ mod preferences;
 mod projects;
 mod search;
 mod tab;
+mod tempo;
 mod theme;
 mod video;
 mod workspaces;
@@ -75,6 +76,7 @@ pub struct FretForge {
     open_recent: Option<PathBuf>,
     open_demo: bool,
     practice: tab::Practice,
+    tempo_editor: Option<tempo::Editor>,
     video: video::Panel,
     allow_close: bool,
     audio_panel: audio_ui::AudioPanel,

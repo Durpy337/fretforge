@@ -41,6 +41,7 @@ pub struct Candidate {
 pub struct Preview {
     pub seconds: f64,
     pub written_duration: bool,
+    pub unresolved_navigation: bool,
     pub initial_tempo: u32,
     pub initial_meter: Meter,
     pub tracks: Vec<TrackPreview>,
@@ -140,6 +141,14 @@ impl Candidate {
         let expanded = PlaybackMap::expanded(song, &timeline);
         let preview = Preview {
             written_duration: expanded.is_err(),
+            unresolved_navigation: imported
+                .report
+                .warnings
+                .iter()
+                .any(|warning| warning.kind == super::WarningKind::Navigation)
+                || expanded
+                    .as_ref()
+                    .is_ok_and(PlaybackMap::unresolved_navigation),
             seconds: expanded.map_or_else(
                 |_| PlaybackMap::written(song, &timeline).end(),
                 |map| map.end(),

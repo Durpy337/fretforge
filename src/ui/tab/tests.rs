@@ -169,6 +169,34 @@ fn measured_wrapping_zoom_horizontal_and_rhythmic_spacing() -> TestResult {
 }
 
 #[test]
+fn cursor_is_continuous_across_adjacent_bars_on_the_same_staff() -> TestResult {
+    let project = demo()?;
+    let timeline = Timeline::new(&project.song);
+    let score =
+        TabScore::new(&project.song, &project.song.tracks[0], &timeline).ok_or("expected score")?;
+    for mode in [Mode::Wrapped, Mode::Horizontal] {
+        let layout = Layout::new(&score, options(1150.0, mode), measure_text);
+        let (mut same_staff, mut next_staff) = (0, 0);
+        for &start in &timeline.starts()[1..score.measures.len()] {
+            let tick = start as f64;
+            let (left_system, left) = layout.point_at(tick.next_down()).ok_or("before bar")?;
+            let (right_system, right) = layout.point_at(tick).ok_or("at bar")?;
+            if left_system == right_system {
+                same_staff += 1;
+                assert!((left.x - right.x).abs() < 0.01, "{mode:?} at tick {tick}");
+                assert_eq!(left.y, right.y);
+            } else {
+                next_staff += 1;
+                assert!(right.y > left.y && right.x < left.x);
+            }
+        }
+        assert!(same_staff > 0);
+        assert_eq!(next_staff > 0, mode == Mode::Wrapped);
+    }
+    Ok(())
+}
+
+#[test]
 fn hit_testing_articulation_lanes_and_seek_interpolation() -> TestResult {
     let mut project = demo()?;
     let track = &mut project.song.tracks[0];
@@ -218,6 +246,59 @@ fn hit_testing_articulation_lanes_and_seek_interpolation() -> TestResult {
             .iter()
             .any(|column| column.rhythm.len() >= 2)
     );
+    Ok(())
+}
+
+#[test]
+fn score_clicks_resolve_rests_and_empty_space_in_both_layouts() -> TestResult {
+    let (mut song, mut track) = fixture(InstrumentPreset::Guitar6.tuning(false))?;
+    song.measures.push(song.measures[0].clone());
+    track.events.push(Event {
+        measure: 0,
+        voice: 0,
+        offset_ticks: 480,
+        duration_ticks: 240,
+        kind: EventKind::Rest,
+    });
+    let later = Event {
+        offset_ticks: 960,
+        ..track.events[0].clone()
+    };
+    track.events.push(later);
+    let timeline = Timeline::new(&song);
+    let score = TabScore::new(&song, &track, &timeline).ok_or("expected tuned score")?;
+    for mode in [Mode::Wrapped, Mode::Horizontal] {
+        for zoom in [0.8, 1.5] {
+            let layout = Layout::new(
+                &score,
+                Options {
+                    zoom,
+                    ..options(180.0, mode)
+                },
+                measure_text,
+            );
+            let pad = 6.0 * layout.metrics.unit;
+            for (index, tick) in [(0, 480), (0, 720), (1, 2400)] {
+                let bounds = &score.measures[index];
+                let geom = &layout.measures[index];
+                let system = &layout.systems[geom.system];
+                let x = geom.x_at(tick as f64, bounds.start, bounds.end, pad);
+                assert_eq!(
+                    layout.hit(
+                        &score,
+                        pos2(x, system.top + system.staff + layout.staff_height + 5.0)
+                    ),
+                    Some(Hit::Measure(index))
+                );
+                assert_eq!(layout.seek_tick(index, x), tick);
+                let y = system.top + system.staff - 6.5 * layout.metrics.unit;
+                assert_eq!(
+                    layout.anchor_hit(index, pos2(x, y), &[(index, tick)]),
+                    Some(tick)
+                );
+            }
+        }
+    }
     Ok(())
 }
 

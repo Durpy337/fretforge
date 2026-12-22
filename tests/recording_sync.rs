@@ -28,6 +28,134 @@ fn split_endings() -> Song {
     song
 }
 
+#[test]
+fn authored_and_effective_duration_use_the_terminal_expanded_boundary() {
+    use fretforge::{music::Meter, transport::Transport};
+
+    let mut song = split_endings();
+    song.tempos.push(Tempo {
+        tick: 240,
+        milli_bpm: 60_000,
+    });
+    song.measures[3].meter = Meter {
+        beats: 3,
+        denominator: 4,
+    };
+    let transport = Transport::new(&song);
+    let order = transport.order();
+    assert_eq!(order.expanded_end_tick(), 6240);
+    assert_eq!(transport.end_seconds(), 12.5);
+    assert_eq!(order.seconds_at_expanded(transport.timeline(), 6240), 12.5);
+    assert_eq!(order.duration_at_speed(0.5), 25.0);
+    assert_eq!(order.duration_at_speed(1.25), 10.0);
+    assert_eq!(order.duration_at_speed(2.0), 6.25);
+
+    let mut long = Song::blank();
+    long.tempos[0].milli_bpm = 137_000;
+    long.measures = vec![long.measures[0].clone(); 2048];
+    let timeline = Timeline::new(&long);
+    let many = PlaybackMap::expanded(&long, &timeline).unwrap();
+    let expected = 2048.0 * 4.0 * 60.0 / 137.0;
+    let error = (many.end() - expected).abs();
+    println!("2,048 bars at 137 BPM, duration error {error:e} seconds");
+    assert!(error < 1e-10);
+}
+
+#[test]
+fn quick_correction_restores_a_known_timing_scale_and_survives_reopen() {
+    use fretforge::recording::quick::{
+        DriftCorrection, OffsetMap, OffsetSource, QuickSync, SyncMode, SyncSettings,
+    };
+
+    let mut song = split_endings();
+    song.tempos.push(Tempo {
+        tick: 240,
+        milli_bpm: 60_000,
+    });
+    let timeline = Timeline::new(&song);
+    let order = PlaybackMap::expanded(&song, &timeline).unwrap();
+    let score = SyncScore::new(&song, &order);
+    let drift = DriftCorrection {
+        first: marker(0, 0, 1, 0).position,
+        second: score.terminal_position().unwrap(),
+        offset_delta_ms: 800,
+        score_timing: order.timing(),
+    };
+    let mut quick = QuickSync {
+        offset_ms: -250,
+        source: OffsetSource::Aligned,
+        drift: Some(drift),
+    };
+    let first = score.resolve(drift.first).unwrap().expanded_tick;
+    let first_ms = order.seconds_at_expanded(&timeline, first) * 1000.0;
+    let media_end = order.end() * 1000.0 + 550.0;
+    let map = OffsetMap::new(&score, &timeline, quick, Some(Milliseconds(30_000))).unwrap();
+    assert!(
+        (map.recording_at(&timeline, &order, first as f64).unwrap() - (first_ms - 250.0)).abs()
+            < 1e-9
+    );
+    assert!((map.recording_range().end() - media_end).abs() < 1e-9);
+    let after = map.score_at(&timeline, &order, media_end).unwrap();
+    assert!((after.expanded_tick - order.expanded_end_tick() as f64).abs() < 1e-8);
+    let mut worst = 0.0_f64;
+    for tick in (first..=order.expanded_end_tick()).map(|tick| tick as f64) {
+        let media = map.recording_at(&timeline, &order, tick).unwrap();
+        let back = map
+            .score_at(&timeline, &order, media)
+            .unwrap()
+            .expanded_tick;
+        worst = worst.max((back - tick).abs());
+    }
+    println!("Known 800 ms end drift removed, worst inverse error {worst:e} ticks");
+    assert!(worst < 1e-8);
+    let shifted = QuickSync {
+        offset_ms: 250,
+        ..quick
+    };
+    assert!(
+        (shifted.transform(&score, &timeline).unwrap().0
+            - quick.transform(&score, &timeline).unwrap().0
+            - 500.0)
+            .abs()
+            < 1e-9
+    );
+    for invalid in [
+        DriftCorrection {
+            second: drift.first,
+            ..drift
+        },
+        DriftCorrection {
+            offset_delta_ms: -50_000,
+            ..drift
+        },
+    ] {
+        quick.drift = Some(invalid);
+        assert!(quick.transform(&score, &timeline).is_none());
+    }
+    quick.drift = Some(drift);
+    let mut project = Project::new(song);
+    let mut recording = Recording::youtube("Two-point study".into(), "M7lc1UVf-VE").unwrap();
+    recording.synchronization = Some(SyncSettings {
+        mode: SyncMode::Quick,
+        quick,
+    });
+    project.recordings.push(recording);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("drift.ffsong");
+    project.save_new(&path).unwrap();
+    let mut reopened = Project::load(&path).unwrap();
+    assert_eq!(reopened.recordings[0].sync_settings().quick, quick);
+    reopened.song.tempos[0].milli_bpm += 1;
+    reopened.validate().unwrap();
+    let timeline = Timeline::new(&reopened.song);
+    let order = PlaybackMap::expanded(&reopened.song, &timeline).unwrap();
+    assert!(
+        quick
+            .transform(&SyncScore::new(&reopened.song, &order), &timeline)
+            .is_none()
+    );
+}
+
 fn marker(measure: u32, offset_ticks: u32, occurrence: u32, timestamp: u64) -> SyncMarker {
     SyncMarker {
         id: Uuid::new_v4(),
@@ -428,7 +556,8 @@ fn quick_sync_maps_signed_offsets_through_tempo_changes_and_clips_media_boundari
     });
     let timeline = Timeline::new(&song);
     let order = PlaybackMap::expanded(&song, &timeline).unwrap();
-    let zero = OffsetMap::new(&order, QuickSync::default(), None).unwrap();
+    let score = SyncScore::new(&song, &order);
+    let zero = OffsetMap::new(&score, &timeline, QuickSync::default(), None).unwrap();
     assert_eq!(zero.recording_at(&timeline, &order, 0.0), Some(0.0));
     assert_eq!(zero.recording_at(&timeline, &order, 360.0), Some(500.0));
     let repeat = zero.score_at(&timeline, &order, 4750.0).unwrap();
@@ -436,7 +565,8 @@ fn quick_sync_maps_signed_offsets_through_tempo_changes_and_clips_media_boundari
     let ending = zero.score_at(&timeline, &order, 5500.0).unwrap();
     assert_eq!((ending.occurrence_index, ending.written_tick), (3, 2400.0));
     let positive = OffsetMap::new(
-        &order,
+        &score,
+        &timeline,
         QuickSync {
             offset_ms: 1250,
             ..QuickSync::default()
@@ -450,7 +580,8 @@ fn quick_sync_maps_signed_offsets_through_tempo_changes_and_clips_media_boundari
     assert_eq!(positive.score_at(&timeline, &order, 6000.0), Some(repeat));
 
     let negative = OffsetMap::new(
-        &order,
+        &score,
+        &timeline,
         QuickSync {
             offset_ms: -500,
             ..QuickSync::default()
@@ -470,7 +601,8 @@ fn quick_sync_maps_signed_offsets_through_tempo_changes_and_clips_media_boundari
     );
     assert!(
         OffsetMap::new(
-            &order,
+            &score,
+            &timeline,
             QuickSync {
                 offset_ms: -60_000,
                 ..QuickSync::default()
@@ -481,7 +613,8 @@ fn quick_sync_maps_signed_offsets_through_tempo_changes_and_clips_media_boundari
     );
     assert!(
         OffsetMap::new(
-            &order,
+            &score,
+            &timeline,
             QuickSync {
                 offset_ms: 6000,
                 ..QuickSync::default()
@@ -524,6 +657,7 @@ fn native_file_keeps_both_sync_modes_and_reads_prior_recordings_as_advanced() {
     let quick = QuickSync {
         offset_ms: -3721,
         source: OffsetSource::Aligned,
+        ..QuickSync::default()
     };
     reopened.recordings[0].synchronization = Some(SyncSettings {
         mode: SyncMode::Quick,

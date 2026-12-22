@@ -28,11 +28,13 @@ let player;
 let polling;
 const send = (event) => window.chrome.webview.postMessage({ session, sequence: ++sequence, event });
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+const monotonicUs = () => Math.round(performance.now() * 1000);
 
 function sample() {
   if (!player) return;
   const state = player.getPlayerState();
   const position = Math.round(player.getCurrentTime() * 1000);
+  const browserUs = monotonicUs();
   const duration = Math.round(player.getDuration() * 1000);
   const rate = Math.round(player.getPlaybackRate() * 1000);
   const volume = Math.round(player.getVolume());
@@ -42,11 +44,18 @@ function sample() {
   try { videoId = new URL(player.getVideoUrl()).searchParams.get("v"); } catch {}
   const rates = player.getAvailablePlaybackRates().slice(0, 24)
     .map(value => Math.round(value * 1000)).filter(value => integer(value, 100, 8000));
-  send({ kind: "sample", video_id: videoId, handled, state: state ?? -1, position, duration, rate, rates, volume, muted: player.isMuted() });
+  send({ kind: "sample", browser_us: browserUs, video_id: videoId, handled, state: state ?? -1, position, duration, rate, rates, volume, muted: player.isMuted() });
 }
 
 window.chrome.webview.addEventListener("message", ({data}) => {
-  if (!player || !data || data.session !== session || !integer(data.id, handled + 1, 0xffffffff)
+  const receivedUs = monotonicUs();
+  if (!data || data.session !== session) return;
+  if (integer(data.clock_probe, 1, 0xffffffff)) {
+    send({kind: "clock_probe", probe_id: data.clock_probe,
+          browser_received_us: receivedUs, browser_sent_us: monotonicUs()});
+    return;
+  }
+  if (!player || !integer(data.id, handled + 1, 0xffffffff)
       || !data.command) return;
   handled = data.id;
   const {kind, value} = data.command;
@@ -63,6 +72,7 @@ window.chrome.webview.addEventListener("message", ({data}) => {
           player.cueVideoById({videoId: video, startSeconds: value / 1000});
         } else {
           player.seekTo(value / 1000, true);
+          if (data.seek_paused === true && state !== 2) player.pauseVideo();
         }
         break;
       }

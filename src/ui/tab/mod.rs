@@ -5,6 +5,7 @@ mod paint;
 pub(super) mod practice_controls;
 mod score;
 mod symbols;
+mod sync_preview;
 pub(super) mod tuning;
 mod viewport;
 
@@ -24,6 +25,9 @@ use self::{
     viewport::Viewport,
 };
 use super::{FretForge, audio_ui::mix_buttons, preferences::Workspace, projects::Transition};
+pub(super) use sync_preview::{PreviewAction, SyncPreview};
+#[cfg(any(test, all(windows, feature = "webview2")))]
+pub(super) use viewport::ScrubPhase;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
@@ -84,9 +88,15 @@ impl FretForge {
         ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
         ui.spacing_mut().slider_width = 70.0;
         let now = Instant::now();
+        if !self.practice.focus && self.session.document.is_some() {
+            self.tempo_editor(ui);
+        }
         let recording_active = self.session.source == super::PlaybackSource::YouTube;
         if recording_active && !self.practice.focus() {
-            self.quick_practice_controls(ui, now);
+            if !self.video.assisted.active() {
+                self.quick_practice_controls(ui, now);
+            }
+            self.assisted_practice_controls(ui, now);
         }
         let recording = recording_active.then(|| self.recording_projection(now));
         let Some(document) = &mut self.session.document else {
@@ -275,48 +285,66 @@ impl FretForge {
                 }
             });
         }
-        if !viewer.focus && !recording_active {
+        let mut recording_seek = None;
+        if !viewer.focus {
             let controls_height = (ui.available_height() * 0.48).clamp(85.0, 300.0);
             egui::ScrollArea::vertical()
                 .id_salt("practice_settings")
                 .max_height(controls_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    let (_, tick) = playback.occurrence(now);
-                    let previous_loop = (playback.bounds, playback.enabled);
-                    practice_controls::loop_panel(
-                        ui,
-                        playback,
-                        song,
-                        tick.round() as _,
-                        viewer.viewport.selected.map(|s| s.0),
-                        &mut viewer.selecting_loop,
-                        now,
-                    );
-                    if previous_loop != (playback.bounds, playback.enabled) {
-                        viewer.viewport.suspended = false;
-                        viewer.viewport.reveal = true;
+                    if recording_active {
+                        ui.collapsing("A–B loop and training", |ui| {
+                            ui.label("Looping and speed training are unavailable during YouTube playback. Switch to Synthesized or Silent practice for A–B loops, or Synthesized for speed training.");
+                        });
+                        ui.collapsing("Metronome and count-in settings", |ui| {
+                            ui.label("Clicks and count-in require Synthesized playback.");
+                        });
+                    } else {
+                        let (_, tick) = playback.occurrence(now);
+                        let previous_loop = (playback.bounds, playback.enabled);
+                        practice_controls::loop_panel(
+                            ui,
+                            playback,
+                            song,
+                            tick.round() as _,
+                            viewer.viewport.selected.map(|s| s.0),
+                            &mut viewer.selecting_loop,
+                            now,
+                        );
+                        if previous_loop != (playback.bounds, playback.enabled) {
+                            viewer.viewport.suspended = false;
+                            viewer.viewport.reveal = true;
+                        }
+                        practice_controls::click_panel(ui, playback);
                     }
-                    practice_controls::click_panel(ui, playback);
-                    if let Some(track) = practice_controls::navigation(
+                    let position = recording.as_ref().map_or(
+                        practice_controls::NavigationPosition::Score(viewer.viewport.selected),
+                        |video| practice_controls::NavigationPosition::Recording(video.position),
+                    );
+                    if let Some(navigation) = practice_controls::navigation(
                         ui,
                         personal,
                         song,
                         viewer.track,
-                        viewer.viewport.selected,
+                        position,
                         playback,
                         now,
                     ) {
-                        if let Some(index) = song
+                        let target_track = song
                             .tracks
                             .iter()
-                            .position(|candidate| Some(candidate.id) == track)
-                        {
-                            viewer.track = index;
+                            .position(|candidate| Some(candidate.id) == navigation.track);
+                        if recording_active {
+                            recording_seek = Some((navigation.tick, target_track, true));
+                        } else {
+                            if let Some(index) = target_track {
+                                viewer.track = index;
+                            }
+                            viewer.viewport.suspended = false;
+                            viewer.viewport.reveal = true;
+                            viewer.viewport.selected = None;
                         }
-                        viewer.viewport.suspended = false;
-                        viewer.viewport.reveal = true;
-                        viewer.viewport.selected = None;
                     }
                     if let (Some(track), Some(pos)) = (song.tracks.get(viewer.track), pos) {
                         let active = tuning::selected(
@@ -347,6 +375,8 @@ impl FretForge {
             },
             |video| (video.position, video.playing, video.jump),
         );
+        #[cfg(all(windows, feature = "webview2"))]
+        let mut render_trace = None;
         if let Some(track) = song.tracks.get(viewer.track) {
             let active = tuning::selected(
                 &document.project.arrangements,
@@ -381,16 +411,36 @@ impl FretForge {
                     .flatten();
                 viewer.viewport.loop_range = range;
                 viewer.viewport.select_loop = viewer.selecting_loop && !recording_active;
+                viewer.viewport.select_sync = recording_active && self.video.assisted.active();
+                viewer.viewport.sync_selection = viewer
+                    .viewport
+                    .select_sync
+                    .then(|| self.video.assisted.selection())
+                    .flatten();
                 if let Some(action) =
                     viewer
                         .viewport
                         .show(ui, display, cursor, playing, discontinuity)
                 {
                     match action {
-                        viewport::Interaction::Seek(selection) => {
-                            viewer.viewport.selected = Some(selection);
-                            if !recording_active {
-                                playback.seek(selection.0, now);
+                        viewport::Interaction::SelectSync(tick) => self.video.assisted.pick(tick),
+                        viewport::Interaction::Seek { sounding, .. } => {
+                            viewer.viewport.selected = Some(sounding);
+                            if recording_active {
+                                recording_seek = Some((sounding.0, None, false));
+                            } else if playback.sync_order().is_some_and(|order| {
+                                playback
+                                    .timeline()
+                                    .position(sounding.0 as f64)
+                                    .is_some_and(|pos| {
+                                        order.occurrences_for_measure(pos.measure).is_empty()
+                                    })
+                            }) {
+                                self.notice =
+                                    "This measure is skipped in the expanded playback order."
+                                        .into();
+                            } else {
+                                playback.seek(sounding.0, now);
                                 viewer
                                     .viewport
                                     .resume_on_navigation(display.auto_follow, true);
@@ -414,14 +464,26 @@ impl FretForge {
                             viewer.selecting_loop = false;
                             viewer.viewport.suspended = false;
                         }
+                        viewport::Interaction::Anchor { .. }
+                        | viewport::Interaction::PreviewSeek { .. }
+                        | viewport::Interaction::PreviewScrub { .. } => {}
                     }
                     ui.ctx().request_repaint();
+                }
+                #[cfg(all(windows, feature = "webview2"))]
+                {
+                    render_trace = Some(viewer.viewport.traced_cursor());
                 }
             } else {
                 ui.label("This instrument has no fretted tuning. Select a fretted track to view tablature.");
             }
         } else {
             ui.label("This project has no instrument tracks.");
+        }
+        #[cfg(all(windows, feature = "webview2"))]
+        if let Some(projection) = &recording {
+            let (rendered, scroll) = render_trace.unwrap_or_default();
+            self.video.trace_frame(projection, rendered, scroll);
         }
         if playing {
             ui.ctx().request_repaint();
@@ -447,6 +509,19 @@ impl FretForge {
                     );
                 }
                 Err(error) => self.notice = error.to_string(),
+            }
+        }
+        if let Some((tick, track, from_navigation)) = recording_seek
+            && self.seek_recording_from_score(tick, now)
+        {
+            if let Some(track) = track {
+                self.practice.track = track;
+            }
+            if from_navigation {
+                self.practice.viewport.selected = None;
+            }
+            if self.preferences.tablature.auto_follow {
+                self.practice.viewport.suspended = false;
             }
         }
     }

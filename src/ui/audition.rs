@@ -116,6 +116,28 @@ impl Audition {
         self.reconfigure(settings, song);
     }
 
+    pub(super) fn retime(&mut self, song: &Song, now: Instant) {
+        self.update(now);
+        let (_, _, expanded_tick) = self.transport.expanded_position(now);
+        let was_stopped = self.state() == State::Stopped;
+        let speed = self.speed();
+        self.output = None;
+        self.job = None;
+        self.pending.clear();
+        self.countdown = None;
+        self.transport = Transport::new(song);
+        self.transport.set_speed(speed, now);
+        if !was_stopped {
+            let seconds = self
+                .transport
+                .order()
+                .seconds_at_fractional_tick(self.timeline(), expanded_tick);
+            self.transport.seek_seconds(seconds, now);
+        }
+        self.set_bounds(self.bounds, self.enabled, now);
+        self.reconfigure(self.settings.clone(), Some(song));
+    }
+
     pub fn output(&self) -> Option<&Output> {
         self.output.as_ref()
     }
@@ -401,6 +423,14 @@ impl Audition {
             self.transport.playback_seconds(now),
             self.transport.end_seconds(),
         )
+    }
+
+    pub fn effective_duration(&self) -> f64 {
+        self.transport.order().duration_at_speed(self.speed())
+    }
+
+    pub fn unresolved_navigation(&self) -> bool {
+        self.transport.order().unresolved_navigation()
     }
 
     pub fn measure_step(&mut self, direction: i32, now: Instant) {

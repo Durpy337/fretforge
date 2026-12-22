@@ -5,6 +5,10 @@ use fretforge::{
     music::{Articulation, EventKind, Pitch},
 };
 
+#[allow(dead_code)]
+#[path = "fixtures/gp_modern.rs"]
+mod modern_fixture;
+
 fn study() -> guitarpro::Song {
     let mut score = guitarpro::Song {
         name: "Copper Interval Study".into(),
@@ -69,6 +73,193 @@ fn fixture(version: u8, minor: u8) -> Vec<u8> {
     study()
         .write((version, minor, 0), None)
         .expect("original test score must serialize")
+}
+
+#[test]
+fn encoded_tempo_changes_drive_both_recording_maps_and_local_playback() {
+    use fretforge::{
+        recording::{
+            Milliseconds, Recording,
+            mapping::TimingMap,
+            quick::OffsetMap,
+            sync::{SyncMarker, SyncPosition, SyncScore},
+        },
+        transport::Transport,
+    };
+    use guitarpro::model::legacy::mix_table::{MixTableChange, MixTableItem};
+    use std::{fmt::Write, time::Instant};
+
+    // Original four-bar sequence. Author the same tempo events independently in GPIF.
+    let mut legacy = study();
+    legacy.tempo = 120;
+    legacy.measure_headers.clear();
+    let mut attack = legacy.tracks[0].measures[0].voices[0].beats[0].clone();
+    attack.notes.truncate(1);
+    legacy.tracks[0].measures.clear();
+    for bar in 0..4 {
+        legacy.measure_headers.push(guitarpro::MeasureHeader {
+            number: bar + 1,
+            repeat_open: bar == 1,
+            repeat_close: if bar == 2 { 1 } else { -1 },
+            ..Default::default()
+        });
+        let mut beats = vec![attack.clone(); 4];
+        if let Some(bpm) = [None, Some(60), Some(240), None][bar as usize] {
+            beats[1].effect.mix_table_change = Some(MixTableChange {
+                tempo: Some(MixTableItem {
+                    value: bpm,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        legacy.tracks[0].measures.push(guitarpro::Measure {
+            header_index: usize::from(bar),
+            voices: vec![guitarpro::Voice {
+                beats,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    let mut gpif = String::from(
+        r#"<GPIF><GPVersion>7.5.0</GPVersion><Score><Title>Tempo Steps</Title></Score>
+<MasterTrack><Tracks>0</Tracks><Automations>
+<Automation><Type>Tempo</Type><Bar>0</Bar><Position>0</Position><Value>120 2</Value></Automation>
+<Automation><Type>Tempo</Type><Bar>1</Bar><Position>0.25</Position><Value>60 2</Value></Automation>
+<Automation><Type>Tempo</Type><Bar>2</Bar><Position>0.25</Position><Value>240 2</Value></Automation>
+</Automations></MasterTrack><Tracks><Track id="0"><Name>Lead</Name><Staves><Staff><Properties>
+<Property name="Tuning"><Pitches>40 45 50 55 59 64</Pitches></Property></Properties></Staff></Staves></Track></Tracks><MasterBars>"#,
+    );
+    for (bar, repeat) in [
+        "",
+        r#"<Repeat start="true"/>"#,
+        r#"<Repeat end="true" count="2"/>"#,
+        "",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write!(
+            gpif,
+            "<MasterBar><Time>4/4</Time>{repeat}<Bars>{bar}</Bars></MasterBar>"
+        )
+        .unwrap();
+    }
+    gpif.push_str("</MasterBars><Bars>");
+    for bar in 0..4 {
+        write!(gpif, r#"<Bar id="{bar}"><Voices>0</Voices></Bar>"#).unwrap();
+    }
+    gpif.push_str(r#"</Bars><Voices><Voice id="0"><Beats>0 1 2 3</Beats></Voice></Voices><Beats>"#);
+    for beat in 0..4 {
+        write!(
+            gpif,
+            r#"<Beat id="{beat}"><Rhythm ref="0"/><Notes>0</Notes></Beat>"#
+        )
+        .unwrap();
+    }
+    gpif.push_str(r#"</Beats><Notes><Note id="0"><Properties><Property name="String"><String>0</String></Property><Property name="Fret"><Fret>2</Fret></Property></Properties></Note></Notes><Rhythms><Rhythm id="0"><NoteValue>Quarter</NoteValue></Rhythm></Rhythms></GPIF>"#);
+    let mut inputs: Vec<_> = [(3, 0), (4, 0), (5, 0), (5, 1)]
+        .into_iter()
+        .map(|(major, minor)| legacy.write((major, minor, 0), None).unwrap())
+        .collect();
+    let gpx = gpif.replace("7.5.0", "6.0.0");
+    inputs.push(guitarpro::io::gpx::pack_bcfs_files(&[("score.gpif", gpx.as_bytes())]).unwrap());
+    inputs.push(modern_fixture::archive(
+        &[(modern_fixture::SCORE, gpif.as_bytes())],
+        zip::CompressionMethod::Deflated,
+    ));
+    let gp8 = gpif.replace("7.5.0", "8.1.3");
+    inputs.push(modern_fixture::archive(
+        &[(modern_fixture::SCORE, gp8.as_bytes())],
+        zip::CompressionMethod::Deflated,
+    ));
+
+    for input in inputs {
+        let song = import::import(&input, None).unwrap().project.song;
+        assert_eq!(
+            song.tempos
+                .iter()
+                .map(|t| (t.tick, t.milli_bpm))
+                .collect::<Vec<_>>(),
+            [(0, 120_000), (2400, 60_000), (4320, 240_000)]
+        );
+        let mut silent = Transport::new(&song);
+        let sequence = Sequence::new(&song).unwrap();
+        let timeline = &sequence.timeline;
+        let order = &sequence.order;
+        assert_eq!(
+            order
+                .occurrences()
+                .iter()
+                .map(|m| m.measure)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 1, 2, 3]
+        );
+        assert!((silent.end_seconds() - 13.5).abs() < 1e-9);
+        let score = SyncScore::new(&song, order);
+        let mut recording =
+            Recording::youtube("Original timing study".into(), "M7lc1UVf-VE").unwrap();
+        let positions = [
+            SyncPosition {
+                measure: 0,
+                offset_ticks: 0,
+                occurrence: 0,
+            },
+            score.terminal_position().unwrap(),
+        ];
+        for (position, time) in positions.into_iter().zip([1000, 14_500]) {
+            recording
+                .set_sync_marker(
+                    &score,
+                    SyncMarker {
+                        id: uuid::Uuid::new_v4(),
+                        position,
+                        timestamp: Milliseconds(time),
+                        description: String::new(),
+                        score_structure: None,
+                    },
+                    None,
+                )
+                .unwrap();
+        }
+        let mut settings = recording.sync_settings();
+        settings.quick.offset_ms = 1000;
+        let quick = OffsetMap::new(&score, timeline, settings.quick, None).unwrap();
+        let advanced = TimingMap::new(&score, timeline, &recording).unwrap();
+        // Quarter beats before, on and after both changes, including the repeated occurrence.
+        let now = Instant::now();
+        for (index, seconds) in [
+            0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.5, 4.5, 5.5, 6.5, 6.75, 7.0, 7.25, 7.75, 8.75, 9.75,
+            10.75, 11.75, 12.0, 12.25, 12.5, 12.75, 13.0, 13.25,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tick = index as u64 * 480;
+            assert!(
+                sequence
+                    .notes
+                    .iter()
+                    .any(|note| note.on_tick == tick && (note.on - seconds).abs() < 1e-9)
+            );
+            silent.seek_seconds(seconds, now);
+            assert!((silent.expanded_position(now).2 - tick as f64).abs() < 1e-8);
+            let video_ms = seconds * 1000.0 + 1000.0;
+            for seek in [
+                quick.recording_at(timeline, order, tick as f64),
+                advanced.recording_at(timeline, order, tick as f64),
+            ] {
+                assert!((seek.unwrap() - video_ms).abs() < 1e-8);
+            }
+            for point in [
+                quick.score_at(timeline, order, video_ms),
+                advanced.score_at(timeline, order, video_ms),
+            ] {
+                assert!((point.unwrap().expanded_tick - tick as f64).abs() < 1e-8);
+            }
+        }
+    }
 }
 
 #[test]

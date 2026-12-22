@@ -36,6 +36,7 @@ use windows::{
 use super::{
     Bounds, StartError,
     bridge::{Command, Request, State, Status, View},
+    trace::{ProjectionTrace, SessionTrace, TraceLog},
     watch_url,
 };
 use fretforge::recording::normalize_youtube_id;
@@ -79,6 +80,9 @@ pub(super) struct Runtime {
     // A canceled async callback may still be queued by the system.
     pending: Weak<()>,
     sta: Option<Apartment>,
+    trace: Option<(PathBuf, TraceLog)>,
+    trace_initialized: bool,
+    pub(super) trace_error: Option<String>,
 }
 
 struct Apartment;
@@ -111,6 +115,56 @@ impl Inner {
 }
 
 impl Runtime {
+    pub(super) fn trace_path(&mut self) -> Option<&std::path::Path> {
+        if !self.trace_initialized {
+            self.trace_initialized = true;
+            if let Some(path) = std::env::var_os("FRETFORGE_SYNC_TRACE") {
+                self.set_trace(Some(path.into()), None);
+            }
+        }
+        self.trace.as_ref().map(|(path, _)| path.as_path())
+    }
+
+    pub(super) fn toggle_trace(&mut self, enabled: bool, host: Option<&Host>) {
+        if !enabled {
+            self.set_trace(None, host);
+            return;
+        }
+        let path = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .ok_or_else(|| std::io::Error::other("Local App Data is unavailable"))
+            .and_then(|local| {
+                let folder = local.join("FretForge").join("Diagnostics");
+                std::fs::create_dir_all(&folder)?;
+                Ok(folder.join(format!("{}.sync-trace.jsonl", Uuid::new_v4())))
+            });
+        match path {
+            Ok(path) => self.set_trace(Some(path), host),
+            Err(error) => self.trace_error = Some(error.to_string()),
+        }
+    }
+
+    fn set_trace(&mut self, path: Option<PathBuf>, host: Option<&Host>) {
+        self.trace_error = None;
+        self.trace = path.and_then(|path| match TraceLog::open(&path) {
+            Ok(log) => Some((path, log)),
+            Err(error) => {
+                self.trace_error = Some(error.to_string());
+                None
+            }
+        });
+        if let Some(host) = host {
+            let mut state = host.inner.state.borrow_mut();
+            state.trace = self.session_trace(state.session);
+        }
+    }
+
+    fn session_trace(&self, session: Uuid) -> Option<SessionTrace> {
+        self.trace
+            .as_ref()
+            .map(|(_, log)| SessionTrace::new(log.clone(), session))
+    }
+
     pub(super) fn open(
         &mut self,
         window: &impl HasWindowHandle,
@@ -168,10 +222,13 @@ impl Runtime {
                 "default-src 'none'; script-src 'nonce-{session}' https://www.youtube.com/iframe_api https://www.youtube.com/s/player/; style-src 'nonce-{session}'; frame-src https://www.youtube.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             ),
         };
+        let mut state = State::new(session, id);
+        self.trace_path();
+        state.trace = self.session_trace(session);
         let inner = Rc::new(Inner {
             parent,
             controller: RefCell::new(None),
-            state: RefCell::new(State::new(session, id)),
+            state: RefCell::new(state),
             context: context.clone(),
             bounds: Cell::new(bounds),
             visible: Cell::new(true),
@@ -381,16 +438,15 @@ fn configure(
         let weak = Rc::downgrade(inner);
         web.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                let received = Instant::now();
                 if let Some(inner) = weak.upgrade() {
                     let args = present(args)?;
                     if returned_text(2048, |out| args.Source(out))?.as_deref() == Some(&expected)
                         && let Some(json) = returned_text(2048, |out| args.WebMessageAsJson(out))?
-                        && inner.state.borrow_mut().message(
-                            &expected,
-                            &expected,
-                            &json,
-                            Instant::now(),
-                        )
+                        && inner
+                            .state
+                            .borrow_mut()
+                            .message(&expected, &expected, &json, received)
                     {
                         inner.context.request_repaint();
                     }
@@ -539,15 +595,67 @@ fn rect(bounds: Bounds) -> RECT {
 }
 
 impl Host {
+    pub(super) fn tracing(&self) -> bool {
+        self.inner.state.borrow().trace.is_some()
+    }
+
+    pub(super) fn trace_event(&self, make_row: impl FnOnce() -> serde_json::Value) -> bool {
+        self.inner
+            .state
+            .borrow()
+            .trace
+            .as_ref()
+            .is_some_and(|trace| trace.write(make_row()))
+    }
+
+    pub(super) fn trace_frame(
+        &self,
+        projection: &ProjectionTrace,
+        measure: Option<usize>,
+        rendered: Option<(f64, eframe::egui::Pos2)>,
+        scroll: eframe::egui::Vec2,
+    ) {
+        if let Some(trace) = &mut self.inner.state.borrow_mut().trace {
+            trace.frame(Instant::now(), projection, measure, rendered, scroll);
+        }
+    }
+
     pub(super) fn view(&self, now: Instant) -> View {
-        self.inner.state.borrow_mut().view(now)
+        let (view, probe) = {
+            let mut state = self.inner.state.borrow_mut();
+            let view = state.view(now);
+            let probe = if matches!(view.status, Status::Playback(_)) {
+                state
+                    .trace
+                    .as_mut()
+                    .and_then(|trace| trace.probe(Instant::now()))
+            } else {
+                None
+            };
+            (view, probe)
+        };
+        if let Some(probe) = probe {
+            let _ = self.post_json(&probe);
+        }
+        view
     }
 
     pub(super) fn send(&self, command: Command, now: Instant) {
+        self.try_send(command, now);
+    }
+
+    pub(super) fn try_send(&self, command: Command, now: Instant) -> bool {
         let request = self.inner.state.borrow_mut().ready_command(command, now);
-        if let Some(request) = request {
-            self.post(request);
-        }
+        request.is_some_and(|request| self.post(request))
+    }
+
+    pub(super) fn seek_preview(&self, position: u64, now: Instant) -> bool {
+        let request = self
+            .inner
+            .state
+            .borrow_mut()
+            .ready_preview_seek(position, now);
+        request.is_some_and(|request| self.post(request))
     }
 
     pub(super) fn pause_for_hide(&self, now: Instant) {
@@ -557,23 +665,28 @@ impl Host {
         }
     }
 
-    fn post(&self, request: Request) {
-        let result = (|| {
-            let json = serde_json::to_string(&request).map_err(|_| Error::from_hresult(E_FAIL))?;
-            let controller = self.inner.controller.borrow();
-            let controller = present(controller.as_ref())?;
-            // SAFETY: the controller belongs to the UI apartment. Only the app's
-            // own top-level document receives this serialized command.
-            unsafe {
-                controller
-                    .CoreWebView2()?
-                    .PostWebMessageAsJson(&HSTRING::from(json))
-            }
-        })();
+    fn post(&self, request: Request) -> bool {
+        let result = self.post_json(&request);
         if result.is_err() {
             self.inner.state.borrow_mut().delivery_failed();
+        } else {
+            self.inner.state.borrow_mut().delivered(&request);
         }
         self.inner.context.request_repaint();
+        result.is_ok()
+    }
+
+    fn post_json(&self, message: &impl serde::Serialize) -> Result<()> {
+        let json = serde_json::to_string(message).map_err(|_| Error::from_hresult(E_FAIL))?;
+        let controller = self.inner.controller.borrow();
+        let controller = present(controller.as_ref())?;
+        // SAFETY: the controller belongs to the UI apartment. Only the app's
+        // own top-level document receives this serialized message.
+        unsafe {
+            controller
+                .CoreWebView2()?
+                .PostWebMessageAsJson(&HSTRING::from(json))
+        }
     }
 
     pub(super) fn focus(&self) {

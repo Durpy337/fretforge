@@ -117,6 +117,12 @@ impl TimingMap {
         Some(first.milliseconds..=last.milliseconds)
     }
 
+    pub(crate) fn time_anchors(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.anchors
+            .iter()
+            .map(|anchor| (anchor.seconds, anchor.milliseconds / 1000.0))
+    }
+
     fn endpoints(&self) -> Option<(&Anchor, &Anchor)> {
         (self.anchors.len() >= 2).then(|| (&self.anchors[0], &self.anchors[self.anchors.len() - 1]))
     }

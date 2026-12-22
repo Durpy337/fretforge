@@ -218,8 +218,10 @@ impl Panel {
             .as_ref()
             .filter(|player| video_id(recording) == Some(player.id.as_str()))
             && let Some(time) = action.seek_video
+            && player.host.try_send(Command::Seek(time.0), now)
+            && let Some(run) = &mut self.practice.run
         {
-            player.host.send(Command::Seek(time.0), now);
+            run.manual_seek();
         }
         action
     }
@@ -295,6 +297,9 @@ impl Panel {
         ) else {
             return Err("This score position is outside synchronization coverage.");
         };
+        if let Some(run) = &mut self.practice.run {
+            run.manual_seek();
+        }
         if phase == Some(ScrubPhase::Release) {
             if released.is_some() && !player.host.seek_preview(target.0, now) {
                 return Err("YouTube is unable to finish the scrub. Try seeking again.");
@@ -346,6 +351,10 @@ impl Panel {
 }
 
 impl Editor {
+    pub(super) fn selected_track(&self) -> usize {
+        self.preview.selected_track()
+    }
+
     fn select_written_tick(
         &mut self,
         score: &SyncScore<'_>,

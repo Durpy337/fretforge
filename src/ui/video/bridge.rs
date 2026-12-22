@@ -127,7 +127,15 @@ struct Pending {
     command: Command,
     sent: Instant,
     prior: Observation,
-    precise_seek: bool,
+    accuracy: SeekAccuracy,
+    landing_since: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+enum SeekAccuracy {
+    Normal,
+    Preview,
+    Practice,
 }
 
 pub(super) struct State {
@@ -186,14 +194,28 @@ impl State {
     }
 
     pub(super) fn ready_command(&mut self, command: Command, now: Instant) -> Option<Request> {
-        self.ready(command, now, false)
+        self.ready(command, now, SeekAccuracy::Normal)
     }
 
     pub(super) fn ready_preview_seek(&mut self, position: u64, now: Instant) -> Option<Request> {
-        self.ready(Command::Seek(position), now, true)
+        self.ready(Command::Seek(position), now, SeekAccuracy::Preview)
     }
 
-    fn ready(&mut self, command: Command, now: Instant, precise_seek: bool) -> Option<Request> {
+    pub(super) fn ready_practice_seek(&mut self, position: u64, now: Instant) -> Option<Request> {
+        self.ready(Command::Seek(position), now, SeekAccuracy::Practice)
+    }
+
+    pub(super) fn interrupt(&mut self, command: Command, now: Instant) -> Option<Request> {
+        let prior = self.view.observation?;
+        if !matches!(self.view.status, Status::Playback(_))
+            || !matches!(command, Command::Pause | Command::Stop)
+        {
+            return None;
+        }
+        self.issue(command, prior, now, SeekAccuracy::Normal)
+    }
+
+    fn ready(&mut self, command: Command, now: Instant, accuracy: SeekAccuracy) -> Option<Request> {
         let Status::Playback(state) = self.view(now).status else {
             return None;
         };
@@ -233,16 +255,12 @@ impl State {
         if !allowed {
             return None;
         }
-        self.issue(command, prior, now, precise_seek)
+        self.issue(command, prior, now, accuracy)
     }
 
     pub(super) fn pause_for_hide(&mut self, now: Instant) -> Option<Request> {
-        let prior = self.view.observation?;
-        if !matches!(self.view.status, Status::Playback(_)) {
-            return None;
-        }
         // Supersede a queued Play or Seek with a new Pause on the same ordered lane.
-        self.issue(Command::Pause, prior, now, false)
+        self.interrupt(Command::Pause, now)
     }
 
     fn issue(
@@ -250,7 +268,7 @@ impl State {
         command: Command,
         prior: Observation,
         now: Instant,
-        precise_seek: bool,
+        accuracy: SeekAccuracy,
     ) -> Option<Request> {
         let id = self.serial.checked_add(1)?;
         self.serial = id;
@@ -259,7 +277,8 @@ impl State {
             command,
             sent: now,
             prior,
-            precise_seek,
+            accuracy,
+            landing_since: None,
         });
         self.view.pending = true;
         self.view.warning = None;
@@ -278,7 +297,10 @@ impl State {
     }
 
     pub(super) fn delivered(&mut self, request: &Request) {
-        if matches!(request.command, Command::Seek(_)) {
+        if matches!(
+            request.command,
+            Command::Seek(_) | Command::Pause | Command::Stop
+        ) {
             self.seek_floor = self.seek_floor.max(request.id);
         }
     }
@@ -355,7 +377,7 @@ impl State {
                 }
                 rates.sort_unstable();
                 rates.dedup();
-                let confirmed = self
+                let matched = self
                     .pending
                     .as_ref()
                     .filter(|pending| pending.id == handled)
@@ -385,7 +407,9 @@ impl State {
                                         | PlaybackState::Ended
                                 )
                             };
-                            let near = if pending.precise_seek {
+                            let near = if matches!(pending.accuracy, SeekAccuracy::Normal) {
+                                distance <= 1000
+                            } else {
                                 let playing_lead = if was_playing {
                                     now.saturating_duration_since(pending.sent)
                                         .min(Duration::from_millis(350))
@@ -395,10 +419,13 @@ impl State {
                                 } else {
                                     0
                                 };
-                                (target.saturating_sub(100)..=target + 100 + playing_lead)
+                                let late = if matches!(pending.accuracy, SeekAccuracy::Practice) {
+                                    250
+                                } else {
+                                    100
+                                };
+                                (target.saturating_sub(100)..=target + late + playing_lead)
                                     .contains(&position)
-                            } else {
-                                distance <= 1000
                             };
                             matches_play_state
                                 && near
@@ -409,7 +436,23 @@ impl State {
                         Command::Rate(expected) => rate == expected,
                         Command::Volume(expected) => volume == expected,
                         Command::Mute(expected) => muted == expected,
-                    });
+                    })
+                    .is_some();
+                let stable = self.pending.as_mut().is_some_and(|pending| {
+                    let stable_cue = matches!(pending.accuracy, SeekAccuracy::Practice)
+                        && pending.prior.state != PlaybackState::Playing;
+                    if !matched {
+                        pending.landing_since = None;
+                        return false;
+                    }
+                    // A cue can report the requested position immediately and then
+                    // briefly return to Ready or Buffering while loading that cue.
+                    // Wait for a later matching sample before requesting Play.
+                    !stable_cue
+                        || now.saturating_duration_since(*pending.landing_since.get_or_insert(now))
+                            >= Duration::from_millis(150)
+                });
+                let confirmed = self.pending.as_ref().filter(|_| stable);
                 let sought = confirmed.is_some_and(|pending| {
                     matches!(pending.command, Command::Seek(_) | Command::Stop)
                         && self.clock.latest().is_some_and(|observation| {
@@ -464,6 +507,12 @@ impl State {
             Event::Rejected { id } | Event::AutoplayBlocked { id } => {
                 if self.pending.as_ref().is_none_or(|pending| pending.id != id) {
                     return false;
+                }
+                if let Some(trace) = &self.trace {
+                    trace.write(serde_json::json!({
+                        "kind": "command_rejected", "command": id,
+                        "autoplay_blocked": matches!(report.event, Event::AutoplayBlocked { .. }),
+                    }));
                 }
                 self.clear_pending(Some(
                     if matches!(report.event, Event::AutoplayBlocked { .. }) {
@@ -698,6 +747,57 @@ mod tests {
                 sample(transport, 3900, final_seek.id, 1000)
             ));
         }
+    }
+
+    #[test]
+    fn a_delivered_manual_stop_supersedes_the_pending_loop_seek() {
+        let now = Instant::now();
+        let mut player = State::new(Uuid::new_v4(), "M7lc1UVf-VE".into());
+        assert!(event(&mut player, now, 1, sample(1, 4200, 0, 1000)));
+        let seek = player.ready_practice_seek(2000, now).unwrap();
+        player.delivered(&seek);
+        let stop = player.interrupt(Command::Stop, now).unwrap();
+        player.delivered(&stop);
+        assert!(!event(&mut player, now, 2, sample(1, 2040, seek.id, 1000)));
+        assert!(player.view(now).pending);
+        assert!(event(&mut player, now, 3, sample(5, 0, stop.id, 1000)));
+        assert!(!player.view(now).pending);
+        assert_eq!(
+            player.view(now).status,
+            Status::Playback(PlaybackState::Ready)
+        );
+    }
+
+    #[test]
+    fn a_paused_practice_cue_must_remain_at_the_requested_position() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut player = State::new(Uuid::new_v4(), "M7lc1UVf-VE".into());
+        assert!(event(&mut player, start, 1, sample(5, 0, 0, 1000)));
+        let cue = player.ready_practice_seek(2000, start).unwrap();
+        player.delivered(&cue);
+        for (sequence, ms, state, position) in [
+            (2, 80, 5, 2000),
+            (3, 120, 3, 0),
+            (4, 170, 5, 2000),
+            (5, 290, 5, 2000),
+        ] {
+            assert!(event(
+                &mut player,
+                at(ms),
+                sequence,
+                sample(state, position, cue.id, 1000)
+            ));
+            assert!(player.view(at(ms)).pending);
+        }
+        assert!(event(
+            &mut player,
+            at(330),
+            6,
+            sample(5, 2000, cue.id, 1000)
+        ));
+        assert!(!player.view(at(330)).pending);
+        assert!(player.ready_command(Command::Play, at(330)).is_some());
     }
 
     #[test]

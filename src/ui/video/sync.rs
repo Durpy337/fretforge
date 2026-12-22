@@ -20,6 +20,7 @@ use super::{bridge::Status, trace::ProjectionTrace, video_id};
 
 pub(in crate::ui) struct Projection {
     pub position: Option<Position>,
+    pub expanded: Option<Tick>,
     pub playing: bool,
     pub jump: bool,
     message: String,
@@ -32,6 +33,7 @@ impl Projection {
     fn inactive(message: impl Into<String>) -> Self {
         Self {
             position: None,
+            expanded: None,
             playing: false,
             jump: false,
             message: message.into(),
@@ -291,6 +293,7 @@ impl DisplayMap {
         );
         Projection {
             position,
+            expanded: Some(point.expanded_tick.floor() as Tick),
             playing: !frozen && sample.time.can_interpolate(now),
             jump,
             message,
@@ -496,6 +499,9 @@ impl FretForge {
         if !player.host.try_send(Command::Seek(target.0), now) {
             return Err("YouTube is unable to seek now. Wait for the current operation to finish.");
         }
+        if let Some(run) = &mut self.video.practice.run {
+            run.manual_seek();
+        }
         player.host.trace_event(|| {
             serde_json::json!({
                 "kind": "score_seek", "written_tick": tick, "expanded_tick": expanded,
@@ -681,6 +687,23 @@ impl Panel {
             return None;
         }
         self.recording_sample(recording, now)?.paused_capture(now)
+    }
+
+    pub(in crate::ui) fn reference_capture(
+        &self,
+        recording: &Recording,
+        now: Instant,
+    ) -> Option<(Milliseconds, u16, Option<Milliseconds>)> {
+        if self.is_hidden() {
+            return None;
+        }
+        let sample = self.recording_sample(recording, now)?;
+        sample.paused_capture(now)?;
+        Some((
+            sample.time.position,
+            sample.time.rate_milli,
+            sample.duration,
+        ))
     }
 }
 

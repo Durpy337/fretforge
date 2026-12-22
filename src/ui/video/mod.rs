@@ -6,6 +6,7 @@ mod bridge;
 mod controls;
 mod dock;
 mod editor;
+mod practice;
 mod quick;
 mod sync;
 #[cfg(all(windows, feature = "webview2"))]
@@ -164,10 +165,15 @@ pub(super) struct Panel {
     selected: Option<Uuid>,
     editor: editor::Editor,
     pub(super) assisted: assisted::Panel,
+    pub(in crate::ui) practice: practice::Panel,
     synchronization: sync::DisplayMap,
     input: String,
     pending_replacement: Option<(Uuid, String)>,
     requested: Option<String>,
+    #[cfg(all(windows, feature = "webview2"))]
+    restore_position: Option<(u64, u16)>,
+    #[cfg(all(windows, feature = "webview2"))]
+    restore_rate: Option<u16>,
     #[cfg(all(windows, feature = "webview2"))]
     restart_wait: Option<Instant>,
     bounds: Option<Bounds>,
@@ -211,6 +217,7 @@ impl Panel {
 
     pub(super) fn reset(&mut self) {
         self.close();
+        self.practice = practice::Panel::default();
         self.selected = None;
         self.pending_replacement = None;
         self.editor = editor::Editor::default();
@@ -223,6 +230,7 @@ impl Panel {
     }
 
     pub(super) fn close(&mut self) {
+        self.practice.interrupt();
         self.assisted.cancel();
         self.synchronization.clear_cursor();
         self.presentation = Presentation::Visible;
@@ -240,6 +248,8 @@ impl Panel {
             self.scrub = None;
             self.volume_edit = None;
             self.restart_wait = None;
+            self.restore_position = None;
+            self.restore_rate = None;
         }
     }
 
@@ -264,6 +274,7 @@ impl Panel {
     }
 
     fn pause_and_hide(&mut self, forced: bool) {
+        self.practice.interrupt();
         if forced {
             self.error = Some("Enlarge the window before showing the YouTube player.");
         }
@@ -322,6 +333,31 @@ impl Panel {
                         self.error =
                             Some("YouTube did not pause. Pause the video before hiding it.");
                     }
+                }
+            } else if status == Status::Playback(PlaybackState::Playing) {
+                // Native user playback takes precedence over queued restoration.
+                self.restore_position = None;
+                self.restore_rate = None;
+            } else if let Some((position, rate)) = self.restore_position
+                && !view.pending
+                && let Some(duration) = view.duration
+                && view.observation.is_some_and(|time| {
+                    matches!(time.state, PlaybackState::Ready | PlaybackState::Paused)
+                        && time.fresh(now)
+                })
+            {
+                if player.host.seek_preview(position.min(duration.0), now) {
+                    self.restore_position = None;
+                    self.restore_rate = Some(rate);
+                }
+            } else if let Some(rate) = self.restore_rate
+                && !view.pending
+                && let Some(time) = view.observation.filter(|time| time.fresh(now))
+                && matches!(time.state, PlaybackState::Ready | PlaybackState::Paused)
+            {
+                self.restore_rate = None;
+                if rate != time.rate_milli && view.rates.contains(&rate) {
+                    player.host.try_send(bridge::Command::Rate(rate), now);
                 }
             }
         }
@@ -611,6 +647,30 @@ impl Panel {
         self.requested = Some(id);
     }
 
+    pub(super) fn selected_recording<'a>(
+        &self,
+        recordings: &'a [Recording],
+    ) -> Option<&'a Recording> {
+        recordings
+            .iter()
+            .find(|r| self.selected == Some(r.id) && video_id(r).is_some())
+    }
+
+    pub(super) fn preview_track(&self) -> usize {
+        self.editor.selected_track()
+    }
+
+    pub(super) fn request_at(&mut self, id: String, position: u64, rate: u16) {
+        self.request(id.clone());
+        self.positions.insert(id, position);
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.restore_position = Some((position, rate));
+        }
+        #[cfg(not(all(windows, feature = "webview2")))]
+        let _ = rate;
+    }
+
     pub(super) fn status_ui(&self, ui: &mut Ui) {
         if let Some(error) = self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -644,6 +704,7 @@ impl FretForge {
     pub(super) fn video_workspace(&mut self, ui: &mut Ui) {
         if self.session.document.is_some() {
             self.tempo_editor(ui);
+            self.reference_controls(ui);
         }
         let Some(document) = self.session.document.as_mut() else {
             ui.label("Open or create a project to associate a recording.");

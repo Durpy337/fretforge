@@ -40,6 +40,10 @@ impl Default for SyncPreview {
 }
 
 impl SyncPreview {
+    pub(in crate::ui) fn selected_track(&self) -> usize {
+        self.track
+    }
+
     #[cfg(all(windows, feature = "webview2"))]
     pub fn traced_cursor(&self) -> (Option<(f64, egui::Pos2)>, egui::Vec2) {
         self.viewport.traced_cursor()

@@ -3,6 +3,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     time::Instant,
@@ -45,9 +46,9 @@ pub(super) struct Audition {
     parked: bool,
 }
 
-struct Prepared {
-    output: Output,
-    warning: String,
+pub(super) struct Prepared {
+    pub(super) output: Output,
+    pub(super) warning: String,
 }
 
 impl Audition {
@@ -628,7 +629,16 @@ impl Audition {
 }
 
 fn prepare(song: &Song, settings: &Settings) -> Result<Prepared, String> {
-    let sequence = Arc::new(Sequence::new(song)?);
+    prepare_sequence(song, settings, Sequence::new(song)?, None)
+}
+
+pub(super) fn prepare_sequence(
+    song: &Song,
+    settings: &Settings,
+    sequence: Sequence,
+    cancel: Option<&AtomicBool>,
+) -> Result<Prepared, String> {
+    let sequence = Arc::new(sequence);
     let (banks, mut warning) =
         BankSet::load(settings.bank.as_deref(), settings.preferred_library())?;
     for track in &song.tracks {
@@ -655,6 +665,9 @@ fn prepare(song: &Song, settings: &Settings) -> Result<Prepared, String> {
         .iter()
         .map(|track| track_mix(track, settings.default_guitar))
         .collect::<Vec<_>>();
+    if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+        return Err("Audio setup was canceled.".into());
+    }
     let output = Output::open_with_banks(sequence, Arc::new(banks), &mixes, settings)?;
     if settings
         .device
@@ -675,7 +688,7 @@ fn prepare(song: &Song, settings: &Settings) -> Result<Prepared, String> {
     Ok(Prepared { output, warning })
 }
 
-fn track_mix(track: &Track, default_guitar: u8) -> TrackMix {
+pub(super) fn track_mix(track: &Track, default_guitar: u8) -> TrackMix {
     TrackMix {
         mixer: (&track.mixer).into(),
         preset: Preset::for_track(track, default_guitar),

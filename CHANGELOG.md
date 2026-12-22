@@ -2,6 +2,18 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-C.2 — Synchronized recording practice
+
+- Added repeat-aware A–B ranges for visible YouTube playback using Quick, Assisted or Advanced Sync. The existing tablature selection works in wrapped and horizontal layouts.
+- Added supported-rate speed training, repetition progress, optional rests and visual count-in. Practice advances from confirmed player reports, suspends on timing loss, and yields to manual commands and Reference Synth comparison.
+- Kept loop and training preferences local. Reopening a project leaves the player unloaded and training idle.
+- Recorded pre-UI verification, including YouTube loop precision and coverage limits, the 1.5-second minimum at the fastest rate, and the outstanding native horizontal drag and human listening checks.
+
+### Milestone 008-C.3 — Reference Synth comparison
+
+- Added an explicit local comparison audition at a confirmed recording cue in Practice and Sync Editor. Return to the official player at the same cue with playback paused.
+- Schedule existing synth events on the active Quick or Advanced Sync map, preserving expanded repeats, articulation timing and authored pitches. Reference scope, gain, mute and latency compensation use local settings.
+
 ### Advanced Sync preview playhead
 
 - Added a thin white recording playhead alongside the blue score selection and amber saved markers. Ordinary clicks still select, Alt-click seeks, and dragging the white cursor scrubs with throttled intermediate requests and a final release seek.

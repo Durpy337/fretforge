@@ -658,6 +658,22 @@ impl Host {
         request.is_some_and(|request| self.post(request))
     }
 
+    pub(super) fn seek_practice(&self, position: u64, now: Instant) -> bool {
+        let request = self
+            .inner
+            .state
+            .borrow_mut()
+            .ready_practice_seek(position, now);
+        request.is_some_and(|request| self.post(request))
+    }
+
+    pub(super) fn interrupt(&self, command: Command, now: Instant) {
+        let request = self.inner.state.borrow_mut().interrupt(command, now);
+        if let Some(request) = request {
+            self.post(request);
+        }
+    }
+
     pub(super) fn pause_for_hide(&self, now: Instant) {
         let request = self.inner.state.borrow_mut().pause_for_hide(now);
         if let Some(request) = request {

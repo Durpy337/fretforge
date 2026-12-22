@@ -11,6 +11,7 @@ impl FretForge {
         if previous == source {
             return;
         }
+        self.reference.cancel();
         if source == PlaybackSource::YouTube {
             self.audio_panel.release_preview();
             self.session.playback.park(Instant::now());
@@ -70,7 +71,11 @@ impl FretForge {
                     }
                 });
             if selected == self.session.source && selected == PlaybackSource::YouTube {
-                if self.video.is_hidden() {
+                if self.reference.active() {
+                    if ui.button("Return to recording").clicked() {
+                        self.return_from_reference();
+                    }
+                } else if self.video.is_hidden() {
                     if ui.button("Show player").clicked() {
                         self.video.show_player();
                     }
@@ -87,9 +92,13 @@ impl FretForge {
             }
         }
         if self.session.source == PlaybackSource::YouTube {
-            #[cfg(all(windows, feature = "webview2"))]
-            self.video.transport_ui(ui);
-            self.video.status_ui(ui);
+            if self.reference.active() {
+                ui.small(self.reference.status_label(std::time::Instant::now()));
+            } else {
+                #[cfg(all(windows, feature = "webview2"))]
+                self.video.transport_ui(ui);
+                self.video.status_ui(ui);
+            }
         } else {
             self.score_controls(ui);
         }

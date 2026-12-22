@@ -90,6 +90,7 @@ impl FretForge {
         let now = Instant::now();
         if !self.practice.focus && self.session.document.is_some() {
             self.tempo_editor(ui);
+            self.reference_controls(ui);
         }
         let recording_active = self.session.source == super::PlaybackSource::YouTube;
         if recording_active && !self.practice.focus() {
@@ -294,11 +295,33 @@ impl FretForge {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     if recording_active {
-                        ui.collapsing("A–B loop and training", |ui| {
-                            ui.label("Looping and speed training are unavailable during YouTube playback. Switch to Synthesized or Silent practice for A–B loops, or Synthesized for speed training.");
-                        });
+                        if let Some(order) = playback.sync_order() {
+                            let selecting = &mut viewer.selecting_loop;
+                            ui.add_enabled_ui(!self.video.assisted.active(), |ui| {
+                                self.video.practice.show(
+                                    ui,
+                                    &fretforge::recording::sync::SyncScore::new(song, order),
+                                    playback.timeline(),
+                                    recording.as_ref().and_then(|cue| cue.expanded),
+                                    viewer.viewport.selected.map(|(tick, _)| tick),
+                                    selecting,
+                                );
+                            });
+                        }
                         ui.collapsing("Metronome and count-in settings", |ui| {
-                            ui.label("Clicks and count-in require Synthesized playback.");
+                            ui.label("Audible clicks are available in Synthesized playback.");
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Visual count-in before Play from A or Start trainer");
+                                let count = &mut self.video.practice.settings.count_in;
+                                for (value, label) in [
+                                    (0, "Off"),
+                                    (1, "1 measure"),
+                                    (2, "2 measures"),
+                                    (4, "4 measures"),
+                                ] {
+                                    ui.selectable_value(count, value, label);
+                                }
+                            });
                         });
                     } else {
                         let (_, tick) = playback.occurrence(now);
@@ -409,9 +432,17 @@ impl FretForge {
                 let range = (playback.enabled && !recording_active)
                     .then(|| playback.bounds.0.zip(playback.bounds.1))
                     .flatten();
-                viewer.viewport.loop_range = range;
-                viewer.viewport.select_loop = viewer.selecting_loop && !recording_active;
                 viewer.viewport.select_sync = recording_active && self.video.assisted.active();
+                viewer.viewport.loop_range = if recording_active {
+                    playback.sync_order().and_then(|order| {
+                        self.video
+                            .practice
+                            .painted_range(order, recording.as_ref().and_then(|cue| cue.expanded))
+                    })
+                } else {
+                    range
+                };
+                viewer.viewport.select_loop = viewer.selecting_loop && !viewer.viewport.select_sync;
                 viewer.viewport.sync_selection = viewer
                     .viewport
                     .select_sync
@@ -447,22 +478,62 @@ impl FretForge {
                             }
                         }
                         viewport::Interaction::Boundary(tick) => {
-                            let bounds = match playback.bounds {
-                                (Some(a), None) if a != tick => {
-                                    (Some(a.min(tick)), Some(a.max(tick)))
+                            if recording_active {
+                                if let Some(order) = playback.sync_order() {
+                                    let near = recording
+                                        .as_ref()
+                                        .and_then(|cue| cue.expanded)
+                                        .unwrap_or(0);
+                                    let practice = &mut self.video.practice;
+                                    let (a, b) = practice.checked_bounds(order);
+                                    let is_b = a.is_some() && b.is_none();
+                                    if !is_b {
+                                        practice.set_bounds(order, (None, None));
+                                    }
+                                    practice.set_written_boundary(
+                                        order,
+                                        playback.timeline(),
+                                        tick,
+                                        near,
+                                        is_b,
+                                    );
+                                    viewer.selecting_loop =
+                                        practice.checked_bounds(order).1.is_none();
                                 }
-                                _ => (Some(tick), None),
-                            };
-                            playback.set_bounds(bounds, true, now);
-                            if bounds.1.is_some() {
-                                viewer.selecting_loop = false;
+                            } else {
+                                let bounds = match playback.bounds {
+                                    (Some(a), None) if a != tick => {
+                                        (Some(a.min(tick)), Some(a.max(tick)))
+                                    }
+                                    _ => (Some(tick), None),
+                                };
+                                playback.set_bounds(bounds, true, now);
+                                if bounds.1.is_some() {
+                                    viewer.selecting_loop = false;
+                                }
+                                viewer.viewport.suspended = false;
                             }
-                            viewer.viewport.suspended = false;
                         }
                         viewport::Interaction::Range(a, b) => {
-                            playback.set_bounds((Some(a), Some(b)), true, now);
+                            if recording_active {
+                                if let Some(order) = playback.sync_order() {
+                                    let near = recording
+                                        .as_ref()
+                                        .and_then(|cue| cue.expanded)
+                                        .unwrap_or(0);
+                                    self.video.practice.pick_range(
+                                        order,
+                                        playback.timeline(),
+                                        a,
+                                        b,
+                                        near,
+                                    );
+                                }
+                            } else {
+                                playback.set_bounds((Some(a), Some(b)), true, now);
+                                viewer.viewport.suspended = false;
+                            }
                             viewer.selecting_loop = false;
-                            viewer.viewport.suspended = false;
                         }
                         viewport::Interaction::Anchor { .. }
                         | viewport::Interaction::PreviewSeek { .. }
@@ -609,6 +680,10 @@ impl FretForge {
 }
 
 impl Practice {
+    pub(super) fn selected_track(&self) -> usize {
+        self.track
+    }
+
     pub(super) fn focus(&self) -> bool {
         self.focus
     }

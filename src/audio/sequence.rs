@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
     music::{Articulation, EventKind, Note, Song, TICKS_PER_QUARTER, Tick, TransitionTechnique},
+    recording::{Milliseconds, Recording, reference::ReferenceMap, sync::SyncScore},
     transport::Timeline,
 };
 
@@ -70,6 +71,7 @@ pub struct Sequence {
     pub notes: Vec<ScheduledNote>,
     pub events: Vec<Event>,
     seek_tree: Vec<f64>,
+    reference: Option<ReferenceMap>,
     pub skipped_pitches: usize,
     pub track_count: usize,
     pub(super) has_short_grace_curves: bool,
@@ -357,6 +359,70 @@ impl Sequence {
                 }
             }
         }
+        let mut sequence = Self {
+            timeline,
+            order,
+            notes: plans,
+            events: Vec::new(),
+            seek_tree: Vec::new(),
+            reference: None,
+            skipped_pitches,
+            track_count: song.tracks.len(),
+            has_short_grace_curves: false,
+        };
+        sequence.index_events()?;
+        Ok(sequence)
+    }
+
+    /// Retimes paired events, while articulation curves retain their expanded score ticks.
+    pub fn reference(
+        song: &Song,
+        recording: &Recording,
+        duration: Option<Milliseconds>,
+    ) -> Result<Self, String> {
+        let mut sequence = Self::new(song)?;
+        let score = SyncScore::new(song, &sequence.order);
+        let map = ReferenceMap::new(&score, &sequence.timeline, recording, duration)?;
+        let range = map.authored_range();
+        sequence.notes.retain_mut(|note| {
+            let (Some(on), Some(off)) = (
+                map.recording_at(note.on.max(*range.start())),
+                map.recording_at(note.off.min(*range.end())),
+            ) else {
+                return false;
+            };
+            note.on = on;
+            note.off = off;
+            on < off
+        });
+        sequence.reference = Some(map);
+        sequence.index_events()?;
+        Ok(sequence)
+    }
+
+    pub fn reference_range(&self) -> Option<&std::ops::RangeInclusive<f64>> {
+        self.reference.as_ref().map(ReferenceMap::recording_range)
+    }
+
+    pub fn end_seconds(&self) -> f64 {
+        self.reference_range()
+            .map_or_else(|| self.order.end(), |range| *range.end())
+    }
+
+    pub(super) fn start_floor(&self) -> f64 {
+        if self.reference.is_some() { -1.0 } else { 0.0 }
+    }
+
+    pub fn expanded_tick_at(&self, seconds: f64) -> f64 {
+        let authored = self
+            .reference
+            .as_ref()
+            .map_or(seconds, |map| map.authored_clamped(seconds));
+        self.order.resolve(&self.timeline, authored).2
+    }
+
+    fn index_events(&mut self) -> Result<(), String> {
+        let plans = &mut self.notes;
         plans.sort_unstable_by(|a, b| {
             a.on.total_cmp(&b.on)
                 .then(a.track.cmp(&b.track))
@@ -395,17 +461,10 @@ impl Sequence {
         for index in (1..base).rev() {
             seek_tree[index] = seek_tree[2 * index].max(seek_tree[2 * index + 1]);
         }
-        let has_short_grace_curves = plans.iter().any(|note| note.short_grace_curve);
-        Ok(Self {
-            timeline,
-            order,
-            notes: plans,
-            events,
-            seek_tree,
-            skipped_pitches,
-            track_count: song.tracks.len(),
-            has_short_grace_curves,
-        })
+        self.has_short_grace_curves = plans.iter().any(|note| note.short_grace_curve);
+        self.events = events;
+        self.seek_tree = seek_tree;
+        Ok(())
     }
 
     pub fn sample_at(seconds: f64, sample_rate: u32) -> u64 {

@@ -14,13 +14,13 @@ const SYNTH_BLOCK: usize = 8;
 const MIDI_CHANNELS: usize = 16;
 const DRUM_CHANNEL: usize = 9;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct TrackMix {
     pub mixer: Mix,
     pub preset: Preset,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Mix {
     pub gain: f32,
     pub pan: f32,
@@ -416,7 +416,7 @@ impl Renderer {
             return self.waiting.position;
         }
         (self.anchor + self.frames as f64 * self.speed / f64::from(self.rate))
-            .min(self.sequence.order.end())
+            .min(self.sequence.end_seconds())
     }
 
     pub fn speed(&self) -> f64 {
@@ -427,7 +427,7 @@ impl Renderer {
     }
 
     fn reset(&mut self, seconds: f64) {
-        self.anchor = seconds.clamp(0.0, self.sequence.order.end());
+        self.anchor = seconds.clamp(self.sequence.start_floor(), self.sequence.end_seconds());
         self.frames = 0;
         self.ended = false;
         self.tails = 0;
@@ -558,11 +558,7 @@ impl Renderer {
 
     fn rebuild(&mut self) {
         let position = self.position();
-        let tick = self
-            .sequence
-            .order
-            .resolve(&self.sequence.timeline, position)
-            .2;
+        let tick = self.sequence.expanded_tick_at(position);
         let sequence = &self.sequence;
         let parts = &mut self.parts;
         sequence.active_at(position, |index| {
@@ -591,7 +587,7 @@ impl Renderer {
                 self.eligible =
                     self.eligible || self.region.is_some_and(|range| start <= range.start);
                 self.reset(start);
-                self.playing = self.anchor < self.sequence.order.end();
+                self.playing = self.anchor < self.sequence.end_seconds();
                 if self.playing {
                     self.rebuild();
                 }
@@ -642,8 +638,8 @@ impl Renderer {
                 }
             }
             Command::Loop(region) => {
-                self.region =
-                    region.and_then(|r| LoopRange::new(r.start, r.end, self.sequence.order.end()));
+                self.region = region
+                    .and_then(|r| LoopRange::new(r.start, r.end, self.sequence.end_seconds()));
                 self.training = None;
                 self.eligible = self.region.is_some_and(|r| self.position() <= r.start);
             }
@@ -726,11 +722,7 @@ impl Renderer {
                 len = len.min((end - self.frames) as usize);
                 loop_fade = Some(end - self.frames);
             }
-            let tick = self
-                .sequence
-                .order
-                .resolve(&self.sequence.timeline, self.position())
-                .2;
+            let tick = self.sequence.expanded_tick_at(self.position());
             if self.playing {
                 while let Some(event) = self.sequence.events.get(self.event) {
                     if region.is_some_and(|range| event.seconds >= range.end) {
@@ -747,13 +739,9 @@ impl Renderer {
                     if event.attack {
                         self.steals += u64::from(part.attack(event.note, note, tick, false));
                     } else {
-                        let grace_end = note.short_grace_curve.then(|| {
-                            self.sequence
-                                .order
-                                .resolve(&self.sequence.timeline, event.seconds)
-                                .2
-                                .round()
-                        });
+                        let grace_end = note
+                            .short_grace_curve
+                            .then(|| self.sequence.expanded_tick_at(event.seconds).round());
                         part.release(event.note, note, grace_end);
                     }
                     self.event += 1;
@@ -776,15 +764,22 @@ impl Renderer {
                     }
                 }
                 let end = Sequence::sample_at(
-                    (self.sequence.order.end() - self.anchor) / self.speed,
+                    (self.sequence.end_seconds() - self.anchor) / self.speed,
                     self.rate,
                 );
                 if self.frames >= end {
                     self.playing = false;
                     self.ended = true;
+                    if self.sequence.reference_range().is_some() {
+                        // The final four milliseconds already faded to the coverage boundary.
+                        continue;
+                    }
                     self.tails = (f64::from(self.rate) * 0.6) as usize;
                 } else {
                     len = len.min((end - self.frames) as usize);
+                    if self.sequence.reference_range().is_some() {
+                        loop_fade = Some(end - self.frames);
+                    }
                 }
             }
             if self.sequence.has_short_grace_curves

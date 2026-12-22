@@ -17,8 +17,44 @@ impl Panel {
         if let Some(player) = &self.player
             && let Status::Playback(state) = player.host.view(now).status
         {
-            player.host.send(play_pause(state), now);
+            self.manual_command(self.practice_toggle(state), now);
         }
+    }
+
+    fn practice_toggle(&self, state: PlaybackState) -> Command {
+        if self.practice.run.as_ref().is_some_and(|run| run.busy()) {
+            Command::Pause
+        } else {
+            play_pause(state)
+        }
+    }
+
+    fn manual_command(&mut self, command: Command, now: Instant) {
+        let Some(player) = &self.player else {
+            return;
+        };
+        if let Some(run) = &mut self.practice.run {
+            match command {
+                Command::Play if run.paused() => {
+                    run.start(Duration::ZERO);
+                    return;
+                }
+                Command::Play => {}
+                Command::Pause => {
+                    run.pause();
+                    player.host.interrupt(command, now);
+                    return;
+                }
+                Command::Stop => {
+                    run.cancel_training();
+                    player.host.interrupt(command, now);
+                    return;
+                }
+                Command::Seek(_) | Command::Rate(_) => run.manual_seek(),
+                Command::Volume(_) | Command::Mute(_) => {}
+            }
+        }
+        player.host.send(command, now);
     }
 
     pub(in crate::ui) fn transport_ui(&mut self, ui: &mut Ui) {
@@ -39,21 +75,28 @@ impl Panel {
             !self.is_hidden() && !self.is_pausing() && !view.pending && observation.fresh(now);
         let mut command = None;
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(available, |ui| {
-                let toggle = play_pause(state);
-                if ui
-                    .button(if toggle == Command::Pause {
+            let toggle = self.practice_toggle(state);
+            let can_cancel = !self.is_hidden() && !self.is_pausing() && self.practice.active();
+            if ui
+                .add_enabled(
+                    available || can_cancel && toggle == Command::Pause,
+                    egui::Button::new(if toggle == Command::Pause {
                         "Pause"
                     } else {
                         "Play"
-                    })
-                    .clicked()
-                {
-                    command = Some(toggle);
-                }
-                if ui.button("Stop").clicked() {
-                    command = Some(Command::Stop);
-                }
+                    }),
+                )
+                .clicked()
+            {
+                command = Some(toggle);
+            }
+            if ui
+                .add_enabled(available || can_cancel, egui::Button::new("Stop"))
+                .clicked()
+            {
+                command = Some(Command::Stop);
+            }
+            ui.add_enabled_ui(available, |ui| {
                 if let Some(duration) = view.duration {
                     for (label, target) in [
                         ("−5 s", position.saturating_sub(5000)),
@@ -152,7 +195,7 @@ impl Panel {
             ui.small(warning);
         }
         if let Some(command) = command {
-            player.host.send(command, now);
+            self.manual_command(command, now);
         }
         ui.ctx()
             .request_repaint_after(if state == PlaybackState::Playing && available {

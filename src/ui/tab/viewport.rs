@@ -908,6 +908,12 @@ mod interaction_tests {
 
     #[test]
     fn loop_drag_yields_a_range_and_never_a_seek() {
+        for mode in [Mode::Wrapped, Mode::Horizontal] {
+            assert_selection_gestures(mode);
+        }
+    }
+
+    fn assert_selection_gestures(mode: Mode) {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
             "../../../assets/copper-switchyard.ffsong"
         ))
@@ -922,7 +928,10 @@ mod interaction_tests {
         );
         viewport.select_loop = true;
         let context = egui::Context::default();
-        let display = Display::default();
+        let display = Display {
+            mode,
+            ..Display::default()
+        };
         let frame = |viewport: &mut Viewport, events| {
             let mut action = None;
             let _ = context.run(

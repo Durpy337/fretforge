@@ -6,6 +6,7 @@ mod new_song;
 mod playback;
 mod preferences;
 mod projects;
+mod reference;
 mod search;
 mod tab;
 mod tempo;
@@ -78,6 +79,7 @@ pub struct FretForge {
     practice: tab::Practice,
     tempo_editor: Option<tempo::Editor>,
     video: video::Panel,
+    reference: reference::Session,
     allow_close: bool,
     audio_panel: audio_ui::AudioPanel,
     last_workspace: Option<Workspace>,
@@ -97,6 +99,7 @@ impl FretForge {
             .and_then(|storage| eframe::get_value(storage, PREFERENCES_KEY))
             .unwrap_or_default();
         preferences.audio.normalize();
+        preferences.reference.normalize();
         theme::apply(&context.egui_ctx, preferences.theme);
         Self {
             preferences,
@@ -317,7 +320,14 @@ impl eframe::App for FretForge {
             && !context.input(|input| {
                 input.viewport().minimized.unwrap_or(false) || input.viewport().close_requested()
             });
-        self.video.update_host(context, frame, video_visible);
+        self.update_reference(context, !video_visible);
+        if !self.reference.active() {
+            self.video.update_host(context, frame, video_visible);
+            #[cfg(all(windows, feature = "webview2"))]
+            if video_visible {
+                self.update_recording_practice(context);
+            }
+        }
         if self.show_import_report
             && !self.import_dialog.is_open()
             && self.pending.is_none()
@@ -337,6 +347,7 @@ impl eframe::App for FretForge {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.reference.cancel();
         self.video.close();
     }
 

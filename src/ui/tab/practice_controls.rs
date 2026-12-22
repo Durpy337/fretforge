@@ -27,6 +27,7 @@ pub(in crate::ui) struct Personal {
     layout: Option<Mode>,
     options: Options,
     trainer: Trainer,
+    recording_practice: fretforge::recording::practice::Settings,
     bookmarks: Vec<Bookmark>,
 }
 
@@ -363,6 +364,29 @@ impl FretForge {
             if consume(Key::Space, Modifiers::NONE) {
                 self.video.toggle_play();
             }
+            if consume(Key::L, Modifiers::NONE) {
+                self.video.practice.toggle();
+            }
+            if consume(Key::C, Modifiers::NONE) {
+                let settings = &mut self.video.practice.settings;
+                settings.count_in = if settings.count_in == 0 { 1 } else { 0 };
+            }
+            let set_a = consume(Key::A, Modifiers::NONE);
+            let set_b = consume(Key::B, Modifiers::NONE);
+            if (set_a || set_b) && !self.video.assisted.active() {
+                let cue = self.recording_projection(Instant::now());
+                if let (Some(position), Some(order)) =
+                    (cue.position, self.session.playback.sync_order())
+                {
+                    self.video.practice.set_written_boundary(
+                        order,
+                        self.session.playback.timeline(),
+                        position.tick.floor() as Tick,
+                        cue.expanded.unwrap_or(0),
+                        set_b,
+                    );
+                }
+            }
             return;
         }
         let playback = &mut self.session.playback;
@@ -423,19 +447,17 @@ impl FretForge {
 
     pub(in crate::ui) fn capture_practice(&mut self) {
         if let Some(doc) = &self.session.document {
-            self.preferences
-                .personal
-                .entry(doc.project.id)
-                .or_default()
-                .capture(
-                    &mut self.session.playback,
-                    doc.project
-                        .song
-                        .tracks
-                        .get(self.practice.track)
-                        .map(|track| track.id),
-                    &self.preferences.tablature,
-                );
+            let personal = self.preferences.personal.entry(doc.project.id).or_default();
+            personal.recording_practice = self.video.practice.settings;
+            personal.capture(
+                &mut self.session.playback,
+                doc.project
+                    .song
+                    .tracks
+                    .get(self.practice.track)
+                    .map(|track| track.id),
+                &self.preferences.tablature,
+            );
         }
     }
 
@@ -451,6 +473,7 @@ impl FretForge {
                 .position(|track| Some(track.id) == personal.track)
                 .unwrap_or(0);
             personal.restore(&mut self.session.playback, &mut self.preferences.tablature);
+            self.video.practice.settings = personal.recording_practice;
             self.practice.viewport.reveal = true;
         }
     }

@@ -364,20 +364,31 @@ impl PlaybackMap {
         b: Tick,
         current: f64,
     ) -> Option<super::practice::LoopRange> {
+        let (a, b) = self.practice_ticks(timeline, a, b, current)?;
+        let start = self.seconds_at_expanded(timeline, a);
+        let end = self.seconds_at_expanded(timeline, b);
+        super::practice::LoopRange::new(start, end, self.end)
+    }
+
+    pub fn practice_ticks(
+        &self,
+        timeline: &Timeline,
+        a: Tick,
+        b: Tick,
+        current: f64,
+    ) -> Option<(Tick, Tick)> {
         if a >= b || b > timeline.end() {
             return None;
         }
-        let a_measure = timeline.position(a as f64)?.measure;
-        if self.passes.get(a_measure)?.is_empty() {
-            return None;
-        }
-        let start = self.seek(timeline, a, current);
+        let a = self.seek_occurrence(timeline, a, current, |_| true)?;
+        let start = self.seconds_at_expanded(timeline, a);
         let first = self.resolve(timeline, start).0;
         let last_measure = timeline.position((b - 1) as f64)?.measure;
         let passes = self.passes.get(last_measure)?;
         let last = *passes.get(passes.partition_point(|&index| index < first))?;
-        let end = self.at_written_tick(timeline, last, b);
-        super::practice::LoopRange::new(start, end, self.end)
+        let occurrence = &self.occurrences[last];
+        let b = occurrence.expanded_start + b - occurrence.written_start;
+        (a < b).then_some((a, b))
     }
 
     pub fn at_written_tick(&self, timeline: &Timeline, index: usize, tick: Tick) -> f64 {

@@ -2,7 +2,9 @@
 pub mod assisted;
 pub mod clock;
 pub mod mapping;
+pub mod practice;
 pub mod quick;
+pub mod reference;
 pub mod sync;
 
 use std::borrow::Cow;

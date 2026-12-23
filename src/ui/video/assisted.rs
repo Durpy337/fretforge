@@ -58,6 +58,11 @@ impl Panel {
         self.message = None;
     }
 
+    pub(super) fn park(&mut self) {
+        self.preview = None;
+        self.message = None;
+    }
+
     fn select_position(
         &mut self,
         ui: &mut Ui,
@@ -286,7 +291,7 @@ impl FretForge {
             .project
             .recordings
             .iter_mut()
-            .find(|r| Some(r.id) == self.video.selected)
+            .find(|r| Some(r.id) == self.session.video.selected)
         else {
             return;
         };
@@ -298,13 +303,13 @@ impl FretForge {
         let context = Timing {
             score: SyncScore::new(&document.project.song, order),
             timeline: self.session.playback.timeline(),
-            capture: self.video.assisted_capture(recording, now),
-            duration: self.video.live_duration(recording, now),
+            capture: self.session.video.assisted_capture(recording, now),
+            duration: self.session.video.live_duration(recording, now),
             generation: self.session.generation,
         };
-        if self.video.assisted.show(ui, recording, &context) {
-            document.dirty = true;
-            self.video.synchronization = super::sync::DisplayMap::default();
+        if self.session.video.assisted.show(ui, recording, &context) {
+            document.mark_changed();
+            self.session.video.synchronization = super::sync::DisplayMap::default();
             ui.ctx().request_repaint();
         }
     }

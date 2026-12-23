@@ -175,10 +175,15 @@ pub(super) struct Panel {
     #[cfg(all(windows, feature = "webview2"))]
     restore_rate: Option<u16>,
     #[cfg(all(windows, feature = "webview2"))]
+    restore_levels: Option<(Option<u8>, bool)>,
+    #[cfg(all(windows, feature = "webview2"))]
     restart_wait: Option<Instant>,
     bounds: Option<Bounds>,
     dock_drawn: bool,
-    positions: HashMap<String, u64>,
+    positions: HashMap<String, (u64, u16)>,
+    parked_recording: Option<Uuid>,
+    #[cfg(all(windows, feature = "webview2"))]
+    levels: HashMap<String, (u8, bool)>,
     #[cfg(all(windows, feature = "webview2"))]
     scrub: Option<u64>,
     #[cfg(all(windows, feature = "webview2"))]
@@ -215,18 +220,39 @@ impl Panel {
         }
     }
 
-    pub(super) fn reset(&mut self) {
+    pub(super) fn transfer_runtime(&mut self, previous: &mut Self) {
+        self.runtime = std::mem::take(&mut previous.runtime);
+    }
+
+    pub(super) fn park(&mut self) {
+        let mut assisted = std::mem::take(&mut self.assisted);
+        #[cfg(all(windows, feature = "webview2"))]
+        let parked = self.player.as_ref().and_then(|player| {
+            player
+                .host
+                .view(Instant::now())
+                .observation
+                .and(self.selected)
+        });
         self.close();
-        self.practice = practice::Panel::default();
-        self.selected = None;
-        self.pending_replacement = None;
-        self.editor = editor::Editor::default();
-        self.assisted = assisted::Panel::default();
-        self.synchronization = sync::DisplayMap::default();
-        self.input.clear();
-        self.positions.clear();
-        self.error = None;
-        self.missing_runtime = false;
+        #[cfg(all(windows, feature = "webview2"))]
+        if parked.is_some() {
+            self.parked_recording = parked;
+        }
+        assisted.park();
+        self.assisted = assisted;
+        self.editor.park();
+        self.bounds = None;
+        self.dock_drawn = false;
+    }
+
+    pub(super) fn has_parked_recording(&self) -> bool {
+        self.parked_recording.is_some() && self.parked_recording == self.selected
+    }
+
+    pub(super) fn unload(&mut self) {
+        self.close();
+        self.parked_recording = None;
     }
 
     pub(super) fn close(&mut self) {
@@ -235,11 +261,16 @@ impl Panel {
         self.synchronization.clear_cursor();
         self.presentation = Presentation::Visible;
         #[cfg(all(windows, feature = "webview2"))]
-        if let Some(player) = &self.player
-            && let Some(observation) = player.host.view(Instant::now()).observation
-        {
-            self.positions
-                .insert(player.id.clone(), observation.position.0);
+        if let Some(player) = &self.player {
+            let view = player.host.view(Instant::now());
+            if let Some(observation) = view.observation {
+                self.positions.insert(
+                    player.id.clone(),
+                    (observation.position.0, observation.rate_milli),
+                );
+                self.levels
+                    .insert(player.id.clone(), (view.volume, view.muted));
+            }
         }
         self.player = None;
         self.requested = None;
@@ -250,6 +281,7 @@ impl Panel {
             self.restart_wait = None;
             self.restore_position = None;
             self.restore_rate = None;
+            self.restore_levels = None;
         }
     }
 
@@ -338,6 +370,8 @@ impl Panel {
                 // Native user playback takes precedence over queued restoration.
                 self.restore_position = None;
                 self.restore_rate = None;
+                self.restore_levels = None;
+                self.parked_recording = None;
             } else if let Some((position, rate)) = self.restore_position
                 && !view.pending
                 && let Some(duration) = view.duration
@@ -359,8 +393,36 @@ impl Panel {
                 if rate != time.rate_milli && view.rates.contains(&rate) {
                     player.host.try_send(bridge::Command::Rate(rate), now);
                 }
+            } else if !view.pending
+                && view.observation.is_some_and(|time| {
+                    matches!(time.state, PlaybackState::Ready | PlaybackState::Paused)
+                        && time.fresh(now)
+                })
+            {
+                if let Some((volume, muted)) = self.restore_levels.take() {
+                    if let Some(volume) = volume.filter(|volume| *volume != view.volume) {
+                        if player.host.try_send(bridge::Command::Volume(volume), now) {
+                            // After volume is acknowledged, restore mute on a separate frame.
+                            self.restore_levels = Some((None, muted));
+                        }
+                    } else if view.muted != muted {
+                        player.host.try_send(bridge::Command::Mute(muted), now);
+                    }
+                } else {
+                    self.parked_recording = None;
+                }
             }
         }
+    }
+
+    pub(super) fn overlaps(&self, rect: Rect, pixels_per_point: f32) -> bool {
+        let candidate = Bounds::from_points(rect, pixels_per_point);
+        self.bounds.is_some_and(|video| {
+            candidate.left < video.right
+                && candidate.right > video.left
+                && candidate.top < video.bottom
+                && candidate.bottom > video.top
+        })
     }
 
     pub(super) fn wants_video(&self) -> bool {
@@ -396,7 +458,7 @@ impl Panel {
             self.player = None;
             self.error = None;
             self.missing_runtime = false;
-            let start = self.positions.get(&id).copied().unwrap_or(0);
+            let start = self.positions.get(&id).map_or(0, |cue| cue.0);
             match self.runtime.open(frame, ctx, bounds, &id, start) {
                 Ok(host) => {
                     #[cfg(all(windows, feature = "webview2"))]
@@ -453,7 +515,7 @@ impl Panel {
 
     fn select(&mut self, recordings: &[Recording], selection: Option<Uuid>) {
         if self.selected != selection {
-            self.close();
+            self.unload();
             self.error = None;
             self.selected = selection;
             self.pending_replacement = None;
@@ -477,11 +539,15 @@ impl Panel {
         self.close();
         if let Some(old_id) = video_id(&recordings[index]) {
             self.positions.remove(old_id);
+            #[cfg(all(windows, feature = "webview2"))]
+            self.levels.remove(old_id);
         }
         let id = new_recording.id;
         let video = video_id(&new_recording).map(str::to_owned);
         if let Some(video) = &video {
             self.positions.remove(video);
+            #[cfg(all(windows, feature = "webview2"))]
+            self.levels.remove(video);
         }
         recordings[index] = new_recording;
         self.select(recordings, Some(id));
@@ -526,7 +592,7 @@ impl Panel {
                 });
             if let Some(id) = &current {
                 if !active && ui.button("Load YouTube player").clicked() {
-                    self.requested = Some(id.clone());
+                    self.request(id.clone());
                 }
                 super::browser::open_link_button(
                     ui,
@@ -592,6 +658,8 @@ impl Panel {
                 self.select(recordings, None);
                 if let Some(old) = recordings.iter().find(|r| r.id == id).and_then(video_id) {
                     self.positions.remove(old);
+                    #[cfg(all(windows, feature = "webview2"))]
+                    self.levels.remove(old);
                 }
                 recordings.retain(|r| r.id != id);
                 changed = true;
@@ -644,6 +712,14 @@ impl Panel {
         self.close();
         self.error = None;
         self.missing_runtime = false;
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.restore_position = self.positions.get(&id).copied();
+            self.restore_levels = self
+                .levels
+                .get(&id)
+                .map(|&(volume, mute)| (Some(volume), mute));
+        }
         self.requested = Some(id);
     }
 
@@ -662,7 +738,7 @@ impl Panel {
 
     pub(super) fn request_at(&mut self, id: String, position: u64, rate: u16) {
         self.request(id.clone());
-        self.positions.insert(id, position);
+        self.positions.insert(id, (position, rate));
         #[cfg(all(windows, feature = "webview2"))]
         {
             self.restore_position = Some((position, rate));
@@ -712,29 +788,30 @@ impl FretForge {
         };
         let active = self.session.source == super::PlaybackSource::YouTube;
         if self
+            .session
             .video
             .show(ui, &mut document.project.recordings, active)
         {
-            document.dirty = true;
+            super::projects::Document::record_edit(&mut document.changes, &mut document.revision);
         }
         if let Some(recording) = document
             .project
             .recordings
             .iter_mut()
-            .find(|r| Some(r.id) == self.video.selected)
+            .find(|r| Some(r.id) == self.session.video.selected)
         {
             let now = std::time::Instant::now();
             if let Some(order) = self.session.playback.sync_order() {
                 let score = SyncScore::new(&document.project.song, order);
                 #[cfg(all(windows, feature = "webview2"))]
-                self.video.matched_beat_trace(
+                self.session.video.matched_beat_trace(
                     ui,
                     &score,
                     self.session.playback.timeline(),
                     recording,
                     now,
                 );
-                let action = self.video.synchronization_editor(
+                let action = self.session.video.synchronization_editor(
                     ui,
                     &score,
                     self.session.playback.timeline(),
@@ -742,12 +819,17 @@ impl FretForge {
                     now,
                     self.session.generation,
                 );
-                document.dirty |= action.changed;
+                if action.changed {
+                    super::projects::Document::record_edit(
+                        &mut document.changes,
+                        &mut document.revision,
+                    );
+                }
                 if action.changed
                     && recording.sync_settings().mode
                         == fretforge::recording::quick::SyncMode::Advanced
                 {
-                    self.video.synchronization = sync::DisplayMap::default();
+                    self.session.video.synchronization = sync::DisplayMap::default();
                 }
                 if let Some(position) = action.jump_score {
                     let seconds = order.at_written_tick(
@@ -761,7 +843,7 @@ impl FretForge {
                 ui.label("Resolve the score’s repeat structure before editing sync markers.");
             }
         }
-        if !self.video.wants_video()
+        if !self.session.video.wants_video()
             && document
                 .project
                 .recordings
@@ -790,10 +872,10 @@ impl FretForge {
             .recordings
             .iter()
             .any(|r| video_id(r).is_some());
-        if self.video.wants_video() && !active {
+        if self.session.video.wants_video() && !active {
             self.switch_playback(super::PlaybackSource::YouTube);
         } else if active && !has_recording {
-            self.switch_playback(super::PlaybackSource::score(self.preferences.audio.silent));
+            self.switch_playback(self.session.local_source);
         }
     }
 }
@@ -844,7 +926,7 @@ mod tests {
         });
         let mut panel = Panel::default();
         panel.select(&recordings, Some(old_id));
-        panel.positions.insert("M7lc1UVf-VE".into(), 500);
+        panel.positions.insert("M7lc1UVf-VE".into(), (500, 1000));
         panel.request("M7lc1UVf-VE".into());
         let new = Recording::youtube("Second".into(), "abcdefghijk").unwrap();
         panel.replace_association(&mut recordings, 0, new);
@@ -872,5 +954,47 @@ mod tests {
         assert_eq!(panel.selected, Some(recording.id));
         assert_eq!(panel.input, watch_url("M7lc1UVf-VE"));
         assert!(panel.error.unwrap().contains("Evergreen Runtime"));
+    }
+
+    #[test]
+    fn parking_keeps_a_cue_but_revokes_loading_and_seeks() {
+        let recording = Recording::youtube("Reference".into(), "M7lc1UVf-VE").unwrap();
+        let mut panel = Panel::default();
+        panel.select(std::slice::from_ref(&recording), Some(recording.id));
+        panel.request_at("M7lc1UVf-VE".into(), 3210, 750);
+        panel.park();
+        assert_eq!(panel.positions.get("M7lc1UVf-VE"), Some(&(3210, 750)));
+        assert_eq!(panel.selected, Some(recording.id));
+        assert!(!panel.wants_video());
+        #[cfg(all(windows, feature = "webview2"))]
+        assert!(panel.restore_position.is_none());
+        panel.request("M7lc1UVf-VE".into());
+        #[cfg(all(windows, feature = "webview2"))]
+        assert_eq!(panel.restore_position, Some((3210, 750)));
+    }
+
+    #[test]
+    fn parked_association_survives_inactive_frames_until_explicit_load_or_unload() {
+        let recording = Recording::youtube("Reference".into(), "M7lc1UVf-VE").unwrap();
+        let mut panel = Panel::default();
+        panel.select(std::slice::from_ref(&recording), Some(recording.id));
+        panel.parked_recording = Some(recording.id);
+        panel.positions.insert("M7lc1UVf-VE".into(), (2450, 1250));
+        #[cfg(all(windows, feature = "webview2"))]
+        panel.levels.insert("M7lc1UVf-VE".into(), (32, true));
+
+        panel.park();
+        panel.begin_frame();
+        assert!(panel.has_parked_recording());
+        assert!(!panel.wants_video() && !panel.practice.active());
+        panel.request("M7lc1UVf-VE".into());
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            assert_eq!(panel.restore_position, Some((2450, 1250)));
+            assert_eq!(panel.restore_levels, Some((Some(32), true)));
+        }
+        panel.unload();
+        assert!(!panel.has_parked_recording() && !panel.wants_video());
+        assert_eq!(panel.selected, Some(recording.id));
     }
 }

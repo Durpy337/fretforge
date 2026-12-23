@@ -398,13 +398,14 @@ impl super::super::FretForge {
         let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
             return;
         };
-        if self.video.is_hidden() || self.video.is_pausing() {
+        if self.session.video.is_hidden() || self.session.video.is_pausing() {
             return;
         }
-        let Some(recording) = self.video.selected_recording(&project.recordings) else {
+        let Some(recording) = self.session.video.selected_recording(&project.recordings) else {
             return;
         };
         let Some(player) = self
+            .session
             .video
             .player
             .as_ref()
@@ -414,8 +415,8 @@ impl super::super::FretForge {
         };
         let now = Instant::now();
         let view = player.host.view(now);
-        let practice = &mut self.video.practice;
-        if self.video.assisted.active() {
+        let practice = &mut self.session.video.practice;
+        if self.session.video.assisted.active() {
             if practice.run.as_ref().is_some_and(|run| run.busy()) {
                 player.host.interrupt(Command::Pause, now);
             }
@@ -536,8 +537,8 @@ mod tests {
         video.close();
         assert!(!video.practice.active());
         assert_eq!(video.practice.checked_bounds(&order), bounds);
-        video.reset();
-        assert_eq!(video.practice.checked_bounds(&order), (None, None));
+        let next_project = super::super::Panel::default();
+        assert_eq!(next_project.practice.checked_bounds(&order), (None, None));
     }
 
     #[test]

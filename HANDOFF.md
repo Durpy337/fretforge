@@ -1,6 +1,58 @@
 # FretForge handoff
 
-## Pre-UI checkpoint proposal
+## Combined 008-D.0 and 008-D.1 checkpoint review
+
+The desktop audit and milestones 008-D.1-A through 008-D.1-C are ready for checkpoint approval on `ui-modernization`. The branch, `master` and annotated `pre-ui-v0.1.0` point to `e6fac809f61b60ac9dfa55ab42cd506ecddf99a3`. The proposed checkpoint contains 29 modified and four new source or documentation files with an empty index. The audit and design artifacts, executable backup and private verification data remain outside the proposed file list. Dependency manifests, bundled assets and license notices are unchanged. The application remains v0.1.0 with native format 2 and format 1 reading support.
+
+Checkpoint verification passed `git diff --check` and `cargo test --locked` with 280 passing tests and ten opt-ins ignored. The prior 267-test browser-disabled run, native Windows smoke, WASAPI probe, formatting, Clippy and build results still apply. The mixer save-point review confirmed that reverting track settings leaves the separate flag for other authored edits intact. The external pre-UI backup still matches SHA-256 `8696BE8CCE7481C3C7171A1C34D8916550701994C73D882AA65C87E1DD4976BB`.
+
+Proposed commit message is **Implement independent project sessions, interactive tabs and project state tracking**, with annotated local tag `multi-project-v0.1.0` on that commit after approval. Keep subsequent work on `ui-modernization`. Known follow-ups include hard-link path aliases, native verification of restored video mute and the existing 1280 × 720 Practice layout. Milestone 008-D.2-A is pending.
+
+## 008-D.1-C project state and tab refinements
+
+The user manually verified the twelve 008-D.1-B tab acceptance tests. The follow-up audit and implementation are on `ui-modernization` at `e6fac80`, with earlier milestone work preserved. Track mixer and routing edits use field-level save points. Practice loops, speed and training remain local. Duplicate tab identifiers follow opening order. The close prompt used literal question marks as delimiters and now puts the project title on its own line. Parked YouTube recordings can explicitly restore a paused cue and levels from Practice.
+
+The default suite passed 280 tests and the browser-disabled offline suite passed 267. Formatting, locked check and build, strict Clippy and diff whitespace checks passed. The opt-in WASAPI practice probe was rerun and reported five completed loops, zero errors and zero underruns. Reference-render, bank and buffer opt-ins from 008-D.1-B were reused.
+
+The native smoke used three clean original files with the same title containing apostrophes, accented Latin and Greek. Speed and loop stayed local. Editing only one Mixer tab changed its indicator. Save As and reopen preserved the authored GM program 33, mute and solo. The renamed prompt and tab tooltip rendered correctly. On the original metronome recording, explicit Practice restoration confirmed 6.500 s, 0.75× and 38% video volume in a nonplaying player. The isolated browser-disabled build opened projects, switched tabs and synthesized without WebView2.
+
+Six reviewed PNGs are packaged in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.1-C/FretForge-008-D.1-C-Screenshots.zip`. The executable is `C:/RustProjects/fretforge/target/debug/fretforge.exe`. The test scripts, fixtures and traces remain under ignored `target/ui-state-refinement`. Live mute restoration was not separately measured. Other authored edits retain a dirty bit until saving. The next action is user review before the combined 008-D.1-A through C checkpoint. 008-D.2-A has not started.
+
+## 008-D.1-B visible project tabs
+
+The header uses the approved tab direction and retains file commands in a compact File menu. The existing session roster owns tab order and document identity. New, Open, Demo, imports and derived scores add tabs after confirmation. Duplicate native paths focus the existing session. Closing a group defers all removals until each dirty document has a decision.
+
+The implementation is in `src/ui/project_tabs.rs`, `src/ui/projects.rs`, `src/ui/sessions.rs` and `src/ui/mod.rs`, with browser visibility handling in `src/ui/video/mod.rs`. The branch is `ui-modernization` at `e6fac80` with the earlier documentation and session changes still unstaged. The verified executable is `C:/RustProjects/fretforge/target/debug/fretforge.exe`. The pre-UI backup matches its prior checksum.
+
+Formatting, locked check and build, and strict Clippy passed. Default tests passed 277 and browser-disabled tests passed 264. Five selected audio opt-ins passed. The native WASAPI test counted five loops with zero reported errors or underruns. Native tab smoke confirmed three original projects, twenty-tab overflow, mouse reorder, middle-click close, canceled confirmation and return to Home. Both themes and 1280 × 720 were verified. Eight PNGs and the verified 1,646,610-byte ZIP are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.1-B`.
+
+Live WebView2 reports stopped on switch to the synthesized demo. Returning did not load video. Explicit load restored the 2.172-second cue, confirmed by the player. Leaving exclusive Reference Synth comparison stopped it and left the demo paused. A live recording loop and trainer were active before separate tab switches. The trainer stayed stopped on return. Ten native warm switches observed target status within 14–42 ms through Windows UI Automation. Private memory rose from 185.1 MiB with one demo to 204.8 MiB with twenty small documents. Five generated 7,200-note scores reached 234.6 MiB and closing them reduced it to 211.5 MiB. These samples do not establish presentation time or long-run memory behavior. See PROJECT_SESSIONS.md for method and scope.
+
+Verification logs, isolated native scripts and temporary fixtures are under ignored `target/ui-tabs`. The capture archive contains final images only. The existing Practice layout still crowds notation at 1280 × 720. File commands live in a temporary compact menu. The next roadmap item is 008-D.2-A. Reuse the documented tab and save entry points while developing the application menu.
+
+## 008-D.1-A independent sessions
+
+The first design direction is approved. `UI_DESIGN.md` records the local references and `PROJECT_SESSIONS.md` documents the implementation and entry points for 008-D.1-B. The active slot and inactive roster keep independent documents, Practice and Sync Editor state, and stable runtime IDs. Activation parks audio and browser playback, cancels old import and export operations, and restores the target paused. The existing file toolbar continues to replace the active project through the save guard. Visible tab integration is the next milestone.
+
+Branch `ui-modernization` started at `e6fac809f61b60ac9dfa55ab42cd506ecddf99a3` with the three audit documentation files already modified. The original pre-UI backup was kept outside this work. Format 2 writing and format 1 reading continue.
+
+Verification complete. Formatting, locked check/build and strict Clippy passed. The default suite passed 273 tests, and the browser-disabled offline suite passed 260. Five opt-ins passed, including the WASAPI practice probe and reference, bank and buffer measurements. The measured 48 kHz, 256-frame practice render was 0.094 ms at p95 against a 5.333 ms buffer budget. The WASAPI probe counted five loops with zero reported errors or underruns. No human listening evaluation was performed.
+
+The isolated native Windows runs exercised New Song, native Open, Save and Save As, Guitar Pro preview and import, Practice playback through a switch to Mixer, tuning preview/application, inert recording association, canceled window close and guarded project close. The native checks used original fixtures and an isolated profile. Session tests covered 200 alternating activations, duplicate UUIDs and paths, editor identity, canceled shutdown and stale import and browser callbacks. Warm CPU-side activation was 4.6 µs median with five demo projects and 5.5 µs with ten. These figures exclude UI painting and device and browser setup. Large-project working-set measurements and live recording playback across tabs remain to be checked after the tab entry points are available.
+
+The verified application is `C:/RustProjects/fretforge/target/debug/fretforge.exe`. Logs and isolated smoke scripts are under ignored `target/ui-sessions`. The pre-UI backup SHA-256 still matches the checkpoint below. Known limitations include hard-link aliases and the need to load a recording intentionally. The next concrete step is 008-D.1-B. Wire visible tabs to the stable roster and explicit new-session destinations, then verify native tab controls, keyboard navigation, independent saves and output ownership using the preservation checklist.
+
+## 008-D.0 desktop audit complete
+
+The approved 32-file checkpoint is `e6fac809f61b60ac9dfa55ab42cd506ecddf99a3`. Local `master`, annotated `pre-ui-v0.1.0` and `ui-modernization` match. Work is on the latter branch only. No production changes. The backup remains outside the audit.
+
+Start with `C:/RustProjects/FretForge_UI_Audit/Documentation/UI_AUDIT_REPORT.md` and the screenshot index. The external directory contains 207 full-window PNGs, 39 numbered sheets, an indexed manifest, 383 control and interaction entries in 63 groups, preservation gates, tab architecture recommendations, design requirements and resumption notes. Both ZIPs were reopened and verified against exact file lists, CRCs and original bytes. `FretForge_UI_Audit.zip` contains 254 files (67,098,122 bytes). `FretForge_UI_Review.zip` contains 67 files (23,298,347 bytes), including 20 priority originals. Preserve these outputs. Use a new directory for subsequent captures.
+
+Native Windows captures cover nine workspaces, both themes, five window sizes, Copper Switchyard and original test fixtures at 120 DPI (125%). Audit-only launchers reused production UI modules with isolated eframe persistence and controlled catalog responses. The WebView2 metronome session was live. No catalog downloads. Ignored scratch files under `target/ui-audit-d0` are dispensable. No production edits or full suite rerun. Prior verification appears below.
+
+At 1280 × 720 the default Practice view showed no score. At 2020 × 1340 the estimated score area was 39% by default, 77% in Focus and 5–8% with video visible. Arrange incorrectly describes basic conversion as unavailable. Other DPI settings, screen reader use, physical horizontal loop dragging and human listening need separate verification. OS picker contents and private diagnostics were excluded. The user subsequently approved the local design references listed in `UI_DESIGN.md`.
+
+### Historical pre-UI checkpoint proposal
 
 The working tree on `master` at `d41dd86` contains both 008-C.3 and 008-C.2. The reviewed checkpoint includes 27 modified files and five new files, with an empty index. The proposed commit is **Complete synchronized practice tools and establish pre-UI baseline**. After approval, the annotated local tag `pre-ui-v0.1.0` targets that commit. The planned `ui-modernization` branch starts from the checkpoint for 008-D.0.
 

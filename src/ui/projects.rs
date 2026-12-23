@@ -11,6 +11,7 @@ use super::{
     FretForge,
     new_song::{FormResult, InstrumentConfiguration, NewSong},
     preferences::Workspace,
+    sessions::SessionId,
 };
 
 #[derive(Clone, Copy)]
@@ -79,19 +80,89 @@ impl Action {
     }
 }
 
+/// Save-point tracking. Small reversible track settings store their original
+/// value on the first edit. Other edits advance the revision and require a save.
+#[derive(Default)]
+pub(super) struct Changes {
+    other: bool,
+    tracks: std::collections::BTreeMap<uuid::Uuid, TrackSettings>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TrackSettings {
+    mixer: fretforge::music::Mixer,
+    preset: Option<String>,
+    library: Option<String>,
+}
+
+impl TrackSettings {
+    pub(super) fn read(track: &fretforge::music::Track) -> Self {
+        Self {
+            mixer: track.mixer.clone(),
+            preset: track.instrument.preset.clone(),
+            library: track.instrument.library.clone(),
+        }
+    }
+
+    fn matches(&self, track: &fretforge::music::Track) -> bool {
+        self.mixer == track.mixer
+            && self.preset == track.instrument.preset
+            && self.library == track.instrument.library
+    }
+}
+
+impl Changes {
+    pub(super) fn record_track(
+        &mut self,
+        revision: &mut u64,
+        track: &fretforge::music::Track,
+        before: TrackSettings,
+    ) -> bool {
+        if before.matches(track) {
+            return false;
+        }
+        let original = self.tracks.entry(track.id).or_insert(before);
+        if original.matches(track) {
+            self.tracks.remove(&track.id);
+        }
+        *revision = revision.wrapping_add(1);
+        true
+    }
+}
+
 pub(super) struct Document {
     pub project: Project,
     pub path: Option<PathBuf>,
-    pub dirty: bool,
+    pub import_source: Option<&'static str>,
+    pub changes: Changes,
+    pub revision: u64,
 }
 
 impl Document {
-    fn new(project: Project) -> Self {
+    pub(in crate::ui) fn new(project: Project) -> Self {
         Self {
             project,
             path: None,
-            dirty: true,
+            import_source: None,
+            changes: Changes {
+                other: true,
+                ..Changes::default()
+            },
+            revision: 0,
         }
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.changes.other || !self.changes.tracks.is_empty()
+    }
+
+    pub(super) fn mark_changed(&mut self) {
+        Self::record_edit(&mut self.changes, &mut self.revision);
+    }
+
+    pub(super) fn record_edit(changes: &mut Changes, revision: &mut u64) {
+        changes.other = true;
+        *revision = revision.wrapping_add(1);
     }
 
     fn open(path: PathBuf) -> Result<Self, ProjectError> {
@@ -99,7 +170,9 @@ impl Document {
         Ok(Self {
             project,
             path: Some(path),
-            dirty: false,
+            import_source: None,
+            changes: Default::default(),
+            revision: 0,
         })
     }
 
@@ -110,9 +183,15 @@ impl Document {
             self.project.save_new(&path)?;
         }
         self.path = Some(path);
-        self.dirty = false;
+        self.changes = Changes::default();
         Ok(())
     }
+}
+
+pub(super) struct MidiExport {
+    owner: SessionId,
+    title: String,
+    export: fretforge::midi_export::Exported,
 }
 
 pub(super) enum Transition {
@@ -121,7 +200,7 @@ pub(super) enum Transition {
     Create(Box<Project>, InstrumentConfiguration),
     Derived(Box<Project>, Option<uuid::Uuid>),
     Open(PathBuf),
-    CloseProject,
+    CloseTabs(Vec<SessionId>),
     CloseWindow,
 }
 
@@ -141,43 +220,106 @@ impl FretForge {
             .map(|document| &document.project)
     }
 
+    #[cfg(test)]
     pub(super) fn dirty(&self) -> bool {
         self.session
             .document
             .as_ref()
-            .is_some_and(|document| document.dirty)
+            .is_some_and(|document| document.dirty())
     }
 
     pub(super) fn window_close(&mut self, context: &Context) {
         if context.input(|input| input.viewport().close_requested())
             && !self.allow_close
-            && self.dirty()
+            && self.dirty_sessions().next().is_some()
         {
             context.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.request_transition(Transition::CloseWindow, context);
+            if self.pending.is_none() {
+                self.request_transition(Transition::CloseWindow, context);
+            }
         }
     }
 
+    pub(super) fn project_commands_available(&self) -> bool {
+        self.pending.is_none()
+            && self.new_song.is_none()
+            && self.pending_midi_export.is_none()
+            && !self.import_dialog.is_open()
+            && !self.catalog_search.is_open()
+    }
+
+    fn project_shortcut(&mut self, context: &Context) -> Option<Action> {
+        let editing = context
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(context, id).is_some());
+        if editing || !self.project_commands_available() || !context.input(|input| input.focused) {
+            return None;
+        }
+        let target = context.input_mut(|input| {
+            let index = input.events.iter().position(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    if modifiers.matches_exact(Modifiers::CTRL) {
+                        matches!(
+                            key,
+                            Key::Tab
+                                | Key::T
+                                | Key::Num1
+                                | Key::Num2
+                                | Key::Num3
+                                | Key::Num4
+                                | Key::Num5
+                                | Key::Num6
+                                | Key::Num7
+                                | Key::Num8
+                                | Key::Num9
+                        )
+                    } else {
+                        *key == Key::Tab
+                            && modifiers.matches_exact(Modifiers::CTRL | Modifiers::SHIFT)
+                    }
+                }
+                _ => false,
+            })?;
+            match input.events.remove(index) {
+                egui::Event::Key { key, modifiers, .. } => Some((key, modifiers.shift)),
+                _ => None,
+            }
+        });
+        if let Some((key, previous)) = target {
+            if key == Key::T {
+                return Some(Action::New);
+            }
+            if let Some(id) = tab_shortcut(self.tab_order(), self.session.id, key, previous) {
+                self.activate_session(id);
+                context.request_repaint();
+            }
+            return None;
+        }
+        context.input_mut(|input| {
+            Action::SHORTCUTS.into_iter().find(|action| {
+                action
+                    .shortcut()
+                    .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
+            })
+        })
+    }
+
     pub(super) fn handle_projects(&mut self, context: &Context, frame: &eframe::Frame) {
-        let available =
-            self.pending.is_none() && self.new_song.is_none() && self.pending_midi_export.is_none();
-        if available && !self.catalog_search.is_open() {
+        if self.project_commands_available() {
             self.import_dialog
                 .accept_drop(context, self.preferences.practice_instrument.as_ref());
         }
-        if available && !self.import_dialog.is_open() {
-            let shortcut = (!self.catalog_search.is_open())
-                .then(|| {
-                    context.input_mut(|input| {
-                        Action::SHORTCUTS.into_iter().find(|action| {
-                            action
-                                .shortcut()
-                                .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
-                        })
-                    })
-                })
-                .flatten();
-            if let Some(action) = self.command.take().or(shortcut) {
+        if self.project_commands_available() {
+            if let Some(action) = self
+                .command
+                .take()
+                .or_else(|| self.project_shortcut(context))
+            {
                 self.run_action(action, context, frame);
                 context.request_repaint();
             }
@@ -251,22 +393,32 @@ impl FretForge {
                 }
             }
             Action::Save => {
-                self.save_project(false, frame);
+                self.save_project(self.session.id, false, frame);
             }
             Action::SaveAs => {
-                self.save_project(true, frame);
+                self.save_project(self.session.id, true, frame);
             }
             Action::ExportMidi => {
-                let Some(project) = self.project() else {
+                let Some((owner, project)) = self.session.id.zip(self.project()) else {
                     self.notice = "Open or create a project before exporting MIDI.".into();
                     return;
                 };
                 match fretforge::midi_export::export(&project.song) {
-                    Ok(export) => self.pending_midi_export = Some(export),
+                    Ok(export) => {
+                        self.pending_midi_export = Some(MidiExport {
+                            owner,
+                            title: project.song.title.clone(),
+                            export,
+                        })
+                    }
                     Err(error) => self.notice = format!("Could not export MIDI: {error}"),
                 }
             }
-            Action::Close => self.request_transition(Transition::CloseProject, context),
+            Action::Close => {
+                if let Some(id) = self.session.id {
+                    self.request_close_session(id, context);
+                }
+            }
             Action::Import => {
                 self.catalog_search.close();
                 self.import_dialog
@@ -277,35 +429,42 @@ impl FretForge {
     }
 
     fn confirm_midi_export(&mut self, context: &Context, frame: &eframe::Frame) {
-        let Some(export) = self.pending_midi_export.as_ref() else {
+        let Some(request) = self.pending_midi_export.as_ref() else {
             return;
         };
-        let response = egui::Modal::new(Id::new("midi_export")).show(context, |ui| {
-            ui.set_width(410.0);
-            ui.heading("Export MIDI");
-            let report = &export.report;
-            ui.label(format!(
-                "Type 1 · {} PPQ · {} tracks · {} attacks",
-                report.ppq, report.tracks, report.attacks
-            ));
-            ui.label(format!(
-                "{} measures in playback order at the score tempo",
-                report.expanded_measures
-            ));
-            for warning in &report.warnings {
-                ui.small(*warning);
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Choose MIDI file…").clicked() {
-                    Decision::Save
-                } else if ui.button("Cancel").clicked() {
-                    Decision::Cancel
-                } else {
-                    Decision::Wait
+        if self.session.id != Some(request.owner) {
+            self.pending_midi_export = None;
+            return;
+        }
+        let export = &request.export;
+        let response =
+            egui::Modal::new(Id::new(("midi_export", request.owner))).show(context, |ui| {
+                ui.set_width(410.0);
+                ui.heading("Export MIDI");
+                ui.label(&request.title);
+                let report = &export.report;
+                ui.label(format!(
+                    "Type 1 · {} PPQ · {} tracks · {} attacks",
+                    report.ppq, report.tracks, report.attacks
+                ));
+                ui.label(format!(
+                    "{} measures in playback order at the score tempo",
+                    report.expanded_measures
+                ));
+                for warning in &report.warnings {
+                    ui.small(*warning);
                 }
-            })
-            .inner
-        });
+                ui.horizontal(|ui| {
+                    if ui.button("Choose MIDI file…").clicked() {
+                        Decision::Save
+                    } else if ui.button("Cancel").clicked() {
+                        Decision::Cancel
+                    } else {
+                        Decision::Wait
+                    }
+                })
+                .inner
+            });
         match response.inner {
             Decision::Save => {
                 let Some(path) = FileDialog::new()
@@ -348,11 +507,43 @@ impl FretForge {
     }
 
     pub(super) fn request_transition(&mut self, transition: Transition, context: &Context) {
-        if self.dirty() {
+        if let Transition::Open(path) = &transition
+            && let Some(id) = self.session_at_path(path)
+        {
+            self.activate_session(id);
+            self.notice = "Project already open.".into();
+            context.request_repaint();
+            return;
+        }
+        self.close_prompts = match &transition {
+            Transition::CloseWindow => self.dirty_sessions().collect(),
+            Transition::CloseTabs(targets) => targets
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.session(id)
+                        .and_then(|session| session.document.as_ref())
+                        .is_some_and(|doc| doc.dirty())
+                })
+                .collect(),
+            _ => Default::default(),
+        };
+        if self.close_prompts.is_empty() {
+            self.apply_transition(transition, context);
+        } else {
+            self.notice.clear();
             self.pending = Some(transition);
             context.request_repaint();
-        } else {
-            self.apply_transition(transition, context);
+        }
+    }
+
+    pub(super) fn request_close_session(&mut self, id: SessionId, context: &Context) {
+        self.request_close_tabs(vec![id], context);
+    }
+
+    pub(super) fn request_close_tabs(&mut self, ids: Vec<SessionId>, context: &Context) {
+        if self.pending.is_none() && !ids.is_empty() {
+            self.request_transition(Transition::CloseTabs(ids), context);
         }
     }
 
@@ -362,19 +553,23 @@ impl FretForge {
         match transition {
             Transition::Import(imported) => {
                 let fretforge::import::workflow::Completed {
+                    source_name,
                     project,
                     initial_track,
                     guitar,
                     warning_count,
                     compatibility,
                 } = *imported;
-                let personal = self.preferences.personal.entry(project.id).or_default();
+                let mut document = Document::new(project);
+                document.import_source = Some(source_name);
+                self.open_document(document);
+                let personal = &mut self.session.personal;
                 personal.track = Some(initial_track);
                 if let Some((arrangement, _)) = guitar {
                     personal.arrangements.insert(initial_track, arrangement);
                 }
-                self.set_document(Some(Document::new(project)));
-                self.last_import_report = Some(compatibility);
+                self.restore_practice();
+                self.session.last_import_report = Some(compatibility);
                 self.preferences.workspace = Workspace::Practice;
                 self.notice = if warning_count == 0 {
                     "Song imported.".into()
@@ -387,11 +582,13 @@ impl FretForge {
             Transition::Demo => {
                 match Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong")) {
                     Ok(project) => {
-                        self.set_document(Some(Document {
+                        self.open_document(Document {
                             project,
                             path: None,
-                            dirty: false,
-                        }));
+                            import_source: None,
+                            changes: Default::default(),
+                            revision: 0,
+                        });
                         self.preferences.workspace = Workspace::Practice;
                     }
                     Err(error) => {
@@ -401,30 +598,26 @@ impl FretForge {
             }
             Transition::Create(project, configuration) => {
                 self.preferences.instrument = configuration;
+                self.open_document(Document::new(*project));
                 self.preferences.workspace = Workspace::Home;
-                self.set_document(Some(Document::new(*project)));
                 self.notice = "New project created.".into();
             }
             Transition::Derived(project, active_track) => {
                 self.capture_practice();
-                if let Some(source) = self
-                    .project()
-                    .and_then(|p| self.preferences.personal.get(&p.id))
-                {
-                    let mut settings = source.clone();
-                    settings
-                        .arrangements
-                        .retain(|_, id| project.arrangements.iter().any(|a| a.id == *id));
-                    settings.track = active_track;
-                    self.preferences.personal.insert(project.id, settings);
-                }
-                self.set_document(Some(Document::new(*project)));
+                let mut personal = self.session.personal.clone();
+                personal
+                    .arrangements
+                    .retain(|_, id| project.arrangements.iter().any(|a| a.id == *id));
+                personal.track = active_track;
+                self.open_document(Document::new(*project));
+                self.session.personal = personal;
+                self.restore_practice();
                 self.preferences.workspace = Workspace::Practice;
                 self.notice = "Derived score opened. Save it as a new project.".into();
             }
             Transition::Open(path) => match Document::open(path.clone()) {
                 Ok(document) => {
-                    self.set_document(Some(document));
+                    self.open_document(document);
                     self.preferences.remember(path);
                     self.notice = "Project opened.".into();
                 }
@@ -436,9 +629,14 @@ impl FretForge {
                 }
                 Err(error) => self.notice = format!("Could not open {}: {error}", path.display()),
             },
-            Transition::CloseProject => {
-                self.set_document(None);
-                self.notice = "Project closed.".into();
+            Transition::CloseTabs(ids) => {
+                self.remove_sessions(&ids);
+                self.notice = if ids.len() == 1 {
+                    "Project closed."
+                } else {
+                    "Projects closed."
+                }
+                .into();
             }
             Transition::CloseWindow => {
                 self.allow_close = true;
@@ -447,26 +645,21 @@ impl FretForge {
         }
     }
 
-    fn set_document(&mut self, document: Option<Document>) {
-        self.tempo_editor = None;
-        self.reference.reset_project();
-        self.capture_practice();
-        self.video.reset();
-        self.session.source = super::PlaybackSource::score(self.preferences.audio.silent);
-        self.last_import_report = None;
-        self.show_import_report = false;
-        self.session.playback.set_song(
-            document.as_ref().map(|document| &document.project.song),
-            self.preferences.audio.clone(),
-        );
-        self.session.document = document;
-        self.session.generation = self.session.generation.wrapping_add(1);
-        self.practice = Default::default();
-        self.restore_practice();
+    fn open_document(&mut self, document: Document) {
+        let id = self.insert_session(document);
+        self.activate_session(id);
     }
 
-    fn save_project(&mut self, save_as: bool, frame: &eframe::Frame) -> bool {
-        let Some(document) = self.session.document.as_ref() else {
+    pub(super) fn save_project(
+        &mut self,
+        id: Option<SessionId>,
+        save_as: bool,
+        frame: &eframe::Frame,
+    ) -> bool {
+        let Some(document) = id
+            .and_then(|id| self.session(id))
+            .and_then(|session| session.document.as_ref())
+        else {
             self.notice = "Create or open a project before saving.".into();
             return false;
         };
@@ -499,15 +692,38 @@ impl FretForge {
                 }
             };
         }
-        target.is_some_and(|(path, replace)| self.save_to(path, replace))
+        id.zip(target)
+            .is_some_and(|(id, (path, replace))| self.save_session_to(id, path, replace))
     }
 
+    #[cfg(test)]
     fn save_to(&mut self, path: PathBuf, replace: bool) -> bool {
-        let Some(document) = self.session.document.as_mut() else {
+        self.session
+            .id
+            .is_some_and(|id| self.save_session_to(id, path, replace))
+    }
+
+    pub(super) fn save_session_to(&mut self, id: SessionId, path: PathBuf, replace: bool) -> bool {
+        if self.session_at_path(&path).is_some_and(|owner| owner != id) {
+            self.notice = "That path belongs to another open project.".into();
+            return false;
+        }
+        let Some(session) = self.session_mut(id) else {
+            return false;
+        };
+        let Some(document) = session.document.as_mut() else {
             return false;
         };
         match document.save(path.clone(), replace) {
             Ok(()) => {
+                let personal = session.personal.clone();
+                if self.session.id == Some(id) {
+                    self.capture_practice();
+                } else {
+                    self.preferences
+                        .file_personal
+                        .insert(super::sessions::path_key(&path), personal);
+                }
                 self.preferences.remember(path);
                 self.notice = "Project saved.".into();
                 true
@@ -519,14 +735,48 @@ impl FretForge {
         }
     }
 
+    fn closing_only_inactive_tabs(&self) -> bool {
+        matches!(&self.pending, Some(Transition::CloseTabs(ids))
+            if self.session.id.is_some_and(|id| !ids.contains(&id)))
+    }
+
+    pub(super) fn close_keeps_recording_visible(&self) -> bool {
+        self.pending.is_none()
+            || (self.closing_only_inactive_tabs() && !self.close_prompt_covers_player)
+    }
+
     fn confirm_transition(&mut self, context: &Context, frame: &eframe::Frame) {
-        let response = egui::Modal::new(Id::new("unsaved_project")).show(context, |ui| {
+        let id = self.close_prompts.front().copied();
+        let modal_id = Id::new(("unsaved_project", id));
+        let mut modal = egui::Modal::new(modal_id);
+        if self.closing_only_inactive_tabs() && self.session.video.wants_video() {
+            modal = modal.area(
+                egui::Modal::default_area(modal_id)
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 58.0)),
+            );
+        }
+        let response = modal.show(context, |ui| {
             ui.set_width(355.0);
             ui.heading("Unsaved changes");
-            let title = self
-                .project()
-                .map_or("the current project", |project| project.song.title.as_str());
-            ui.label(format!("Save changes to {title} before continuing?"));
+            ui.label("Save changes before closing this project?");
+            if let Some(name) = id.and_then(|id| self.tab_display_name(id)) {
+                ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate())
+                    .on_hover_text(name);
+            }
+            if let Some(path) = id
+                .and_then(|id| self.session(id))
+                .and_then(|session| session.document.as_ref())
+                .and_then(|doc| doc.path.as_ref())
+            {
+                ui.add(egui::Label::new(recent_label(path)).truncate())
+                    .on_hover_text(path.display().to_string());
+            }
+            if self.close_prompts.len() > 1 {
+                ui.small(format!(
+                    "{} modified projects still need a decision.",
+                    self.close_prompts.len()
+                ));
+            }
             if !self.notice.is_empty() {
                 ui.label(&self.notice);
             }
@@ -543,6 +793,10 @@ impl FretForge {
             })
             .inner
         });
+        self.close_prompt_covers_player = self
+            .session
+            .video
+            .overlaps(response.response.rect, context.pixels_per_point());
         let decision = match response.inner {
             Decision::Wait
                 if context.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) =>
@@ -551,7 +805,7 @@ impl FretForge {
             }
             decision => decision,
         };
-        self.resolve_transition(decision, context, |app| app.save_project(false, frame));
+        self.resolve_transition(decision, context, |app| app.save_project(id, false, frame));
     }
 
     fn resolve_transition(
@@ -563,7 +817,10 @@ impl FretForge {
         match decision {
             Decision::Save if save(self) => self.finish_transition(context),
             Decision::Discard => self.finish_transition(context),
-            Decision::Cancel => self.pending = None,
+            Decision::Cancel => {
+                self.pending = None;
+                self.close_prompts.clear();
+            }
             _ => {}
         }
         if !matches!(decision, Decision::Wait) {
@@ -572,10 +829,43 @@ impl FretForge {
     }
 
     fn finish_transition(&mut self, context: &Context) {
+        self.close_prompts.pop_front();
+        if !self.close_prompts.is_empty() {
+            return;
+        }
         if let Some(transition) = self.pending.take() {
             self.apply_transition(transition, context);
         }
     }
+}
+
+fn tab_shortcut(
+    order: &[SessionId],
+    active: Option<SessionId>,
+    key: Key,
+    previous: bool,
+) -> Option<SessionId> {
+    let index = match key {
+        Key::Num1 => 0,
+        Key::Num2 => 1,
+        Key::Num3 => 2,
+        Key::Num4 => 3,
+        Key::Num5 => 4,
+        Key::Num6 => 5,
+        Key::Num7 => 6,
+        Key::Num8 => 7,
+        Key::Num9 => return order.last().copied(),
+        Key::Tab => {
+            let current = order.iter().position(|&id| Some(id) == active)?;
+            if previous {
+                current.checked_sub(1).unwrap_or(order.len() - 1)
+            } else {
+                (current + 1) % order.len()
+            }
+        }
+        _ => return None,
+    };
+    order.get(index).copied()
 }
 
 fn file_dialog(frame: &eframe::Frame) -> FileDialog {
@@ -605,7 +895,246 @@ mod tests {
     use fretforge::music::Song;
 
     #[test]
-    fn confirmed_import_reuses_dirty_guard_and_leaves_a_new_unsaved_project()
+    fn local_practice_edits_are_clean_and_track_settings_follow_the_save_point()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let original = folder.path().join("source.ffsong");
+        let saved = folder.path().join("saved.ffsong");
+        let demo = Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong"))?;
+        demo.save(&original)?;
+        let mut app = FretForge::default();
+        app.request_transition(Transition::Open(original), &Context::default());
+        let first = app.session.id.unwrap();
+        let now = std::time::Instant::now();
+        app.session.playback.set_speed(0.75, now);
+        app.session
+            .playback
+            .set_bounds((Some(240), Some(960)), true, now);
+        app.session.playback.options.metronome = true;
+        app.session.playback.options.count_measures = 4;
+        app.capture_practice();
+        assert!(!app.dirty());
+        assert_eq!(app.project(), Some(&demo));
+
+        let second = app.insert_session(Document::new(demo.clone()));
+        let doc = app.session.document.as_mut().unwrap();
+        let track = &mut doc.project.song.tracks[0];
+        let before = TrackSettings::read(track);
+        assert!(!doc.changes.record_track(&mut doc.revision, track, before));
+        let before = TrackSettings::read(track);
+        track.mixer.volume = 45;
+        track.mixer.pan = -30;
+        track.mixer.muted = true;
+        track.mixer.solo = true;
+        track.instrument.preset = Some("gm:0:33".into());
+        track.instrument.library = Some("builtin:compact-gm".into());
+        assert!(doc.changes.record_track(&mut doc.revision, track, before));
+        assert!(doc.dirty());
+        assert_eq!(doc.revision, 1);
+
+        assert!(app.activate_session(second));
+        assert!(app.activate_session(first));
+        assert!(app.dirty());
+        assert!(!app.save_session_to(
+            first,
+            folder.path().join("missing").join("bad.ffsong"),
+            false
+        ));
+        assert!(app.dirty());
+        assert!(app.save_session_to(first, saved.clone(), false));
+        assert!(!app.dirty());
+        assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [second]);
+        let reopened = Document::open(saved)?;
+        assert!(!reopened.dirty());
+        assert_eq!(reopened.project, *app.project().unwrap());
+
+        let doc = app.session.document.as_mut().unwrap();
+        let track = &mut doc.project.song.tracks[0];
+        let before = TrackSettings::read(track);
+        track.mixer.muted = false;
+        assert!(doc.changes.record_track(&mut doc.revision, track, before));
+        assert!(doc.dirty());
+        let track = &mut doc.project.song.tracks[0];
+        let before = TrackSettings::read(track);
+        track.mixer.muted = true;
+        assert!(doc.changes.record_track(&mut doc.revision, track, before));
+        assert!(!doc.dirty());
+        doc.mark_changed();
+        assert!(doc.dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_close_defers_removal_and_uses_visible_neighbors() {
+        let context = Context::default();
+        let mut app = FretForge::default();
+        let ids: Vec<_> = (0..4)
+            .map(|_| app.insert_session(Document::new(Project::new(Song::blank()))))
+            .collect();
+        let [a, b, c, d] = ids.try_into().unwrap();
+        app.activate_session(b);
+        app.reorder_tab(d, 2);
+        assert_eq!(app.tab_order(), [a, b, d, c]);
+        assert_eq!(app.session.id, Some(b));
+
+        app.request_close_tabs(vec![b, c], &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.tab_order(), [a, b, d, c]);
+        assert_eq!(app.close_prompts.front(), Some(&c));
+        app.resolve_transition(Decision::Save, &context, |_| false);
+        assert_eq!(app.close_prompts.front(), Some(&c));
+        app.resolve_transition(Decision::Cancel, &context, |_| false);
+        assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [a, b, d, c]);
+
+        app.request_close_tabs(vec![b, c], &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.tab_order(), [a, d]);
+        assert_eq!(app.session.id, Some(d));
+        app.request_close_session(d, &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.session.id, Some(a));
+        app.request_close_session(a, &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert!(app.tab_order().is_empty() && app.project().is_none());
+        assert!(app.preferences.workspace == Workspace::Home);
+    }
+
+    #[test]
+    fn keyboard_navigation_wraps_in_visible_order_and_respects_dialogs() {
+        let mut app = FretForge::default();
+        let ids: Vec<_> = (0..10)
+            .map(|_| app.insert_session(Document::new(Project::new(Song::blank()))))
+            .collect();
+        app.reorder_tab(ids[9], 0);
+        let ctx = Context::default();
+        let event = |key, modifiers| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            modifiers,
+            ..Default::default()
+        };
+        app.activate_session(ids[8]);
+        let _ = ctx.run(event(Key::Tab, Modifiers::CTRL), |ctx| {
+            assert!(app.project_shortcut(ctx).is_none());
+        });
+        assert_eq!(app.session.id, Some(ids[9]));
+        let _ = ctx.run(event(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT), |ctx| {
+            app.project_shortcut(ctx);
+        });
+        assert_eq!(app.session.id, Some(ids[8]));
+        let _ = ctx.run(event(Key::Num2, Modifiers::CTRL), |ctx| {
+            app.project_shortcut(ctx);
+        });
+        assert_eq!(app.session.id, Some(ids[0]));
+        let _ = ctx.run(event(Key::Num9, Modifiers::CTRL), |ctx| {
+            app.project_shortcut(ctx);
+        });
+        assert_eq!(app.session.id, Some(ids[8]));
+        let _ = ctx.run(event(Key::T, Modifiers::CTRL), |ctx| {
+            assert!(matches!(app.project_shortcut(ctx), Some(Action::New)));
+        });
+        app.import_dialog.open(None);
+        let _ = ctx.run(event(Key::Num1, Modifiers::CTRL), |ctx| {
+            assert!(app.project_shortcut(ctx).is_none());
+        });
+        assert_eq!(app.session.id, Some(ids[8]));
+        app.import_dialog.close();
+        assert_eq!(app.tab_order().len(), 10);
+    }
+
+    #[test]
+    fn separate_files_with_the_same_uuid_and_title_keep_independent_save_guards()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let context = Context::default();
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("first.ffsong");
+        let second = dir.path().join("second.ffsong");
+        let project = Project::new(Song::blank());
+        project.save(&first)?;
+        project.save(&second)?;
+        let mut app = FretForge::default();
+        let a = app.insert_session(Document::open(first.clone())?);
+        let b = app.insert_session(Document::open(second.clone())?);
+        assert_ne!(a, b);
+        assert!(app.activate_session(a));
+        app.session.document.as_mut().unwrap().mark_changed();
+        app.session_mut(b)
+            .unwrap()
+            .document
+            .as_mut()
+            .unwrap()
+            .mark_changed();
+        assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [a, b]);
+        assert!(!app.save_session_to(a, second.clone(), true));
+        assert!(!app.save_session_to(a, dir.path().join("missing").join("score.ffsong"), true));
+        assert_eq!(
+            app.session.document.as_ref().unwrap().path.as_ref(),
+            Some(&first)
+        );
+        assert!(app.dirty());
+
+        app.request_transition(
+            Transition::Open(dir.path().join(".").join("second.ffsong")),
+            &context,
+        );
+        assert_eq!(app.session.id, Some(b));
+        assert!(app.pending.is_none());
+        #[cfg(windows)]
+        assert_eq!(
+            app.session_at_path(&dir.path().join("SECOND.FFSONG")),
+            Some(b)
+        );
+        assert_eq!(app.open_sessions().count(), 2);
+
+        app.request_close_session(a, &context);
+        app.resolve_transition(Decision::Cancel, &context, |_| false);
+        assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [a, b]);
+        app.request_close_session(a, &context);
+        app.resolve_transition(Decision::Save, &context, |app| {
+            app.save_session_to(a, first.clone(), true)
+        });
+        assert!(app.session(a).is_none());
+        assert_eq!(app.session.id, Some(b));
+        assert!(app.dirty());
+
+        let c = app.insert_session(Document::new(project));
+        app.request_close_session(b, &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert_eq!(app.session.id, Some(c));
+        app.request_close_session(c, &context);
+        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert!(app.session.id.is_none());
+        assert!(app.project().is_none());
+        assert_eq!(app.open_sessions().count(), 0);
+        assert!(app.insert_session(Document::open(second)?) > c);
+        Ok(())
+    }
+
+    #[test]
+    fn shutdown_discard_is_deferred_and_cancellation_preserves_other_documents() {
+        let ctx = Context::default();
+        let mut app = FretForge::default();
+        let a = app.insert_session(Document::new(Project::new(Song::blank())));
+        let b = app.insert_session(Document::new(Project::new(Song::blank())));
+        app.activate_session(a);
+        app.request_transition(Transition::CloseWindow, &ctx);
+        app.resolve_transition(Decision::Discard, &ctx, |_| false);
+        assert!(app.pending.is_some());
+        assert!(!app.allow_close);
+        app.resolve_transition(Decision::Cancel, &ctx, |_| false);
+        assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [a, b]);
+        assert!(app.pending.is_none() && app.close_prompts.is_empty());
+        assert!(!app.allow_close);
+    }
+
+    #[test]
+    fn confirmed_import_keeps_the_original_dirty_tab_and_opens_a_new_project()
     -> Result<(), Box<dyn std::error::Error>> {
         use fretforge::import::{
             sources::{Provenance, SourceId},
@@ -614,8 +1143,8 @@ mod tests {
         let context = Context::default();
         let mut app = FretForge::default();
         let project = Project::new(Song::blank());
-        let id = project.id;
-        app.set_document(Some(Document::new(project)));
+        app.open_document(Document::new(project));
+        let original = app.session.id.unwrap();
         let bytes = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x0c\0\x90\x40\x64\x78\x80\x40\0\0\xff\x2f\0";
         let candidate = Candidate::from_score_bytes(
             bytes,
@@ -632,11 +1161,16 @@ mod tests {
             })
         };
         app.request_transition(Transition::Import(Box::new(selected()?)), &context);
-        assert_eq!(app.project().unwrap().id, id);
-        app.resolve_transition(Decision::Cancel, &context, |_| panic!("unexpected save"));
-        assert_eq!(app.project().unwrap().id, id);
-        app.request_transition(Transition::Import(Box::new(selected()?)), &context);
-        app.resolve_transition(Decision::Discard, &context, |_| panic!("unexpected save"));
+        assert_eq!(app.open_sessions().count(), 2);
+        assert!(
+            app.session(original)
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .dirty()
+        );
+        assert!(app.pending.is_none());
         assert_eq!(app.project().unwrap().id, candidate.project().id);
         assert!(app.dirty() && app.session.document.as_ref().unwrap().path.is_none());
         assert!(app.preferences.workspace == Workspace::Practice);
@@ -645,7 +1179,8 @@ mod tests {
             fretforge::transport::State::Playing
         );
         assert!(
-            app.last_import_report
+            app.session
+                .last_import_report
                 .as_ref()
                 .unwrap()
                 .contains("Standard MIDI")
@@ -654,7 +1189,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_project_uses_unsaved_guard_and_carries_practice_state() {
+    fn derived_project_keeps_its_source_tab_and_carries_practice_state() {
         let context = Context::default();
         let mut app = FretForge::default();
         let origin = Project::new(Song::blank());
@@ -662,21 +1197,17 @@ mod tests {
         let mut derived = origin.clone();
         derived.id = uuid::Uuid::new_v4();
         let derived_id = derived.id;
-        app.set_document(Some(Document::new(origin)));
+        app.open_document(Document::new(origin));
         let now = std::time::Instant::now();
         app.session.playback.seek(480, now);
         app.session
             .playback
             .set_bounds((Some(240), Some(960)), true, now);
-        app.request_transition(
-            Transition::Derived(Box::new(derived.clone()), None),
-            &context,
-        );
-        app.resolve_transition(Decision::Cancel, &context, |_| false);
-        assert_eq!(app.project().map(|p| p.id), Some(origin_id));
-        assert!(app.dirty());
+        let original = app.session.id.unwrap();
         app.request_transition(Transition::Derived(Box::new(derived), None), &context);
-        app.resolve_transition(Decision::Discard, &context, |_| false);
+        let source = app.session(original).unwrap().document.as_ref().unwrap();
+        assert_eq!(source.project.id, origin_id);
+        assert!(source.dirty() && app.pending.is_none());
         assert_eq!(app.project().map(|p| p.id), Some(derived_id));
         assert!(app.dirty());
         assert_eq!(app.session.playback.bounds, (Some(240), Some(960)));
@@ -685,18 +1216,22 @@ mod tests {
     }
 
     #[test]
-    fn demo_open_respects_unsaved_project_guard() -> Result<(), Box<dyn std::error::Error>> {
+    fn demo_open_preserves_an_unsaved_project() -> Result<(), Box<dyn std::error::Error>> {
         let context = Context::default();
         let mut app = FretForge::default();
         let project = Project::new(Song::blank());
-        let id = project.id;
-        app.set_document(Some(Document::new(project)));
+        app.open_document(Document::new(project));
+        let original = app.session.id.unwrap();
         app.request_transition(Transition::Demo, &context);
-        assert!(matches!(app.pending, Some(Transition::Demo)));
-        app.resolve_transition(Decision::Cancel, &context, |_| false);
-        assert_eq!(app.project().map(|project| project.id), Some(id));
-        app.request_transition(Transition::Demo, &context);
-        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert!(app.pending.is_none());
+        assert!(
+            app.session(original)
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .dirty()
+        );
         let example = app.project().ok_or("demo did not open")?;
         assert_eq!(example.song.title, "Copper Switchyard");
         assert_eq!(example.song.tracks.len(), 3);
@@ -721,7 +1256,7 @@ mod tests {
         );
         assert!(app.dirty());
 
-        app.request_transition(Transition::CloseProject, &context);
+        app.request_close_session(app.session.id.unwrap(), &context);
         assert!(app.pending.is_some());
         app.resolve_transition(Decision::Save, &context, |_| false);
         assert!(app.pending.is_some());
@@ -730,7 +1265,7 @@ mod tests {
         assert!(app.pending.is_none());
         assert!(app.project().is_some());
 
-        app.request_transition(Transition::CloseProject, &context);
+        app.request_close_session(app.session.id.unwrap(), &context);
         app.resolve_transition(Decision::Save, &context, |app| {
             app.save_to(original.clone(), true)
         });
@@ -763,10 +1298,18 @@ mod tests {
             ),
             &context,
         );
-        let unsaved = app.project().map(|project| project.id);
+        let unsaved = app.session.id.unwrap();
         app.request_transition(Transition::Open(copy), &context);
-        assert_eq!(app.project().map(|project| project.id), unsaved);
-        app.resolve_transition(Decision::Discard, &context, |_| false);
+        assert!(app.pending.is_none());
+        assert!(
+            app.session(unsaved)
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .dirty()
+        );
+        assert_eq!(app.open_sessions().count(), 2);
         assert_eq!(app.project().map(|project| project.id), Some(id));
         assert!(!app.dirty());
         Ok(())
@@ -776,7 +1319,7 @@ mod tests {
     fn dirty_native_close_is_cancelled_until_confirmed() {
         let context = Context::default();
         let mut app = FretForge::default();
-        app.set_document(Some(Document::new(Project::new(Song::blank()))));
+        app.open_document(Document::new(Project::new(Song::blank())));
         let mut input = egui::RawInput::default();
         input
             .viewports

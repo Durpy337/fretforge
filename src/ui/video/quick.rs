@@ -298,9 +298,10 @@ impl FretForge {
             .project
             .recordings
             .iter_mut()
-            .find(|recording| Some(recording.id) == self.video.selected)
+            .find(|recording| Some(recording.id) == self.session.video.selected)
+            && self.session.video.quick_menu(ui, recording, now)
         {
-            document.dirty |= self.video.quick_menu(ui, recording, now);
+            document.mark_changed();
         }
     }
 }

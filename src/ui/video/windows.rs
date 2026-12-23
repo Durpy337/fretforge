@@ -760,3 +760,31 @@ impl Drop for Host {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parked_session_releases_the_weak_target_of_late_webview_callbacks() {
+        let inner = Rc::new(Inner {
+            parent: HWND::default(),
+            controller: RefCell::new(None),
+            state: RefCell::new(State::new(Uuid::new_v4(), "M7lc1UVf-VE".to_owned())),
+            context: Context::default(),
+            bounds: Cell::new(Bounds {
+                left: 0,
+                top: 0,
+                right: 480,
+                bottom: 270,
+            }),
+            visible: Cell::new(true),
+        });
+        let callback_target = Rc::downgrade(&inner);
+        let host = Host { inner };
+        // Release the actual host type on park. No native controller or network
+        // is needed to test the weak ownership used by WebView2 events.
+        drop(host);
+        assert!(callback_target.upgrade().is_none());
+    }
+}

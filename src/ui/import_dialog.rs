@@ -112,6 +112,42 @@ mod retrieval_tests {
     }
 
     #[test]
+    fn completion_from_a_parked_session_is_discarded() {
+        use crate::ui::{FretForge, projects::Document};
+        use fretforge::{music::Song, project::Project};
+        let mut app = FretForge::default();
+        let a = app.insert_session(Document::new(Project::new(Song::blank())));
+        let b = app.insert_session(Document::new(Project::new(Song::blank())));
+        app.activate_session(a);
+        app.import_dialog.open(None);
+        let (send, release) = std::sync::mpsc::channel();
+        app.import_dialog
+            .job
+            .start(move || {
+                release.recv().unwrap();
+                Ok(Outcome::Arrangements(Vec::new()))
+            })
+            .unwrap();
+        app.activate_session(b);
+        send.send(()).unwrap();
+        app.import_dialog.open(None);
+        let ctx = Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            assert!(app.import_dialog.update_job(&ctx).is_none());
+            if !app.import_dialog.job.busy() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.import_dialog.candidate.is_none());
+        assert!(app.import_dialog.arrangements.is_empty());
+        assert!(app.import_dialog.error.is_empty());
+        assert_eq!(app.session.id, Some(b));
+    }
+
+    #[test]
     fn selected_downloadable_fixture_opens_shared_preview_before_import()
     -> Result<(), Box<dyn std::error::Error>> {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -216,7 +252,7 @@ impl Dialog {
         });
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         self.job.cancel();
         self.open = false;
         self.path = None;

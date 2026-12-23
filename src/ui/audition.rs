@@ -2,7 +2,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -26,7 +26,8 @@ pub(super) struct Audition {
     transport: Transport,
     settings: Settings,
     output: Option<Output>,
-    job: Option<Receiver<Result<Prepared, String>>>,
+    job: Option<Setup>,
+    preview: bool,
     pending: VecDeque<Command>,
     mixes: Vec<TrackMix>,
     routes: Vec<Option<Library>>,
@@ -46,9 +47,38 @@ pub(super) struct Audition {
     parked: bool,
 }
 
+/// CPU-side setup. A stale worker can drop this result without opening a device.
 pub(super) struct Prepared {
-    pub(super) output: Output,
-    pub(super) warning: String,
+    sequence: Arc<Sequence>,
+    banks: Arc<BankSet>,
+    mixes: Vec<TrackMix>,
+    settings: Settings,
+    warning: String,
+}
+
+impl Prepared {
+    pub(super) fn open(self) -> Result<(Output, String), String> {
+        let settings = self.settings;
+        let output = Output::open_with_banks(self.sequence, self.banks, &self.mixes, &settings)?;
+        let mut warning = self.warning;
+        if settings
+            .device
+            .as_ref()
+            .is_some_and(|requested| Some(requested) != output.device_id.as_ref())
+        {
+            warning.push_str(" The selected device is unavailable. Using the system default.");
+        }
+        if settings
+            .rate
+            .is_some_and(|rate| rate != output.config.sample_rate)
+            || settings
+                .buffer
+                .is_some_and(|frames| output.config.buffer_size != cpal::BufferSize::Fixed(frames))
+        {
+            warning.push_str(" The device is using a supported fallback configuration.");
+        }
+        Ok((output, warning))
+    }
 }
 
 impl Audition {
@@ -86,20 +116,24 @@ impl Audition {
         };
         let song = song.clone();
         let settings = self.settings.clone();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        match std::thread::Builder::new()
-            .name("fretforge-audio-setup".into())
-            .spawn(move || {
-                let result = prepare(&song, &settings);
-                let _ = sender.send(result);
-            }) {
-            Ok(_) => self.job = Some(receiver),
+        match Setup::submit(song, settings, self.preview) {
+            Ok(job) => self.job = Some(job),
             Err(error) => self.status = format!("Audio setup could not start: {error}"),
         }
     }
 
+    pub(super) fn set_preview_song(&mut self, song: &Song, settings: Settings) {
+        self.preview = true;
+        self.set_song(Some(song), settings);
+    }
+
     pub fn set_song(&mut self, song: Option<&Song>, settings: Settings) {
-        self.parked = false;
+        self.load_song(song);
+        self.resume_local(song, settings);
+    }
+
+    pub(super) fn load_song(&mut self, song: Option<&Song>) {
+        self.parked = true;
         self.output = None;
         self.job = None;
         self.pending.clear();
@@ -114,7 +148,6 @@ impl Audition {
         self.training_total = 0;
         self.countdown = None;
         self.played = false;
-        self.reconfigure(settings, song);
     }
 
     pub(super) fn retime(&mut self, song: &Song, now: Instant) {
@@ -198,11 +231,15 @@ impl Audition {
 
     pub fn update(&mut self, now: Instant) -> f64 {
         if let Some(job) = &self.job {
-            match job.try_recv() {
-                Ok(Ok(prepared)) => {
+            match job
+                .receiver
+                .try_recv()
+                .map(|result| result.and_then(Prepared::open))
+            {
+                Ok(Ok((output, warning))) => {
                     self.job = None;
-                    self.output = Some(prepared.output);
-                    self.status = prepared.warning;
+                    self.output = Some(output);
+                    self.status = warning;
                     for index in 0..self.mixes.len() {
                         self.send(Command::Mix {
                             track: index,
@@ -356,12 +393,13 @@ impl Audition {
     }
 
     pub(super) fn park(&mut self, now: Instant) {
+        // A ready setup can otherwise attach hardware from pause's update.
+        self.job = None;
         self.pause(now);
         self.cancel_training();
         self.transport.set_external(false, now);
         self.parked = true;
         self.output = None;
-        self.job = None;
         self.pending.clear();
     }
 
@@ -628,8 +666,71 @@ impl Audition {
     }
 }
 
-fn prepare(song: &Song, settings: &Settings) -> Result<Prepared, String> {
-    prepare_sequence(song, settings, Sequence::new(song)?, None)
+/// One worker serves the score output and Settings preview. Each has at most
+/// one queued request. Replacing the active project drops its ticket, and
+/// replacing a request on a lane evicts pending work before it starts.
+struct Setup {
+    receiver: Receiver<Result<Prepared, String>>,
+    canceled: Arc<AtomicBool>,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.canceled.store(true, Ordering::Release);
+    }
+}
+
+type SetupTask = Box<dyn FnOnce() + Send>;
+
+static SETUP_WORKER: OnceLock<Result<(), String>> = OnceLock::new();
+static SETUP_PENDING: Mutex<[Option<SetupTask>; 2]> = Mutex::new([None, None]);
+static SETUP_READY: Condvar = Condvar::new();
+
+impl Setup {
+    fn submit(song: Song, settings: Settings, preview: bool) -> Result<Self, String> {
+        SETUP_WORKER
+            .get_or_init(|| {
+                std::thread::Builder::new()
+                    .name("fretforge-audio-setup".into())
+                    .spawn(|| {
+                        loop {
+                            let task = {
+                                let Ok(pending) = SETUP_PENDING.lock() else {
+                                    return;
+                                };
+                                let Ok(mut pending) = SETUP_READY
+                                    .wait_while(pending, |queue| queue.iter().all(Option::is_none))
+                                else {
+                                    return;
+                                };
+                                pending.iter_mut().rev().find_map(Option::take)
+                            };
+                            if let Some(task) = task {
+                                task();
+                            }
+                        }
+                    })
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            })
+            .clone()?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let canceled = Arc::new(AtomicBool::new(false));
+        let worker_cancel = canceled.clone();
+        let task = Box::new(move || {
+            if !worker_cancel.load(Ordering::Acquire) {
+                let result = Sequence::new(&song).and_then(|sequence| {
+                    prepare_sequence(&song, &settings, sequence, Some(&worker_cancel))
+                });
+                let _ = sender.send(result);
+            }
+        });
+        SETUP_PENDING
+            .lock()
+            .map_err(|_| "Audio setup queue is unavailable.")?[usize::from(preview)] = Some(task);
+        SETUP_READY.notify_one();
+        Ok(Self { receiver, canceled })
+    }
 }
 
 pub(super) fn prepare_sequence(
@@ -638,6 +739,9 @@ pub(super) fn prepare_sequence(
     sequence: Sequence,
     cancel: Option<&AtomicBool>,
 ) -> Result<Prepared, String> {
+    if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+        return Err("Audio setup was canceled.".into());
+    }
     let sequence = Arc::new(sequence);
     let (banks, mut warning) =
         BankSet::load(settings.bank.as_deref(), settings.preferred_library())?;
@@ -668,24 +772,13 @@ pub(super) fn prepare_sequence(
     if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
         return Err("Audio setup was canceled.".into());
     }
-    let output = Output::open_with_banks(sequence, Arc::new(banks), &mixes, settings)?;
-    if settings
-        .device
-        .as_ref()
-        .is_some_and(|requested| Some(requested) != output.device_id.as_ref())
-    {
-        warning.push_str(" The selected device is unavailable. Using the system default.");
-    }
-    if settings
-        .rate
-        .is_some_and(|rate| rate != output.config.sample_rate)
-        || settings
-            .buffer
-            .is_some_and(|frames| output.config.buffer_size != cpal::BufferSize::Fixed(frames))
-    {
-        warning.push_str(" The device is using a supported fallback configuration.");
-    }
-    Ok(Prepared { output, warning })
+    Ok(Prepared {
+        sequence,
+        banks: Arc::new(banks),
+        mixes,
+        settings: settings.clone(),
+        warning,
+    })
 }
 
 pub(super) fn track_mix(track: &Track, default_guitar: u8) -> TrackMix {
@@ -712,7 +805,10 @@ mod tests {
                 .send(Err("No audio output device is available.".into()))
                 .is_ok()
         );
-        audition.job = Some(receiver);
+        audition.job = Some(Setup {
+            receiver,
+            canceled: Arc::new(AtomicBool::new(false)),
+        });
         let now = Instant::now();
         audition.play(now);
         assert!(!audition.synthesized());

@@ -65,6 +65,7 @@ impl Preferences {
 }
 
 struct Capture {
+    owner: Option<super::SessionId>,
     generation: u64,
     recording: Recording,
     position: Milliseconds,
@@ -73,8 +74,13 @@ struct Capture {
 }
 
 impl Capture {
-    fn matches(&self, generation: u64, recording: Option<&Recording>) -> bool {
-        self.generation == generation && recording == Some(&self.recording)
+    fn matches(
+        &self,
+        owner: Option<super::SessionId>,
+        generation: u64,
+        recording: Option<&Recording>,
+    ) -> bool {
+        self.owner == owner && self.generation == generation && recording == Some(&self.recording)
     }
 }
 
@@ -139,7 +145,7 @@ impl FretForge {
     pub(super) fn reference_controls(&mut self, ui: &mut Ui) {
         if self
             .project()
-            .and_then(|p| self.video.selected_recording(&p.recordings))
+            .and_then(|p| self.session.video.selected_recording(&p.recordings))
             .is_none()
         {
             return;
@@ -208,10 +214,12 @@ impl FretForge {
     fn start_reference(&mut self) -> Result<(), String> {
         let project = self.project().ok_or("Open a project first.")?;
         let recording = self
+            .session
             .video
             .selected_recording(&project.recordings)
             .ok_or("Select the associated recording first.")?;
         let (position, rate, duration) = self
+            .session
             .video
             .reference_capture(recording, Instant::now())
             .ok_or("Show and pause the player, then wait for it to confirm the position.")?;
@@ -243,6 +251,7 @@ impl FretForge {
             return Err("The timing compensation moves the audition past coverage. Choose an earlier position or adjust compensation.".into());
         }
         let capture = Capture {
+            owner: self.session.id,
             generation: self.session.generation,
             recording: recording.clone(),
             position,
@@ -258,7 +267,7 @@ impl FretForge {
         self.audio_panel.release_preview();
         // Only a confirmed paused player can reach this point. Dispose of it before
         // opening the CPAL stream. The browser is never hidden behind an audition.
-        self.video.close();
+        self.session.video.close();
         let (send, receive) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
@@ -309,7 +318,7 @@ impl FretForge {
         if let Some(capture) = capture
             && let Some(id) = video_id(&capture.recording)
         {
-            self.video.request_at(
+            self.session.video.request_at(
                 id.to_owned(),
                 capture.position.0,
                 (capture.rate * 1000.0).round() as u16,
@@ -320,12 +329,12 @@ impl FretForge {
     pub(super) fn update_reference(&mut self, context: &egui::Context, interrupted: bool) {
         let project = self.session.document.as_ref().map(|doc| &doc.project);
         let recording =
-            project.and_then(|project| self.video.selected_recording(&project.recordings));
+            project.and_then(|project| self.session.video.selected_recording(&project.recordings));
         if self.reference.capture.as_ref().is_some_and(|capture| {
             interrupted
-                || self.video.wants_video()
+                || self.session.video.wants_video()
                 || self.session.source != PlaybackSource::YouTube
-                || !capture.matches(self.session.generation, recording)
+                || !capture.matches(self.session.id, self.session.generation, recording)
         }) {
             self.reference.cancel();
         }
@@ -350,15 +359,15 @@ impl FretForge {
                     self.reference.worker = None;
                     self.reference.worker_cancel = None;
                     if let Some(capture) = &self.reference.capture {
-                        match result {
-                            Ok(Ok(prepared)) => {
-                                self.reference.output = Some(prepared.output);
+                        match result.map(|result| result.and_then(audition::Prepared::open)) {
+                            Ok(Ok((output, warning))) => {
+                                self.reference.output = Some(output);
                                 self.reference.command = Some(Command::Play {
                                     seconds: capture.start,
                                     speed: capture.rate,
                                     revision: 1,
                                 });
-                                self.reference.status = prepared.warning;
+                                self.reference.status = warning;
                             }
                             Ok(Err(message)) => self.reference.status = message,
                             Err(_) => {
@@ -436,13 +445,13 @@ impl FretForge {
 
     fn reference_track(&self, recording: Option<&Recording>) -> Option<usize> {
         match self.preferences.workspace {
-            Workspace::Practice => Some(self.practice.selected_track()),
+            Workspace::Practice => Some(self.session.practice.selected_track()),
             Workspace::SyncEditor
                 if recording.is_some_and(|r| r.sync_settings().mode == SyncMode::Advanced) =>
             {
-                Some(self.video.preview_track())
+                Some(self.session.video.preview_track())
             }
-            Workspace::SyncEditor => Some(self.practice.selected_track()),
+            Workspace::SyncEditor => Some(self.session.practice.selected_track()),
             _ => None,
         }
     }
@@ -508,18 +517,19 @@ mod tests {
         let mut app = FretForge::default();
         let recording = Recording::youtube("Fixture".into(), "M7lc1UVf-VE").unwrap();
         let capture = Capture {
+            owner: None,
             generation: 7,
             recording: recording.clone(),
             position: Milliseconds(10),
             rate: 1.0,
             start: 0.01,
         };
-        assert!(capture.matches(7, Some(&recording)));
-        assert!(!capture.matches(8, Some(&recording)));
+        assert!(capture.matches(None, 7, Some(&recording)));
+        assert!(!capture.matches(None, 8, Some(&recording)));
         let mut edited = recording.clone();
         edited.synchronization.as_mut().unwrap().quick.offset_ms = 1;
-        assert!(!capture.matches(7, Some(&edited)));
-        assert!(!capture.matches(7, None));
+        assert!(!capture.matches(None, 7, Some(&edited)));
+        assert!(!capture.matches(None, 7, None));
         let (sender, receiver) = mpsc::sync_channel(1);
         app.reference.capture = Some(capture);
         app.reference.worker = Some(receiver);

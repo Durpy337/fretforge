@@ -826,6 +826,12 @@ fn parse_time(value: &str) -> Option<Milliseconds> {
     whole_ms.checked_add(fraction_ms).map(Milliseconds)
 }
 
+impl Editor {
+    pub(super) fn park(&mut self) {
+        self.preview.park();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,6 +40,10 @@ impl Default for SyncPreview {
 }
 
 impl SyncPreview {
+    pub(in crate::ui) fn park(&mut self) {
+        self.viewport.park();
+    }
+
     pub(in crate::ui) fn selected_track(&self) -> usize {
         self.track
     }

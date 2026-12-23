@@ -204,7 +204,7 @@ impl FretForge {
                 .on_hover_text("Show workspace icons only.");
         });
         #[cfg(all(windows, feature = "webview2"))]
-        card(ui, |ui| self.video.diagnostic_settings(ui));
+        card(ui, |ui| self.session.video.diagnostic_settings(ui));
     }
 }
 

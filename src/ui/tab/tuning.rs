@@ -1,7 +1,7 @@
 //! Practice tuning configuration and an opt-in visual arrangement preview.
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, ComboBox, Context, DragValue, Ui};
+use eframe::egui::{self, ComboBox, DragValue, Ui};
 use fretforge::{
     arrangement::{self, Conversion, Mode, Target},
     audio::bank::Preset,
@@ -293,7 +293,7 @@ impl Panel {
 
     pub fn show(
         &mut self,
-        context: &Context,
+        ui: &Ui,
         song: &Song,
         track: &Track,
         active: Option<&Arrangement>,
@@ -314,10 +314,11 @@ impl Panel {
             EventKind::Rest => true,
         }) && (active.is_some() || track.instrument.tuning.is_some());
         egui::Window::new("Track instrument and tuning")
+            .id(ui.make_persistent_id("track_tuning"))
             .open(&mut open)
             .default_width(400.0)
             .scroll([false, true])
-            .show(context, |ui| {
+            .show(ui.ctx(), |ui| {
                 let previous = (dialog.config.clone(), dialog.mode, dialog.title.clone());
                 dialog.fields(ui, has_frets);
                 if previous != (dialog.config.clone(), dialog.mode, dialog.title.clone()) {

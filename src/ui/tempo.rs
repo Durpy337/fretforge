@@ -217,14 +217,15 @@ impl FretForge {
             return;
         };
         let song = &document.project.song;
-        if ui.button("Tempo editor…").clicked() && self.tempo_editor.is_none() {
-            self.tempo_editor = Editor::new(song);
+        if ui.button("Tempo editor…").clicked() && self.session.tempo_editor.is_none() {
+            self.session.tempo_editor = Editor::new(song);
         }
-        let Some(editor) = &mut self.tempo_editor else {
+        let Some(editor) = &mut self.session.tempo_editor else {
             return;
         };
         let mut open = true;
         let apply = egui::Window::new("Tempo editor")
+            .id(ui.make_persistent_id("tempo_editor"))
             .open(&mut open)
             .default_width(410.0)
             .constrain_to(ui.clip_rect())
@@ -236,15 +237,15 @@ impl FretForge {
         if apply == Some(true) {
             let tempos = editor.tempos.clone();
             match self.apply_tempo_map(tempos, Instant::now()) {
-                Ok(()) => self.tempo_editor = None,
+                Ok(()) => self.session.tempo_editor = None,
                 Err(error) => {
-                    if let Some(editor) = &mut self.tempo_editor {
+                    if let Some(editor) = &mut self.session.tempo_editor {
                         editor.error = Some(error.to_string());
                     }
                 }
             }
         } else if !open || apply == Some(false) {
-            self.tempo_editor = None;
+            self.session.tempo_editor = None;
         }
     }
 
@@ -262,7 +263,7 @@ impl FretForge {
         }
         self.session.playback.retime(&document.project.song, now);
         self.session.generation = self.session.generation.wrapping_add(1);
-        document.dirty = true;
+        document.mark_changed();
         let duration = self.session.playback.progress(now).1;
         self.notice = format!("Tempo map updated · Authored duration {duration:.3} s");
         Ok(())
@@ -390,7 +391,9 @@ mod tests {
         app.session.document = Some(Document {
             project,
             path: None,
-            dirty: false,
+            import_source: None,
+            changes: Default::default(),
+            revision: 0,
         });
 
         assert!(app.apply_tempo_map(vec![later], now).is_err());

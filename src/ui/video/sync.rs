@@ -426,16 +426,17 @@ impl FretForge {
             .project
             .recordings
             .iter()
-            .find(|recording| Some(recording.id) == self.video.selected)
+            .find(|recording| Some(recording.id) == self.session.video.selected)
             .ok_or("Select a recording first.")?;
         let player = self
+            .session
             .video
             .player
             .as_ref()
             .filter(|player| {
                 video_id(recording) == Some(player.id.as_str())
-                    && !self.video.is_hidden()
-                    && !self.video.is_pausing()
+                    && !self.session.video.is_hidden()
+                    && !self.session.video.is_pausing()
             })
             .ok_or("Show the selected player before seeking from tablature.")?;
         let view = player.host.view(now);
@@ -473,7 +474,7 @@ impl FretForge {
                 |tick| map.recording_at(timeline, order, tick),
             )
         } else {
-            let display = &mut self.video.synchronization;
+            let display = &mut self.session.video.synchronization;
             display.select(recording, self.session.generation);
             let map = display
                 .advanced(&score, timeline, recording)
@@ -499,7 +500,7 @@ impl FretForge {
         if !player.host.try_send(Command::Seek(target.0), now) {
             return Err("YouTube is unable to seek now. Wait for the current operation to finish.");
         }
-        if let Some(run) = &mut self.video.practice.run {
+        if let Some(run) = &mut self.session.video.practice.run {
             run.manual_seek();
         }
         player.host.trace_event(|| {
@@ -519,7 +520,7 @@ impl FretForge {
             .project
             .recordings
             .iter()
-            .find(|r| Some(r.id) == self.video.selected)
+            .find(|r| Some(r.id) == self.session.video.selected)
         else {
             return Projection::inactive("No recording selected.");
         };
@@ -528,7 +529,7 @@ impl FretForge {
                 "Invalid synchronization. The score's repeat structure could not be resolved.",
             );
         };
-        self.video.project_recording(
+        self.session.video.project_recording(
             recording,
             self.session.generation,
             &SyncScore::new(&document.project.song, order),

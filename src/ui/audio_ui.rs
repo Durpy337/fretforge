@@ -128,7 +128,7 @@ impl AudioPanel {
         self.preview_error.clear();
         self.preview.stop();
         if self.preview_settings.as_ref() != Some(&settings) || !self.preview.synthesized() {
-            self.preview.set_song(Some(&song), settings.clone());
+            self.preview.set_preview_song(&song, settings.clone());
             self.preview_settings = Some(settings);
             self.preview_armed = true;
         } else if let Some(track) = song.tracks.first() {
@@ -171,7 +171,7 @@ impl FretForge {
             return;
         };
         draft.master = self.preferences.audio.master;
-        draft.silent = self.preferences.audio.silent;
+        draft.silent = self.session.local_source == super::PlaybackSource::Silent;
 
         ui.heading("Audio");
         ui.horizontal_wrapped(|ui| {
@@ -427,6 +427,7 @@ impl FretForge {
                 )
                 .clicked()
             {
+                self.session.playback.pause(Instant::now());
                 panel.audition(&draft);
             }
             if ui.button("Stop Audition").clicked() {
@@ -472,7 +473,7 @@ impl FretForge {
     }
 
     pub(super) fn mix_workspace(&mut self, ui: &mut Ui) {
-        ui.label("Adjust levels and instruments while the song plays.");
+        ui.label("Track levels, mute, solo and instrument routing are saved with the project. Master volume is local.");
         if ui
             .add(
                 Slider::new(&mut self.preferences.audio.master, 0..=100)
@@ -498,26 +499,22 @@ impl FretForge {
                 ui.separator();
                 ui.strong(&track.name);
                 ui.label(&track.instrument.name);
-                let changed = ui
-                    .horizontal_wrapped(|ui| {
-                        let volume = ui
-                            .add(
-                                Slider::new(&mut track.mixer.volume, 0..=100)
-                                    .suffix("%")
-                                    .text("Volume"),
-                            )
-                            .changed();
-                        let pan = ui
-                            .add(Slider::new(&mut track.mixer.pan, -100..=100).text("Pan"))
-                            .changed();
-                        let buttons = mix_buttons(ui, track);
-                        volume || pan || buttons
-                    })
-                    .inner;
-                let preset = preset_row(ui, track, self.preferences.audio.default_guitar);
-                let library = library_row(ui, track, &self.preferences.audio);
-                if changed || preset || library {
-                    document.dirty = true;
+                let before = super::projects::TrackSettings::read(track);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        Slider::new(&mut track.mixer.volume, 0..=100)
+                            .suffix("%")
+                            .text("Volume"),
+                    );
+                    ui.add(Slider::new(&mut track.mixer.pan, -100..=100).text("Pan"));
+                    mix_buttons(ui, track);
+                });
+                preset_row(ui, track, self.preferences.audio.default_guitar);
+                library_row(ui, track, &self.preferences.audio);
+                if document
+                    .changes
+                    .record_track(&mut document.revision, track, before)
+                {
                     self.session.playback.mix_track(index, track);
                 }
             });
@@ -525,12 +522,14 @@ impl FretForge {
     }
 }
 
-pub(super) fn mix_buttons(ui: &mut Ui, track: &mut Track) -> bool {
-    let mute = ui.checkbox(&mut track.mixer.muted, "Mute").changed();
-    ui.checkbox(&mut track.mixer.solo, "Solo").changed() || mute
+pub(super) fn mix_buttons(ui: &mut Ui, track: &mut Track) {
+    ui.checkbox(&mut track.mixer.muted, "Mute")
+        .on_hover_text("Mute this track in the saved project.");
+    ui.checkbox(&mut track.mixer.solo, "Solo")
+        .on_hover_text("Solo this track in the saved project.");
 }
 
-fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) -> bool {
+fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) {
     let mut preset = Preset::for_track(track, guitar);
     let previous = preset;
     let name = if preset.bank == 128 {
@@ -548,6 +547,7 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) -> bool {
             .map_or("General MIDI", |(name, _)| *name)
     };
     let mut automatic = false;
+    let mut explicit = false;
     ui.horizontal_wrapped(|ui| {
         ComboBox::from_label("Instrument preset")
             .selected_text(name)
@@ -568,6 +568,7 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) -> bool {
                         .selectable_value(&mut preset, Preset { bank, program }, label)
                         .clicked()
                     {
+                        explicit = true;
                         ui.close();
                     }
                 }
@@ -581,6 +582,10 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) -> bool {
             "Zero-based: acoustic grand piano is program 0. On a drum track, this selects a kit.",
         );
     });
+    apply_preset_choice(track, preset, automatic, explicit || preset != previous);
+}
+
+fn apply_preset_choice(track: &mut Track, preset: Preset, automatic: bool, explicit: bool) {
     if automatic
         && track
             .instrument
@@ -589,18 +594,13 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) -> bool {
             .is_some_and(|key| key.starts_with("gm:"))
     {
         track.instrument.preset = None;
-        true
-    } else if preset != previous {
+    } else if explicit && !automatic {
         track.instrument.preset = Some(preset.project_key());
-        true
-    } else {
-        false
     }
 }
 
-fn library_row(ui: &mut Ui, track: &mut Track, settings: &Settings) -> bool {
-    let previous = track.instrument.library.clone();
-    let label = match previous.as_deref() {
+fn library_row(ui: &mut Ui, track: &mut Track, settings: &Settings) {
+    let label = match track.instrument.library.as_deref() {
         None => "Default library",
         Some(key) => settings
             .resolve_library(Some(key))
@@ -626,7 +626,6 @@ fn library_row(ui: &mut Ui, track: &mut Track, settings: &Settings) -> bool {
                 }
             }
         });
-    previous != track.instrument.library
 }
 
 fn diagnostics(ui: &mut Ui, audition: &Audition) {

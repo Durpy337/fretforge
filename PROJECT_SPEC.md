@@ -8,6 +8,8 @@ Use stable Rust, egui, and eframe on Windows 10 and 11 first, with platform-inde
 
 The collapsible sidebar provides Home, Library, Community, Practice, Composer, Arrange, Mixer, Sync Editor, and Settings. Collapsed entries retain icons, tooltips, and accessible labels. Global actions are New Song, Import Song, Open Project, Save Project, Save As, and Export MIDI. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
 
+Open documents have independently reorderable tabs with stable runtime identities, editing state, playback positions and per-project settings. New and confirmed open or import operations add a tab. The shared audio output and optional recording host belong to the active session. Switching sessions stops the outgoing sources and restores the incoming session paused. Native Open focuses an already open file, Save As checks other open paths, and single-tab, bulk and shutdown guards target individual dirty documents. Closing the last tab returns to Home. See [PROJECT_SESSIONS.md](PROJECT_SESSIONS.md) and [UI_DESIGN.md](UI_DESIGN.md).
+
 ## Musical model
 
 Keep the model independent of external providers, the GUI, and storage formats. Represent musical pitch independently from physical string and fret positions. Support arbitrary string counts, fret counts, custom tunings, durations, polyphony, tempo maps, time signatures, instruments, measures, rests, and guitar articulations.
@@ -27,6 +29,8 @@ The provisional .ffsong format is a versioned, documented ZIP container with str
 Render dark-mode tablature and standard notation in horizontal and multiline layouts with zoom and accessibility settings. Provide a smooth green cursor, measure highlighting, automatic scrolling, click-to-seek, transport controls, variable speed, A-B loops, a metronome, count-in, and per-track volume, pan, mute, and solo.
 
 Milestone 004 adds native SoundFont synthesis through RustySynth and CPAL. Practice defaults to synthesized playback when a usable device and bank are available, with silent preview available as a mode and fallback. The built-in original GM-compatible bank supplies offline instruments, and Settings supports explicitly selected local SF2 banks. Mixer controls persist track volume, pan, mute, solo, and instrument assignments using the existing project fields. Master level and audio-device preferences are local.
+
+Track mixer and routing edits mark their own project dirty when stored values change. Returning those values to the save point clears the track edit. Practice speed, loop boundaries, trainer settings and bookmarks stay local. Duplicate tab labels distinguish open copies without changing the authored title. See [PROJECT_SESSIONS.md](PROJECT_SESSIONS.md).
 
 Milestone 003 delivers native tablature in Practice, including measured multiline wrapping and continuous horizontal scrolling, rhythm and technique visibility, high-contrast notation, and a searchable offline notation guide. Conventional marks and labeled fallbacks share the same symbol vocabulary. Technique spans and note links carry continuation marks at system boundaries. Simplified and hidden notation settings preserve the underlying score.
 

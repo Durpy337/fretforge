@@ -1,5 +1,9 @@
 # Embedded video
 
+## Recording restoration after a tab switch
+
+Switching projects retains the selected association and the last confirmed recording cue, rate, volume and mute in that session. It closes the outgoing WebView2 host and cancels queued recording commands, loops and trainer execution. Returning to the tab exposes **Restore player** in Practice when YouTube is selected and the previous player was parked. An explicit click opens the official player paused and applies the retained cue and supported rate, then volume and mute through acknowledged commands. Deliberate unload or association replacement clears the parked indicator. The cue and level settings are session state. Opening a project or selecting its tab alone does not load YouTube.
+
 ## Host and optional runtime
 
 FretForge uses the `webview2-com` 0.39.1 Win32 bindings (MIT) and the already locked `windows` 0.62.2 and `raw-window-handle` 0.6.2 crates. Wry can also embed a child in the existing window. The direct bindings let FretForge keep initialization asynchronous, inspect the native message sender and deny unwanted navigation, permissions and downloads at the controller boundary. Eframe still owns the window and event loop. The Windows-only adapter is in `src/ui/video/windows.rs`. The `webview2` feature is enabled by default for the Windows build. A build with `--no-default-features` retains recording associations and the external YouTube action.

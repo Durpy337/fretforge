@@ -29,7 +29,7 @@ pub(super) use sync_preview::{PreviewAction, SyncPreview};
 #[cfg(any(test, all(windows, feature = "webview2")))]
 pub(super) use viewport::ScrubPhase;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Display {
     mode: Mode,
@@ -88,13 +88,13 @@ impl FretForge {
         ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
         ui.spacing_mut().slider_width = 70.0;
         let now = Instant::now();
-        if !self.practice.focus && self.session.document.is_some() {
+        if !self.session.practice.focus && self.session.document.is_some() {
             self.tempo_editor(ui);
             self.reference_controls(ui);
         }
         let recording_active = self.session.source == super::PlaybackSource::YouTube;
-        if recording_active && !self.practice.focus() {
-            if !self.video.assisted.active() {
+        if recording_active && !self.session.practice.focus() {
+            if !self.session.video.assisted.active() {
                 self.quick_practice_controls(ui, now);
             }
             self.assisted_practice_controls(ui, now);
@@ -110,13 +110,9 @@ impl FretForge {
         };
         let song = &mut document.project.song;
         let playback = &mut self.session.playback;
-        let viewer = &mut self.practice;
+        let viewer = &mut self.session.practice;
         let display = &mut self.preferences.tablature;
-        let personal = self
-            .preferences
-            .personal
-            .entry(document.project.id)
-            .or_default();
+        let personal = &mut self.session.personal;
         let old_revision = viewer.tuning.revision;
         let mut derived = None;
         if let Some(scale) = viewer.viewport.wheel_zoom(ui) {
@@ -175,11 +171,15 @@ impl FretForge {
                         self.preferences.practice_instrument.as_ref(),
                     );
                 }
-                if let Some(track) = song.tracks.get_mut(viewer.track)
-                    && mix_buttons(ui, track)
-                {
-                    document.dirty = true;
-                    playback.mix_track(viewer.track, track);
+                if let Some(track) = song.tracks.get_mut(viewer.track) {
+                    let before = super::projects::TrackSettings::read(track);
+                    mix_buttons(ui, track);
+                    if document
+                        .changes
+                        .record_track(&mut document.revision, track, before)
+                    {
+                        playback.mix_track(viewer.track, track);
+                    }
                 }
                 display_menu(
                     ui,
@@ -202,7 +202,7 @@ impl FretForge {
                     &personal.arrangements,
                     track.id,
                 );
-                if let Some(action) = viewer.tuning.show(ui.ctx(), song, track, active) {
+                if let Some(action) = viewer.tuning.show(ui, song, track, active) {
                     let track_id = track.id;
                     self.preferences.practice_instrument = Some(action.settings);
                     if action.result.is_pitch_preserving() {
@@ -212,7 +212,10 @@ impl FretForge {
                             .arrangements
                             .push(action.result.arrangement);
                         personal.arrangements.insert(track_id, id);
-                        document.dirty = true;
+                        super::projects::Document::record_edit(
+                            &mut document.changes,
+                            &mut document.revision,
+                        );
                         if action.clean_guitar_sound {
                             let track = &mut song.tracks[viewer.track];
                             track.instrument.preset = Some("gm:0:27".into());
@@ -297,8 +300,8 @@ impl FretForge {
                     if recording_active {
                         if let Some(order) = playback.sync_order() {
                             let selecting = &mut viewer.selecting_loop;
-                            ui.add_enabled_ui(!self.video.assisted.active(), |ui| {
-                                self.video.practice.show(
+                            ui.add_enabled_ui(!self.session.video.assisted.active(), |ui| {
+                                self.session.video.practice.show(
                                     ui,
                                     &fretforge::recording::sync::SyncScore::new(song, order),
                                     playback.timeline(),
@@ -312,7 +315,7 @@ impl FretForge {
                             ui.label("Audible clicks are available in Synthesized playback.");
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("Visual count-in before Play from A or Start trainer");
-                                let count = &mut self.video.practice.settings.count_in;
+                                let count = &mut self.session.video.practice.settings.count_in;
                                 for (value, label) in [
                                     (0, "Off"),
                                     (1, "1 measure"),
@@ -432,10 +435,12 @@ impl FretForge {
                 let range = (playback.enabled && !recording_active)
                     .then(|| playback.bounds.0.zip(playback.bounds.1))
                     .flatten();
-                viewer.viewport.select_sync = recording_active && self.video.assisted.active();
+                viewer.viewport.select_sync =
+                    recording_active && self.session.video.assisted.active();
                 viewer.viewport.loop_range = if recording_active {
                     playback.sync_order().and_then(|order| {
-                        self.video
+                        self.session
+                            .video
                             .practice
                             .painted_range(order, recording.as_ref().and_then(|cue| cue.expanded))
                     })
@@ -446,7 +451,7 @@ impl FretForge {
                 viewer.viewport.sync_selection = viewer
                     .viewport
                     .select_sync
-                    .then(|| self.video.assisted.selection())
+                    .then(|| self.session.video.assisted.selection())
                     .flatten();
                 if let Some(action) =
                     viewer
@@ -454,7 +459,9 @@ impl FretForge {
                         .show(ui, display, cursor, playing, discontinuity)
                 {
                     match action {
-                        viewport::Interaction::SelectSync(tick) => self.video.assisted.pick(tick),
+                        viewport::Interaction::SelectSync(tick) => {
+                            self.session.video.assisted.pick(tick)
+                        }
                         viewport::Interaction::Seek { sounding, .. } => {
                             viewer.viewport.selected = Some(sounding);
                             if recording_active {
@@ -484,7 +491,7 @@ impl FretForge {
                                         .as_ref()
                                         .and_then(|cue| cue.expanded)
                                         .unwrap_or(0);
-                                    let practice = &mut self.video.practice;
+                                    let practice = &mut self.session.video.practice;
                                     let (a, b) = practice.checked_bounds(order);
                                     let is_b = a.is_some() && b.is_none();
                                     if !is_b {
@@ -521,7 +528,7 @@ impl FretForge {
                                         .as_ref()
                                         .and_then(|cue| cue.expanded)
                                         .unwrap_or(0);
-                                    self.video.practice.pick_range(
+                                    self.session.video.practice.pick_range(
                                         order,
                                         playback.timeline(),
                                         a,
@@ -554,13 +561,13 @@ impl FretForge {
         #[cfg(all(windows, feature = "webview2"))]
         if let Some(projection) = &recording {
             let (rendered, scroll) = render_trace.unwrap_or_default();
-            self.video.trace_frame(projection, rendered, scroll);
+            self.session.video.trace_frame(projection, rendered, scroll);
         }
         if playing {
             ui.ctx().request_repaint();
         }
         if viewer.guide {
-            viewer.show_guide(ui.ctx());
+            viewer.show_guide(ui);
         }
         if let Some((conversion, track_id, guitar_sound)) = derived {
             match conversion.derive(&document.project) {
@@ -586,13 +593,13 @@ impl FretForge {
             && self.seek_recording_from_score(tick, now)
         {
             if let Some(track) = track {
-                self.practice.track = track;
+                self.session.practice.track = track;
             }
             if from_navigation {
-                self.practice.viewport.selected = None;
+                self.session.practice.viewport.selected = None;
             }
             if self.preferences.tablature.auto_follow {
-                self.practice.viewport.suspended = false;
+                self.session.practice.viewport.suspended = false;
             }
         }
     }
@@ -671,10 +678,11 @@ impl FretForge {
             &mut self.preferences.audio.master,
             now,
         ) {
-            self.practice
+            self.session
+                .practice
                 .viewport
                 .resume_on_navigation(self.preferences.tablature.auto_follow, true);
-            self.practice.viewport.selected = None;
+            self.session.practice.viewport.selected = None;
         }
     }
 }
@@ -701,10 +709,10 @@ impl Practice {
                 .resume_on_navigation(display.auto_follow, following);
         }
     }
-    fn show_guide(&mut self, context: &egui::Context) {
+    fn show_guide(&mut self, ui: &Ui) {
         let mut open = true;
-        egui::Window::new("Tablature Notation Guide").open(&mut open)
-            .default_width(500.0).default_height(460.0).show(context, |ui| {
+        egui::Window::new("Tablature Notation Guide").id(ui.make_persistent_id("notation_guide")).open(&mut open)
+            .default_width(500.0).default_height(460.0).show(ui.ctx(), |ui| {
                 let label = ui.label("Find a technique");
                 ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("e.g. bend or palm mute")).labelled_by(label.id);
                 ui.label("Numbers show frets. 0 is an open string. A ? with a pitch means no usable fingering. Arrows at a system edge continue a marking.");
@@ -735,4 +743,132 @@ impl Practice {
 }
 
 #[cfg(test)]
+mod session_tests {
+    use super::*;
+    use crate::ui::{PlaybackSource, projects::Document};
+    use fretforge::{project::Project, recording::Recording};
+
+    #[test]
+    fn alternating_sessions_retain_independent_score_and_view_state() {
+        let demo = Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
+            .unwrap();
+        let mut app = FretForge::default();
+        let a = app.insert_session(Document::new(demo.clone()));
+        let b = app.insert_session(Document::new(demo));
+        assert_ne!(a, b);
+        assert!(app.project().is_none());
+
+        app.activate_session(a);
+        app.preferences.workspace = Workspace::Practice;
+        app.session.practice.track = 0;
+        app.session.practice.viewport.suspended = true;
+        app.session.practice.focus = true;
+        app.preferences.tablature.mode = Mode::Horizontal;
+        app.preferences.tablature.zoom = 1.25;
+        let now = Instant::now();
+        app.session.playback.seek(1920, now);
+        app.session
+            .playback
+            .set_bounds((Some(960), Some(2880)), true, now);
+        app.session.playback.set_speed(0.75, now);
+        app.session.playback.options.count_measures = 4;
+        let ga = app.session.document.as_mut().unwrap();
+        ga.project.song.tracks[0].mixer.volume = 40;
+        let mut recording = Recording::youtube("Reference A".into(), "M7lc1UVf-VE").unwrap();
+        let mut sync = recording.sync_settings();
+        sync.quick.offset_ms = -500;
+        recording.synchronization = Some(sync);
+        ga.project.recordings.push(recording);
+        ga.revision = 3;
+        app.session.last_import_report = Some("Report A".into());
+
+        app.activate_session(b);
+        app.preferences.workspace = Workspace::Mixer;
+        app.session.practice.track = 1;
+        app.preferences.tablature.mode = Mode::Wrapped;
+        app.preferences.tablature.zoom = 0.9;
+        app.session.source = PlaybackSource::Silent;
+        app.session.playback.seek(480, now);
+        let gb = app.session.document.as_mut().unwrap();
+        gb.changes = Default::default();
+        gb.project.song.tracks[0].mixer.volume = 90;
+        let tracks = &gb.project.song.tracks;
+        assert_ne!(tracks[0].instrument.tuning, tracks[1].instrument.tuning);
+
+        let started = Instant::now();
+        for step in 0..200 {
+            let (target, tick, track, level, scale, layout, workspace) = if step % 2 == 0 {
+                (
+                    a,
+                    1920.0,
+                    0,
+                    40,
+                    1.25,
+                    Mode::Horizontal,
+                    Workspace::Practice,
+                )
+            } else {
+                (b, 480.0, 1, 90, 0.9, Mode::Wrapped, Workspace::Mixer)
+            };
+            assert!(app.activate_session(target));
+            assert_eq!(app.session.playback.state(), State::Paused);
+            assert!((app.session.playback.occurrence(Instant::now()).1 - tick).abs() < 1e-6);
+            assert_eq!(app.session.practice.track, track);
+            assert_eq!(app.preferences.tablature.zoom, scale);
+            assert!(app.preferences.tablature.mode == layout);
+            assert!(app.preferences.workspace == workspace);
+            assert_eq!(app.session.practice.viewport.suspended, target == a);
+            assert_eq!(app.session.practice.focus, target == a);
+            assert_eq!(
+                app.session.playback.options.count_measures == 4,
+                target == a
+            );
+            assert_eq!(
+                app.session.playback.bounds,
+                if target == a {
+                    (Some(960), Some(2880))
+                } else {
+                    (None, None)
+                }
+            );
+            assert_eq!(
+                app.session.playback.speed(),
+                if target == a { 0.75 } else { 1.0 }
+            );
+            assert_eq!(app.project().unwrap().song.tracks[0].mixer.volume, level);
+            assert_eq!(
+                app.project().unwrap().recordings.len(),
+                usize::from(target == a)
+            );
+            if target == a {
+                assert_eq!(
+                    app.project().unwrap().recordings[0]
+                        .sync_settings()
+                        .quick
+                        .offset_ms,
+                    -500
+                );
+            }
+            assert_eq!(
+                app.session.last_import_report.as_deref(),
+                (target == a).then_some("Report A")
+            );
+            assert_eq!(
+                app.session.document.as_ref().unwrap().revision,
+                if target == a { 3 } else { 0 }
+            );
+            assert_eq!(app.dirty_sessions().collect::<Vec<_>>(), [a]);
+        }
+        println!("200 paused session activations in {:?}", started.elapsed());
+    }
+}
+
+#[cfg(test)]
 mod tests;
+
+impl Practice {
+    pub(super) fn park(&mut self) {
+        self.selecting_loop = false;
+        self.viewport.park();
+    }
+}

@@ -125,6 +125,14 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+    pub(super) fn park(&mut self) {
+        self.drag_start = None;
+        self.preview_drag = None;
+        self.preview_playback = None;
+        self.scrollbar_drag = false;
+        self.rect = None;
+    }
+
     #[cfg(all(windows, feature = "webview2"))]
     pub(super) fn traced_cursor(&self) -> (Option<(f64, Pos2)>, Vec2) {
         (self.drawn_cursor, self.offset)

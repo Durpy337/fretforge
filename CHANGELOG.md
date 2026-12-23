@@ -2,6 +2,28 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.1-C — Project state and tab refinements
+
+- Distinguished authored mixer and instrument routing changes from local Practice settings. No-op track edits stay clean, and reverting them to the saved settings clears the track edit.
+- Added duplicate title suffixes across tabs and close targets, with accessible names and source-safe tooltips. Replaced question-mark delimiters in the close prompt.
+- Added explicit paused restoration in Practice for recordings parked on a tab switch. Restore retains the last confirmed cue, supported rate and video level settings.
+
+### Milestone 008-D.1-B — Visible project tabs
+
+- Open confirmed projects and imports in separate tabs. Focus duplicate native paths and keep existing edits when opening another song.
+- Added keyboard switching, drag ordering, overflow selection, targeted Save As and guarded single and group close actions.
+- Preserved independent Practice and recording state with paused session activation and one playback owner.
+
+### Milestone 008-D.1-A — Independent project sessions
+
+- Added independent document and playback state with stable runtime identities. Internal activation parks audio and recording, preserves project state and isolates pending operations.
+- Added per-document save and close targets, collision checks and a multi-document shutdown guard. The existing desktop file workflow remains available. Recorded the approved design references for the upcoming tab bar.
+
+### Milestone 008-D.0 — Desktop UI audit
+
+- Documented all nine workspaces with native Windows screenshots, an interaction inventory and regression checklist. Recorded small-window Practice clipping and outdated Arrange guidance for later correction.
+- Prepared project tab ownership recommendations and visual requirements for review. The application and project formats are unchanged.
+
 ### Milestone 008-C.2 — Synchronized recording practice
 
 - Added repeat-aware A–B ranges for visible YouTube playback using Quick, Assisted or Advanced Sync. The existing tablature selection works in wrapped and horizontal layouts.

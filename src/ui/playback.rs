@@ -16,10 +16,11 @@ impl FretForge {
             self.audio_panel.release_preview();
             self.session.playback.park(Instant::now());
         } else {
+            self.session.local_source = source;
             self.preferences.audio.silent = source == PlaybackSource::Silent;
             if previous == PlaybackSource::YouTube {
                 // Close the previous output before any local device is prepared.
-                self.video.close();
+                self.session.video.unload();
                 self.session.playback.resume_local(
                     self.session.document.as_ref().map(|doc| &doc.project.song),
                     self.preferences.audio.clone(),
@@ -33,14 +34,15 @@ impl FretForge {
             }
         }
         self.session.source = source;
+        self.session_audio_pending = false;
     }
 
     fn request_selected_video(&mut self) {
         if let Some(doc) = &self.session.document
-            && let Some(id) = self.video.select_available(&doc.project.recordings)
+            && let Some(id) = self.session.video.select_available(&doc.project.recordings)
         {
             self.switch_playback(PlaybackSource::YouTube);
-            self.video.request(id);
+            self.session.video.request(id);
         }
     }
 
@@ -75,12 +77,31 @@ impl FretForge {
                     if ui.button("Return to recording").clicked() {
                         self.return_from_reference();
                     }
-                } else if self.video.is_hidden() {
+                } else if self.session.video.is_hidden() {
                     if ui.button("Show player").clicked() {
-                        self.video.show_player();
+                        self.session.video.show_player();
                     }
-                } else if !self.video.wants_video() && ui.button("Load YouTube player").clicked() {
-                    self.request_selected_video();
+                } else if !self.session.video.wants_video() {
+                    let parked = self.session.video.has_parked_recording();
+                    let label = if parked {
+                        "Restore player"
+                    } else {
+                        "Load YouTube player"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text(if parked {
+                            "Reconnect to YouTube and restore the saved cue paused."
+                        } else {
+                            "Connect to YouTube and load the selected recording."
+                        })
+                        .clicked()
+                    {
+                        self.request_selected_video();
+                    }
+                    if parked {
+                        ui.weak("Recording parked when switching projects");
+                    }
                 }
             }
         });
@@ -96,8 +117,8 @@ impl FretForge {
                 ui.small(self.reference.status_label(std::time::Instant::now()));
             } else {
                 #[cfg(all(windows, feature = "webview2"))]
-                self.video.transport_ui(ui);
-                self.video.status_ui(ui);
+                self.session.video.transport_ui(ui);
+                self.session.video.status_ui(ui);
             }
         } else {
             self.score_controls(ui);
@@ -127,14 +148,14 @@ mod tests {
         assert!(app.session.source == PlaybackSource::Silent);
         app.request_selected_video();
         assert!(app.session.source == PlaybackSource::YouTube);
-        assert!(app.video.wants_video());
+        assert!(app.session.video.wants_video());
         assert_ne!(app.session.playback.state(), State::Playing);
         assert!(app.session.playback.output().is_none());
         app.session.playback.play(Instant::now());
         assert_ne!(app.session.playback.state(), State::Playing);
         let parked = app.session.playback.position(Instant::now()).unwrap().tick;
         app.switch_playback(PlaybackSource::Silent);
-        assert!(!app.video.wants_video());
+        assert!(!app.session.video.wants_video());
         assert_ne!(app.session.playback.state(), State::Playing);
         assert_eq!(
             app.session.playback.position(Instant::now()).unwrap().tick,

@@ -61,6 +61,7 @@ pub struct Selection {
 }
 
 pub struct Completed {
+    pub source_name: &'static str,
     pub project: Project,
     pub initial_track: Uuid,
     pub guitar: Option<(Uuid, arrangement::Report)>,
@@ -305,6 +306,7 @@ impl Candidate {
             .validate()
             .map_err(|error| ImportError::InvalidScore(error.to_string()))?;
         Ok(Completed {
+            source_name: self.provenance.source.capability().name,
             project,
             initial_track: initial,
             guitar,

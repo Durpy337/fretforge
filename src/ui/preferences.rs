@@ -124,5 +124,7 @@ pub struct Preferences {
     pub search: super::search::Preferences,
     pub(super) video_dock: super::video::DockPreferences,
     pub(super) reference: super::reference::Preferences,
+    pub file_personal:
+        std::collections::BTreeMap<std::path::PathBuf, super::tab::practice_controls::Personal>,
     pub personal: std::collections::BTreeMap<uuid::Uuid, super::tab::practice_controls::Personal>,
 }

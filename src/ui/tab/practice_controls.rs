@@ -347,14 +347,14 @@ impl FretForge {
                     .is_some()
             })
         };
-        if self.practice.guide {
+        if self.session.practice.guide {
             if consume(Key::Escape, Modifiers::NONE) {
-                self.practice.guide = false;
+                self.session.practice.guide = false;
             }
             return;
         }
-        if self.practice.focus && consume(Key::Escape, Modifiers::NONE) {
-            self.practice.focus = false;
+        if self.session.practice.focus && consume(Key::Escape, Modifiers::NONE) {
+            self.session.practice.focus = false;
         }
         if !self.show_transport() {
             return;
@@ -362,23 +362,23 @@ impl FretForge {
         if self.session.source == crate::ui::PlaybackSource::YouTube {
             #[cfg(all(windows, feature = "webview2"))]
             if consume(Key::Space, Modifiers::NONE) {
-                self.video.toggle_play();
+                self.session.video.toggle_play();
             }
             if consume(Key::L, Modifiers::NONE) {
-                self.video.practice.toggle();
+                self.session.video.practice.toggle();
             }
             if consume(Key::C, Modifiers::NONE) {
-                let settings = &mut self.video.practice.settings;
+                let settings = &mut self.session.video.practice.settings;
                 settings.count_in = if settings.count_in == 0 { 1 } else { 0 };
             }
             let set_a = consume(Key::A, Modifiers::NONE);
             let set_b = consume(Key::B, Modifiers::NONE);
-            if (set_a || set_b) && !self.video.assisted.active() {
+            if (set_a || set_b) && !self.session.video.assisted.active() {
                 let cue = self.recording_projection(Instant::now());
                 if let (Some(position), Some(order)) =
                     (cue.position, self.session.playback.sync_order())
                 {
-                    self.video.practice.set_written_boundary(
+                    self.session.video.practice.set_written_boundary(
                         order,
                         self.session.playback.timeline(),
                         position.tick.floor() as Tick,
@@ -391,7 +391,7 @@ impl FretForge {
         }
         let playback = &mut self.session.playback;
         let now = Instant::now();
-        let viewport = &mut self.practice.viewport;
+        let viewport = &mut self.session.practice.viewport;
         for &(key, modifiers, action) in PRACTICE_SHORTCUTS {
             if !consume(key, modifiers) {
                 continue;
@@ -447,25 +447,33 @@ impl FretForge {
 
     pub(in crate::ui) fn capture_practice(&mut self) {
         if let Some(doc) = &self.session.document {
-            let personal = self.preferences.personal.entry(doc.project.id).or_default();
-            personal.recording_practice = self.video.practice.settings;
+            let personal = &mut self.session.personal;
+            personal.recording_practice = self.session.video.practice.settings;
             personal.capture(
                 &mut self.session.playback,
                 doc.project
                     .song
                     .tracks
-                    .get(self.practice.track)
+                    .get(self.session.practice.track)
                     .map(|track| track.id),
                 &self.preferences.tablature,
             );
+            if let Some(path) = &doc.path {
+                self.preferences
+                    .file_personal
+                    .insert(crate::ui::sessions::path_key(path), personal.clone());
+            } else if !doc.dirty() {
+                self.preferences
+                    .personal
+                    .insert(doc.project.id, personal.clone());
+            }
         }
     }
 
     pub(in crate::ui) fn restore_practice(&mut self) {
-        if let Some(doc) = &self.session.document
-            && let Some(personal) = self.preferences.personal.get(&doc.project.id)
-        {
-            self.practice.track = doc
+        if let Some(doc) = &self.session.document {
+            let personal = &self.session.personal;
+            self.session.practice.track = doc
                 .project
                 .song
                 .tracks
@@ -473,8 +481,8 @@ impl FretForge {
                 .position(|track| Some(track.id) == personal.track)
                 .unwrap_or(0);
             personal.restore(&mut self.session.playback, &mut self.preferences.tablature);
-            self.video.practice.settings = personal.recording_practice;
-            self.practice.viewport.reveal = true;
+            self.session.video.practice.settings = personal.recording_practice;
+            self.session.practice.viewport.reveal = true;
         }
     }
 }
@@ -882,7 +890,9 @@ mod tests {
         app.session.document = Some(crate::ui::projects::Document {
             project: fretforge::project::Project::new(song.clone()),
             path: None,
-            dirty: false,
+            import_source: None,
+            changes: Default::default(),
+            revision: 0,
         });
         app.session
             .playback

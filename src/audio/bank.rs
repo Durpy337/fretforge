@@ -3,7 +3,7 @@ use std::{
     fs::File,
     io::{Cursor, Read},
     path::Path,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, OnceLock},
 };
 
 use rustysynth::SoundFont;
@@ -16,18 +16,12 @@ pub const RECORDED_NAME: &str = "FretForge Recorded GM";
 const BUILTIN: &[u8] = include_bytes!("../../assets/fretforge-compact-gm.sf2");
 pub const RECORDED: &[u8] = include_bytes!("../../assets/libraries/fretforge-recorded-gm.sf2");
 pub const COMPACT_BYTES: usize = BUILTIN.len();
-static RECORDED_CACHE: Mutex<Weak<SoundFont>> = Mutex::new(Weak::new());
+// Immutable embedded banks are shared across project and reference output owners.
+static RECORDED_CACHE: OnceLock<Result<Arc<SoundFont>, String>> = OnceLock::new();
+static COMPACT_CACHE: OnceLock<Result<Arc<SoundFont>, String>> = OnceLock::new();
 
 fn recorded() -> Result<Arc<SoundFont>, String> {
-    let mut cached = RECORDED_CACHE
-        .lock()
-        .map_err(|_| "Recorded SoundFont cache is unavailable.")?;
-    if let Some(bank) = cached.upgrade() {
-        return Ok(bank);
-    }
-    let bank = parse(RECORDED)?;
-    *cached = Arc::downgrade(&bank);
-    Ok(bank)
+    RECORDED_CACHE.get_or_init(|| parse(RECORDED)).clone()
 }
 
 pub struct LibraryInfo {
@@ -256,7 +250,7 @@ pub fn load(path: Option<&Path>) -> Result<Arc<SoundFont>, String> {
             .map_err(|e| format!("Cannot read SoundFont: {e}"))?;
         parse(&bytes)
     } else {
-        parse(BUILTIN)
+        COMPACT_CACHE.get_or_init(|| parse(BUILTIN)).clone()
     }
 }
 

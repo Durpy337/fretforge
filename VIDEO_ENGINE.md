@@ -1,5 +1,7 @@
 # Embedded video
 
+The bottom transport presents confirmed media time and the player's supported and confirmed rates. An amber timeline handle shows a pending seek until the player confirms a position. Scrubbing commits through the existing seek bridge on release. Previous and Next Measure resolve adjacent expanded occurrences within the synchronization map. Load, Show and Restore are explicit actions. Reference Synth uses its mapped comparison cue and returns to the recording paused through its exclusive workflow.
+
 ## Recording restoration after a tab switch
 
 Switching projects retains the selected association and the last confirmed recording cue, rate, volume and mute in that session. It closes the outgoing WebView2 host and cancels queued recording commands, loops and trainer execution. Returning to the tab exposes **Restore player** in Practice when YouTube is selected and the previous player was parked. An explicit click opens the official player paused and applies the retained cue and supported rate, then volume and mute through acknowledged commands. Deliberate unload or association replacement clears the parked indicator. The cue and level settings are session state. Opening a project or selecting its tab alone does not load YouTube.

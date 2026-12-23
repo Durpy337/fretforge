@@ -27,8 +27,8 @@ use super::{FretForge, PlaybackSource, Workspace, audition, video::video_id};
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Preferences {
-    volume: u8,
-    muted: bool,
+    pub(super) volume: u8,
+    pub(super) muted: bool,
     selected_only: bool,
     compensation_ms: i16,
 }
@@ -71,6 +71,7 @@ struct Capture {
     position: Milliseconds,
     rate: f64,
     start: f64,
+    duration: f64,
 }
 
 impl Capture {
@@ -97,6 +98,7 @@ pub(super) struct Session {
     route: Vec<Option<Option<Library>>>,
     gain: Option<f32>,
     returning: Option<Instant>,
+    ended_at: Option<f64>,
     started: bool,
     track: usize,
     status: String,
@@ -107,13 +109,32 @@ impl Session {
         self.capture.is_some()
     }
 
-    pub(super) fn status_label(&self, now: Instant) -> &'static str {
-        if self
+    pub(super) fn transport_playing(&self, now: Instant) -> bool {
+        self.output
+            .as_ref()
+            .and_then(|out| out.clock(now))
+            .is_some_and(|clock| clock.revision == 1 && !clock.ended)
+    }
+
+    pub(super) fn transport_rate(&self) -> Option<f64> {
+        self.capture.as_ref().map(|capture| capture.rate)
+    }
+
+    pub(super) fn transport_progress(&self, now: Instant) -> Option<(f64, f64)> {
+        let capture = self.capture.as_ref()?;
+        let seconds = self
             .output
             .as_ref()
-            .and_then(|output| output.clock(now))
-            .is_some_and(|clock| clock.revision == 1 && !clock.ended)
-        {
+            .and_then(|out| out.clock(now))
+            .filter(|clock| clock.revision == 1)
+            .map(|clock| clock.seconds)
+            .or(self.ended_at)
+            .unwrap_or(capture.position.0 as f64 / 1000.0);
+        Some((seconds, capture.duration))
+    }
+
+    pub(super) fn status_label(&self, now: Instant) -> &'static str {
+        if self.transport_playing(now) {
             "Reference synth playing · YouTube paused"
         } else {
             "Local reference audition · YouTube paused"
@@ -131,6 +152,7 @@ impl Session {
         self.route.clear();
         self.gain = None;
         self.returning = None;
+        self.ended_at = None;
         self.started = false;
         self.status.clear();
     }
@@ -257,6 +279,9 @@ impl FretForge {
             position,
             rate,
             start,
+            duration: duration.map_or(*map.recording_range().end(), |value| {
+                value.0 as f64 / 1000.0
+            }),
         };
         let for_worker = capture.recording.clone();
         let song = project.song.clone();
@@ -430,10 +455,11 @@ impl FretForge {
             context.request_repaint();
         }
         if self.reference.command.is_some() || self.reference.started {
-            if output
+            if let Some(clock) = output
                 .clock(now)
-                .is_some_and(|clock| clock.revision == 1 && clock.ended)
+                .filter(|clock| clock.revision == 1 && clock.ended)
             {
+                self.reference.ended_at = Some(clock.seconds);
                 self.reference.output = None;
                 self.reference.status =
                     "Reference audition reached the end of synchronization coverage.".into();
@@ -523,6 +549,7 @@ mod tests {
             position: Milliseconds(10),
             rate: 1.0,
             start: 0.01,
+            duration: 3.0,
         };
         assert!(capture.matches(None, 7, Some(&recording)));
         assert!(!capture.matches(None, 8, Some(&recording)));

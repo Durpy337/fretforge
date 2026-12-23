@@ -398,6 +398,38 @@ pub(super) fn preview_seek_target(
 }
 
 impl FretForge {
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(in crate::ui) fn recording_measure_target(
+        &self,
+        at: Tick,
+        step: i32,
+        now: Instant,
+    ) -> Option<f64> {
+        use fretforge::recording::reference::ReferenceMap;
+
+        let project = self.project()?;
+        let recording = self.session.video.selected_recording(&project.recordings)?;
+        let duration = self.session.video.live_duration(recording, now)?;
+        let order = self.session.playback.sync_order()?;
+        let timeline = self.session.playback.timeline();
+        let occurrences = order.occurrences();
+        let current = occurrences
+            .partition_point(|occ| occ.expanded_start <= at)
+            .checked_sub(1)?;
+        let adjacent = current
+            .saturating_add_signed(step as isize)
+            .min(occurrences.len().saturating_sub(1));
+        let target = occurrences.get(adjacent)?.seconds;
+        ReferenceMap::new(
+            &SyncScore::new(&project.song, order),
+            timeline,
+            recording,
+            Some(duration),
+        )
+        .ok()?
+        .recording_at(target)
+    }
+
     pub(in crate::ui) fn seek_recording_from_score(&mut self, tick: Tick, now: Instant) -> bool {
         #[cfg(all(windows, feature = "webview2"))]
         let result = self.recording_score_seek(tick, now);

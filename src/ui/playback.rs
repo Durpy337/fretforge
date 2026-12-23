@@ -1,9 +1,10 @@
 //! Ownership and source selection for the one project transport shown across workspaces.
 use std::time::Instant;
 
-use eframe::egui::{self, Ui};
+#[cfg(test)]
+use eframe::egui;
 
-use super::{FretForge, PlaybackSource, video};
+use super::{FretForge, PlaybackSource};
 
 impl FretForge {
     pub(super) fn switch_playback(&mut self, source: PlaybackSource) {
@@ -37,91 +38,12 @@ impl FretForge {
         self.session_audio_pending = false;
     }
 
-    fn request_selected_video(&mut self) {
+    pub(super) fn request_selected_video(&mut self) {
         if let Some(doc) = &self.session.document
             && let Some(id) = self.session.video.select_available(&doc.project.recordings)
         {
             self.switch_playback(PlaybackSource::YouTube);
             self.session.video.request(id);
-        }
-    }
-
-    pub(super) fn shared_controls(&mut self, ui: &mut Ui) {
-        let has_video = self.project().is_some_and(|project| {
-            project
-                .recordings
-                .iter()
-                .any(|r| video::video_id(r).is_some())
-        });
-        let mut selected = self.session.source;
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_label("Playback source")
-                .selected_text(selected.label())
-                .show_ui(ui, |ui| {
-                    for source in [
-                        PlaybackSource::Synthesized,
-                        PlaybackSource::Silent,
-                        PlaybackSource::YouTube,
-                    ] {
-                        if (source != PlaybackSource::YouTube || has_video)
-                            && ui
-                                .selectable_value(&mut selected, source, source.label())
-                                .clicked()
-                        {
-                            ui.close();
-                        }
-                    }
-                });
-            if selected == self.session.source && selected == PlaybackSource::YouTube {
-                if self.reference.active() {
-                    if ui.button("Return to recording").clicked() {
-                        self.return_from_reference();
-                    }
-                } else if self.session.video.is_hidden() {
-                    if ui.button("Show player").clicked() {
-                        self.session.video.show_player();
-                    }
-                } else if !self.session.video.wants_video() {
-                    let parked = self.session.video.has_parked_recording();
-                    let label = if parked {
-                        "Restore player"
-                    } else {
-                        "Load YouTube player"
-                    };
-                    if ui
-                        .button(label)
-                        .on_hover_text(if parked {
-                            "Reconnect to YouTube and restore the saved cue paused."
-                        } else {
-                            "Connect to YouTube and load the selected recording."
-                        })
-                        .clicked()
-                    {
-                        self.request_selected_video();
-                    }
-                    if parked {
-                        ui.weak("Recording parked when switching projects");
-                    }
-                }
-            }
-        });
-        if selected != self.session.source {
-            if selected == PlaybackSource::YouTube {
-                self.request_selected_video();
-            } else {
-                self.switch_playback(selected);
-            }
-        }
-        if self.session.source == PlaybackSource::YouTube {
-            if self.reference.active() {
-                ui.small(self.reference.status_label(std::time::Instant::now()));
-            } else {
-                #[cfg(all(windows, feature = "webview2"))]
-                self.session.video.transport_ui(ui);
-                self.session.video.status_ui(ui);
-            }
-        } else {
-            self.score_controls(ui);
         }
     }
 }

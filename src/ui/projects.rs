@@ -24,17 +24,12 @@ pub(super) enum Action {
     SaveAs,
     ExportMidi,
     Close,
+    CloseOthers,
+    CloseAll,
+    Exit,
 }
 
 impl Action {
-    pub const TOOLBAR: [Self; 6] = [
-        Self::New,
-        Self::Import,
-        Self::Open,
-        Self::Save,
-        Self::SaveAs,
-        Self::ExportMidi,
-    ];
     const SHORTCUTS: [Self; 5] = [Self::SaveAs, Self::Save, Self::New, Self::Open, Self::Close];
 
     pub fn label(self) -> &'static str {
@@ -47,6 +42,9 @@ impl Action {
             Self::SaveAs => "Save As",
             Self::ExportMidi => "Export MIDI",
             Self::Close => "Close Project",
+            Self::CloseOthers => "Close Other Projects",
+            Self::CloseAll => "Close All Projects",
+            Self::Exit => "Exit FretForge",
         }
     }
 
@@ -60,16 +58,24 @@ impl Action {
             Self::SaveAs => "Save a copy and switch to its location (Ctrl+Shift+S).",
             Self::ExportMidi => "Export the score's performance to a new .mid file.",
             Self::Close => "Close the current project (Ctrl+W).",
+            Self::CloseOthers => "Close all other projects after checking unsaved changes.",
+            Self::CloseAll => "Close all projects after checking unsaved changes.",
+            Self::Exit => "Exit after checking unsaved changes.",
         }
     }
 
-    fn shortcut(self) -> Option<KeyboardShortcut> {
+    pub(super) fn shortcut(self) -> Option<KeyboardShortcut> {
         let key = match self {
             Self::New => Key::N,
             Self::Open => Key::O,
             Self::Save | Self::SaveAs => Key::S,
             Self::Close => Key::W,
-            Self::Import | Self::FindSongs | Self::ExportMidi => return None,
+            Self::Import
+            | Self::FindSongs
+            | Self::ExportMidi
+            | Self::CloseOthers
+            | Self::CloseAll
+            | Self::Exit => return None,
         };
         let modifiers = if matches!(self, Self::SaveAs) {
             Modifiers::CTRL | Modifiers::SHIFT
@@ -252,7 +258,11 @@ impl FretForge {
         let editing = context
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(context, id).is_some());
-        if editing || !self.project_commands_available() || !context.input(|input| input.focused) {
+        if editing
+            || self.header.owns_keys()
+            || !self.project_commands_available()
+            || !context.input(|input| input.focused)
+        {
             return None;
         }
         let target = context.input_mut(|input| {
@@ -419,6 +429,13 @@ impl FretForge {
                     self.request_close_session(id, context);
                 }
             }
+            Action::CloseOthers => {
+                if let Some(id) = self.session.id {
+                    self.request_close_others(id, context);
+                }
+            }
+            Action::CloseAll => self.request_close_tabs(self.tab_order().to_vec(), context),
+            Action::Exit => self.request_transition(Transition::CloseWindow, context),
             Action::Import => {
                 self.catalog_search.close();
                 self.import_dialog
@@ -539,6 +556,16 @@ impl FretForge {
 
     pub(super) fn request_close_session(&mut self, id: SessionId, context: &Context) {
         self.request_close_tabs(vec![id], context);
+    }
+
+    pub(super) fn request_close_others(&mut self, id: SessionId, context: &Context) {
+        let ids = self
+            .tab_order()
+            .iter()
+            .copied()
+            .filter(|&other| other != id)
+            .collect();
+        self.request_close_tabs(ids, context);
     }
 
     pub(super) fn request_close_tabs(&mut self, ids: Vec<SessionId>, context: &Context) {
@@ -757,7 +784,7 @@ impl FretForge {
         }
         let response = modal.show(context, |ui| {
             ui.set_width(355.0);
-            ui.heading("Unsaved changes");
+            ui.label(super::design::Type::Dialog.text("Unsaved changes"));
             ui.label("Save changes before closing this project?");
             if let Some(name) = id.and_then(|id| self.tab_display_name(id)) {
                 ui.add(egui::Label::new(egui::RichText::new(&name).strong()).truncate())
@@ -781,9 +808,10 @@ impl FretForge {
                 ui.label(&self.notice);
             }
             ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
+                use super::design::{Action, action};
+                if action(ui, "Save", Action::Primary).clicked() {
                     Decision::Save
-                } else if ui.button("Discard changes").clicked() {
+                } else if action(ui, "Discard changes", Action::Destructive).clicked() {
                     Decision::Discard
                 } else if ui.button("Cancel").clicked() {
                     Decision::Cancel

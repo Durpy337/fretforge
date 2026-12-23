@@ -119,6 +119,7 @@ pub(super) struct View {
     pub volume: u8,
     pub muted: bool,
     pub pending: bool,
+    pub seek_target: Option<u64>,
     pub warning: Option<&'static str>,
 }
 
@@ -171,6 +172,7 @@ impl State {
                 volume: 100,
                 muted: false,
                 pending: false,
+                seek_target: None,
                 warning: None,
             },
         }
@@ -184,7 +186,16 @@ impl State {
         {
             self.clear_pending(Some("YouTube did not confirm the last command."));
         }
-        self.view.clone()
+        let mut view = self.view.clone();
+        view.seek_target = self
+            .pending
+            .as_ref()
+            .and_then(|pending| match pending.command {
+                Command::Seek(ms) => Some(ms),
+                Command::Stop => Some(0),
+                _ => None,
+            });
+        view
     }
 
     fn clear_pending(&mut self, warning: Option<&'static str>) {

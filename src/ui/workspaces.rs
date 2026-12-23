@@ -1,11 +1,11 @@
-use eframe::egui::{Frame, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 use fretforge::music::Track;
 
 use super::{
     Action, FretForge,
-    preferences::{Theme, Workspace},
+    design::{self, Type, card},
+    preferences::Workspace,
     projects::recent_label,
-    theme,
 };
 
 impl FretForge {
@@ -81,7 +81,7 @@ impl FretForge {
 
     fn home(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            ui.label(RichText::new("Start a song").size(26.0).strong());
+            ui.label(Type::Section.text("Start a song"));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for action in [Action::New, Action::Import, Action::FindSongs, Action::Open] {
@@ -177,31 +177,49 @@ impl FretForge {
     }
 
     fn action_button(&mut self, ui: &mut Ui, action: Action) {
-        let label = RichText::new(action.label());
-        let label = if matches!(action, Action::New) {
-            label.color(theme::accent(self.preferences.theme)).strong()
+        let kind = if matches!(action, Action::New) {
+            design::Action::Primary
         } else {
-            label
+            design::Action::Secondary
         };
-        if ui.button(label).on_hover_text(action.tooltip()).clicked() {
+        let response = design::action(ui, action.label(), kind);
+        design::tooltips::show(&response, action.tooltip());
+        if response.clicked() {
             self.command = Some(action);
         }
     }
 
     fn settings(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            ui.strong("Appearance");
-            let previous = self.preferences.theme;
+            ui.label(Type::Section.text("Appearance"));
+            let previous = (self.preferences.theme, self.preferences.reduced_motion);
             ui.horizontal(|ui| {
                 ui.label("Theme");
-                ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Dark");
-                ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Light");
+                design::dark_light(ui, &mut self.preferences.theme);
             });
-            if self.preferences.theme != previous {
-                theme::apply(ui.ctx(), self.preferences.theme);
+            design::switch(
+                ui,
+                &mut self.preferences.reduced_motion,
+                "Reduced motion",
+                "Show tooltips without fades and reduce visual transitions.",
+            );
+            if previous != (self.preferences.theme, self.preferences.reduced_motion) {
+                design::apply(
+                    ui.ctx(),
+                    self.preferences.theme,
+                    self.preferences.reduced_motion,
+                );
             }
-            ui.checkbox(&mut self.preferences.sidebar_collapsed, "Collapse sidebar")
-                .on_hover_text("Show workspace icons only.");
+            #[cfg(debug_assertions)]
+            if ui.button("Open Design System Showcase").clicked() {
+                self.design_showcase.open = true;
+            }
+            design::checkbox(
+                ui,
+                &mut self.preferences.sidebar_collapsed,
+                "Collapse sidebar",
+            )
+            .on_hover_text("Show workspace icons only.");
         });
         #[cfg(all(windows, feature = "webview2"))]
         card(ui, |ui| self.session.video.diagnostic_settings(ui));
@@ -226,18 +244,4 @@ fn track_summary(ui: &mut Ui, track: &Track) {
     } else {
         ui.label(&track.instrument.name);
     }
-}
-
-fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    let visuals = ui.visuals();
-    Frame::new()
-        .fill(visuals.window_fill())
-        .stroke(visuals.widgets.noninteractive.bg_stroke)
-        .corner_radius(12)
-        .inner_margin(20)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            content(ui);
-        });
-    ui.add_space(6.0);
 }

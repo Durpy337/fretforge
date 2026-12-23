@@ -2,6 +2,21 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.2-C — Bottom playback transport and application menu sizing
+
+- Moved shared playback into one fixed bottom row with source, repeat-aware navigation, an interactive timeline, loop indicators, speed, volume and status.
+- Sized the FretForge menu from its anchor to the current viewport edge. It opens at the top of its command list and scrolls when the available height requires it.
+
+### Milestone 008-D.2-B — Application header and navigation sidebar
+
+- Replaced the temporary File button with a grouped FretForge application menu. Added header access to song search, theme switching, and offline Help alongside the responsive project tab strip.
+- Added the collapsed navigation rail, persistent expanded mode, keyboard focus and reduced-motion support. Rounded vector joins remove the guitar headstock artifact.
+
+### Milestone 008-D.2-A — Visual design system
+
+- Added reusable dark and light palettes, bundled Inter and fallback fonts, Lucide-style vector icons, typography, spacing, controls and fast tooltips.
+- Adopted the foundation in the existing desktop shell, project tabs, Settings, menus, dialogs and score colors. Added a local reduced-motion preference and a debug component showcase.
+
 ### Milestone 008-D.1-C — Project state and tab refinements
 
 - Distinguished authored mixer and instrument routing changes from local Practice settings. No-op track edits stay clean, and reverting them to the saved settings clears the track edit.

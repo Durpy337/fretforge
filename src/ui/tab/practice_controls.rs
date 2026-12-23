@@ -112,172 +112,7 @@ impl Personal {
     }
 }
 
-pub(in crate::ui) fn controls(
-    ui: &mut Ui,
-    playback: &mut Audition,
-    master: &mut u8,
-    now: Instant,
-) -> bool {
-    playback.update(now);
-    let (seconds, end) = playback.progress(now);
-    if end <= 0.0 {
-        return false;
-    }
-    let mut reveal = false;
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .button(if playback.state() == State::Playing {
-                "Pause"
-            } else {
-                "Play"
-            })
-            .on_hover_text("Play or pause (Space)")
-            .clicked()
-        {
-            play_pause(playback, now);
-        }
-        if ui.button("Stop").clicked() {
-            playback.stop();
-            reveal = true;
-        }
-        for (label, direction) in [("Previous measure", -1), ("Next measure", 1)] {
-            if ui.button(label).clicked() {
-                playback.measure_step(direction, now);
-                reveal = true;
-            }
-        }
-        for (label, delta) in [("−5 s", -5.0), ("+5 s", 5.0)] {
-            if ui.button(label).clicked() {
-                playback.seek_seconds(seconds + delta * playback.speed(), now);
-                reveal = true;
-            }
-        }
-        let mut speed = playback.speed() * 100.0;
-        ui.menu_button(format!("{speed:.0}%"), |ui| {
-            ui.label("Playback speed");
-            for percent in [25, 50, 75, 100, 125, 150, 200] {
-                if ui.button(format!("{percent}%")).clicked() {
-                    playback.set_speed(f64::from(percent) / 100.0, now);
-                    ui.close();
-                }
-            }
-            if ui
-                .add(
-                    egui::DragValue::new(&mut speed)
-                        .range(25.0..=200.0)
-                        .suffix("%"),
-                )
-                .changed()
-            {
-                playback.set_speed(speed / 100.0, now);
-            }
-        })
-        .response
-        .on_hover_text("Playback speed and presets");
-        if ui
-            .selectable_label(playback.enabled, "Loop")
-            .on_hover_text("Toggle A–B loop (L)")
-            .clicked()
-        {
-            playback.toggle_loop(now);
-            reveal = true;
-        }
-        ui.add_enabled_ui(playback.synthesized(), |ui| {
-            if ui
-                .toggle_value(&mut playback.options.metronome, "Metronome")
-                .changed()
-            {
-                playback.apply_options();
-            }
-            if ui
-                .selectable_label(playback.options.count_length() != 0, "Count-in")
-                .clicked()
-            {
-                toggle_count(playback);
-            }
-        });
-        if ui
-            .add(
-                egui::DragValue::new(master)
-                    .range(0..=100)
-                    .prefix("Volume ")
-                    .suffix("%"),
-            )
-            .changed()
-        {
-            playback.set_master(*master);
-        }
-        ui.label(if playback.synthesized() {
-            "Synthesized"
-        } else {
-            "Silent preview"
-        });
-    });
-    ui.horizontal_wrapped(|ui| {
-        let mut seek = seconds;
-        let label = ui.label("Progress");
-        // Keep the timeline on the expanded, unscaled musical axis even when training alters speed.
-        if ui
-            .add(egui::Slider::new(&mut seek, 0.0..=end).show_value(false))
-            .labelled_by(label.id)
-            .on_hover_text("Seek in expanded playback order, including repeats")
-            .changed()
-        {
-            playback.seek_seconds(seek, now);
-            reveal = true;
-        }
-        let speed = playback.speed();
-        let duration_hint = if playback.repeat_error().is_some() || playback.unresolved_navigation() {
-            "Duration at the current speed omits unresolved navigation. Loop rests and count-in are excluded."
-        } else {
-            "Score duration at the current speed. Loop rests and count-in are excluded."
-        };
-        ui.label(format!(
-            "{} / {}",
-            time_label(seconds / speed),
-            time_label(playback.effective_duration())
-        )).on_hover_text(duration_hint);
-        if let Some(p) = playback.position(now) {
-            ui.menu_button(format!(
-                "Measure {} · Beat {} · {:.1} BPM",
-                p.measure + 1,
-                p.beat + 1,
-                f64::from(p.milli_bpm) / 1000.0 * speed
-            ), |ui| {
-                let mut measure = p.measure + 1;
-                let count = playback.timeline().starts().len().saturating_sub(1);
-                let label = ui.label("Go to written measure");
-                if ui.add(egui::DragValue::new(&mut measure).range(1..=count)).labelled_by(label.id).changed()
-                    && let Some(&tick) = playback.timeline().starts().get(measure - 1)
-                {
-                    playback.seek(tick, now);
-                    reveal = true;
-                }
-            }).response.on_hover_text("Show the current measure, beat, and effective tempo. Open to seek by measure number.");
-        }
-        if let Some(pulses) = playback.countdown {
-            ui.strong(if pulses == 0 {
-                "Loop rest".into()
-            } else {
-                format!("Count-in · {pulses}")
-            });
-        }
-        if playback.training {
-            ui.strong(format!(
-                "Training · stage {}",
-                playback.training_progress[0]
-            ));
-        }
-    });
-    reveal
-}
-
-fn time_label(seconds: f64) -> String {
-    let seconds = seconds.floor() as u64;
-    format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
-fn play_pause(playback: &mut Audition, now: Instant) {
+pub(in crate::ui) fn play_pause(playback: &mut Audition, now: Instant) {
     if playback.state() == State::Playing {
         playback.pause(now);
     } else {
@@ -285,7 +120,7 @@ fn play_pause(playback: &mut Audition, now: Instant) {
     }
 }
 
-fn toggle_count(playback: &mut Audition) {
+pub(in crate::ui) fn toggle_count(playback: &mut Audition) {
     playback.options.toggle_count();
     playback.apply_options();
 }
@@ -321,7 +156,9 @@ const PRACTICE_SHORTCUTS: &[(Key, Modifiers, PracticeAction)] = &[
 
 impl FretForge {
     pub(in crate::ui) fn practice_shortcuts(&mut self, ctx: &egui::Context) {
-        let modal = self.pending.is_some()
+        let modal = self.header.owns_keys()
+            || egui::Popup::is_any_open(ctx)
+            || self.pending.is_some()
             || self.new_song.is_some()
             || self.pending_midi_export.is_some()
             || self.import_dialog.is_open()
@@ -436,13 +273,7 @@ impl FretForge {
     }
 
     pub(in crate::ui) fn show_transport(&self) -> bool {
-        use crate::ui::preferences::Workspace::*;
         self.session.document.is_some()
-            && (self.session.source == crate::ui::PlaybackSource::YouTube
-                || matches!(
-                    self.preferences.workspace,
-                    Practice | Arrange | Composer | Mixer | SyncEditor
-                ))
     }
 
     pub(in crate::ui) fn capture_practice(&mut self) {

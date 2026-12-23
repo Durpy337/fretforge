@@ -189,7 +189,7 @@ impl Viewport {
                 )
                 .size()
         });
-        let options = Options {
+        let mut options = Options {
             width: if display.mode == Mode::Wrapped {
                 (ui.available_width() - 18.0).floor().max(120.0)
             } else {
@@ -205,6 +205,20 @@ impl Viewport {
             font_measurement,
             pixels_per_point: ui.ctx().pixels_per_point(),
         };
+        // Keep the current wrap while the rail slides. The viewport still clips and hit
+        // tests the painted score. The settled width rebuilds the wrap once.
+        if display.mode == Mode::Wrapped
+            && crate::ui::navigation::width_changing(ui.ctx())
+            && let Some(layout) = &self.cache.layout
+        {
+            let cached = Options {
+                width: layout.options.width,
+                ..options
+            };
+            if cached == layout.options {
+                options = cached;
+            }
+        }
         let previous = self
             .cache
             .layout
@@ -449,11 +463,7 @@ impl Viewport {
                     loop_range: drag_tick
                         .map(|(a, b)| (a.min(b), a.max(b)))
                         .or(self.loop_range),
-                    cursor: Color32::from_rgb(
-                        display.cursor[0],
-                        display.cursor[1],
-                        display.cursor[2],
-                    ),
+                    cursor: display.cursor_color(ui),
                     thickness: display.thickness,
                     highlight_measure: display.highlight_measure,
                     high_contrast: display.high_contrast,
@@ -467,10 +477,11 @@ impl Viewport {
                 (top.y < bottom.y && clip.x_range().contains(top.x)).then_some([top, bottom])
             });
             if let Some(line) = recording_line {
+                let palette = crate::ui::design::Palette::of(ui);
                 ui.painter()
-                    .line_segment(line, egui::Stroke::new(3.0_f32, Color32::from_gray(32)));
+                    .line_segment(line, egui::Stroke::new(3.0_f32, palette.canvas));
                 ui.painter()
-                    .line_segment(line, egui::Stroke::new(1.2_f32, Color32::WHITE));
+                    .line_segment(line, egui::Stroke::new(1.2_f32, palette.recording));
             }
             #[cfg(all(windows, feature = "webview2"))]
             {

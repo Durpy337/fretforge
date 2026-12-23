@@ -479,12 +479,11 @@ impl Search {
             let label = ui.label("Song or artist");
             let edit = ui
                 .add(
-                    TextEdit::singleline(&mut self.pattern)
+                    super::design::search(&mut self.pattern, "Search song titles or artists")
                         .id(egui::Id::new("catalog_query"))
                         .return_key(None)
                         .char_limit(250)
-                        .desired_width((ui.available_width() - 158.0).clamp(120.0, 490.0))
-                        .hint_text("Search song titles or artists"),
+                        .desired_width((ui.available_width() - 158.0).clamp(120.0, 490.0)),
                 )
                 .labelled_by(label.id);
             if std::mem::take(&mut self.focus_query) {

@@ -49,6 +49,19 @@ pub(super) struct Display {
     high_contrast: bool,
 }
 
+impl Display {
+    const THEME_CURSOR: [u8; 3] = [56, 184, 113];
+    const SYNC_CURSOR: [u8; 3] = [75, 141, 209];
+
+    fn cursor_color(&self, ui: &Ui) -> Color32 {
+        let palette = super::design::Palette::of(ui);
+        match self.cursor {
+            Self::THEME_CURSOR => palette.playback,
+            [r, g, b] => Color32::from_rgb(r, g, b),
+        }
+    }
+}
+
 impl Default for Display {
     fn default() -> Self {
         Self {
@@ -59,7 +72,7 @@ impl Default for Display {
             rhythm: true,
             readable_midi: true,
             changes_only: false,
-            cursor: [56, 184, 113],
+            cursor: Self::THEME_CURSOR,
             thickness: 2.4,
             highlight_measure: true,
             auto_follow: true,
@@ -566,9 +579,6 @@ impl FretForge {
         if playing {
             ui.ctx().request_repaint();
         }
-        if viewer.guide {
-            viewer.show_guide(ui);
-        }
         if let Some((conversion, track_id, guitar_sound)) = derived {
             match conversion.derive(&document.project) {
                 Ok(mut project) => {
@@ -655,7 +665,14 @@ fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport, mid
         }
         ui.horizontal(|ui| {
             ui.label("Cursor color");
-            ui.color_edit_button_srgb(&mut display.cursor);
+            let color = display.cursor_color(ui);
+            let mut rgb = [color.r(), color.g(), color.b()];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                display.cursor = rgb;
+            }
+            if ui.button("Use theme color").clicked() {
+                display.cursor = Display::THEME_CURSOR;
+            }
         });
         ui.add(egui::Slider::new(&mut display.thickness, 1.0..=6.0).text("Cursor thickness"));
     });
@@ -670,20 +687,12 @@ fn finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
 }
 
 impl FretForge {
-    pub(super) fn score_controls(&mut self, ui: &mut Ui) {
-        let now = Instant::now();
-        if practice_controls::controls(
-            ui,
-            &mut self.session.playback,
-            &mut self.preferences.audio.master,
-            now,
-        ) {
-            self.session
-                .practice
-                .viewport
-                .resume_on_navigation(self.preferences.tablature.auto_follow, true);
-            self.session.practice.viewport.selected = None;
-        }
+    pub(super) fn reveal_transport_seek(&mut self) {
+        self.session
+            .practice
+            .viewport
+            .resume_on_navigation(self.preferences.tablature.auto_follow, true);
+        self.session.practice.viewport.selected = None;
     }
 }
 
@@ -709,10 +718,16 @@ impl Practice {
                 .resume_on_navigation(display.auto_follow, following);
         }
     }
-    fn show_guide(&mut self, ui: &Ui) {
+    pub(super) fn open_guide(&mut self) {
+        self.guide = true;
+    }
+    pub(super) fn guide_window(&mut self, ctx: &egui::Context, session: Option<super::SessionId>) {
+        if !self.guide {
+            return;
+        }
         let mut open = true;
-        egui::Window::new("Tablature Notation Guide").id(ui.make_persistent_id("notation_guide")).open(&mut open)
-            .default_width(500.0).default_height(460.0).show(ui.ctx(), |ui| {
+        egui::Window::new("Tablature Notation Guide").id(egui::Id::new(("notation_guide", session))).open(&mut open)
+            .default_width(500.0).default_height(460.0).show(ctx, |ui| {
                 let label = ui.label("Find a technique");
                 ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("e.g. bend or palm mute")).labelled_by(label.id);
                 ui.label("Numbers show frets. 0 is an open string. A ? with a pitch means no usable fingering. Arrows at a system edge continue a marking.");

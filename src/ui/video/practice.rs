@@ -61,6 +61,11 @@ impl Panel {
         self.run.is_some()
     }
 
+    pub(in crate::ui) fn transport_range(&self) -> Option<(u64, u64, bool)> {
+        let range = self.media.as_ref()?.as_ref().ok()?;
+        Some((range.a, range.b, self.active()))
+    }
+
     pub fn set_bounds(&mut self, order: &PlaybackMap, bounds: (Option<Tick>, Option<Tick>)) {
         if self.settings.bounds != bounds {
             self.clear_run();

@@ -179,15 +179,13 @@ pub(super) struct Panel {
     #[cfg(all(windows, feature = "webview2"))]
     restart_wait: Option<Instant>,
     bounds: Option<Bounds>,
+    previous_bounds: Option<Bounds>,
     dock_drawn: bool,
     positions: HashMap<String, (u64, u16)>,
     parked_recording: Option<Uuid>,
     #[cfg(all(windows, feature = "webview2"))]
     levels: HashMap<String, (u8, bool)>,
-    #[cfg(all(windows, feature = "webview2"))]
-    scrub: Option<u64>,
-    #[cfg(all(windows, feature = "webview2"))]
-    volume_edit: Option<u8>,
+    pub(super) volume_edit: Option<u8>,
     error: Option<&'static str>,
     missing_runtime: bool,
 }
@@ -276,7 +274,6 @@ impl Panel {
         self.requested = None;
         #[cfg(all(windows, feature = "webview2"))]
         {
-            self.scrub = None;
             self.volume_edit = None;
             self.restart_wait = None;
             self.restore_position = None;
@@ -330,7 +327,7 @@ impl Panel {
     }
 
     pub(super) fn begin_frame(&mut self) {
-        self.bounds = None;
+        self.previous_bounds = self.bounds.take();
         self.dock_drawn = false;
         #[cfg(all(windows, feature = "webview2"))]
         if let Some(player) = &self.player {
@@ -427,6 +424,23 @@ impl Panel {
 
     pub(super) fn wants_video(&self) -> bool {
         self.player.is_some() || self.requested.is_some()
+    }
+
+    pub(super) fn overlapping_dock_top(&self, ctx: &Context, rect: Rect) -> Option<f32> {
+        let scale = ctx.pixels_per_point();
+        let candidate = Bounds::from_points(rect, scale);
+        if self.is_hidden() || !self.wants_video() {
+            return None;
+        }
+        self.bounds
+            .or(self.previous_bounds)
+            .filter(|video| {
+                candidate.left < video.right
+                    && candidate.right > video.left
+                    && candidate.top < video.bottom
+                    && candidate.bottom > video.top
+            })
+            .map(|bounds| bounds.top as f32 / scale)
     }
 
     pub(super) fn update_host(&mut self, ctx: &Context, frame: &eframe::Frame, allowed: bool) {
@@ -754,6 +768,10 @@ impl Panel {
         if self.missing_runtime {
             ui.hyperlink_to("Get the WebView2 Runtime", RUNTIME_HELP);
         }
+    }
+
+    pub(super) fn transport_error(&self) -> Option<&'static str> {
+        self.error
     }
 }
 

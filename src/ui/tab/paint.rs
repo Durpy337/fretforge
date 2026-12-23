@@ -37,6 +37,7 @@ struct Palette {
     ink: Color32,
     secondary: Color32,
     accent: Color32,
+    sync: Color32,
     warning: Color32,
     measure: Color32,
     beat: Color32,
@@ -44,48 +45,25 @@ struct Palette {
 
 impl Palette {
     fn new(ui: &Ui, overlay: &Overlay) -> Self {
-        let dark = ui.visuals().dark_mode;
-        let background = if dark {
-            Color32::from_rgb(30, 35, 38)
-        } else {
-            Color32::from_rgb(250, 252, 250)
-        };
-        let ink = if dark {
-            Color32::from_rgb(239, 244, 241)
-        } else {
-            Color32::from_rgb(28, 39, 33)
-        };
-        let staff = if overlay.high_contrast {
-            ink
-        } else if dark {
-            Color32::from_gray(120)
-        } else {
-            Color32::from_gray(137)
-        };
-        let accent = if dark {
-            Color32::from_rgb(130, 226, 176)
-        } else {
-            Color32::from_rgb(21, 105, 65)
-        };
+        let p = crate::ui::design::Palette::of(ui);
         Self {
-            background,
-            staff,
-            ink,
+            background: p.canvas,
+            staff: if overlay.high_contrast {
+                p.text
+            } else {
+                p.staff
+            },
+            ink: p.text,
             secondary: if overlay.high_contrast {
-                ink
-            } else if dark {
-                Color32::from_gray(186)
+                p.text
             } else {
-                Color32::from_gray(75)
+                p.secondary
             },
-            accent,
-            warning: if dark {
-                Color32::from_rgb(251, 198, 110)
-            } else {
-                Color32::from_rgb(131, 70, 14)
-            },
-            measure: background.lerp_to_gamma(accent, if dark { 0.10 } else { 0.09 }),
-            beat: background.lerp_to_gamma(accent, if dark { 0.21 } else { 0.18 }),
+            accent: p.accent,
+            sync: p.sync,
+            warning: p.warning,
+            measure: p.measure,
+            beat: p.playback_tint,
         }
     }
 }
@@ -149,11 +127,7 @@ impl Scene<'_> {
                                 geom.x_at(tick as f64, spec.start, spec.end, 6.0 * m.unit)
                             }
                         };
-                        let color = if ui.visuals().dark_mode {
-                            Color32::from_rgb(241, 177, 72)
-                        } else {
-                            Color32::from_rgb(146, 84, 14)
-                        };
+                        let color = crate::ui::design::Palette::of(ui).marker;
                         painter.line_segment(
                             [
                                 self.at(x(start), staff_bottom + 8.0 * m.unit),
@@ -264,11 +238,7 @@ impl Scene<'_> {
                     let x = geom.x_at(tick as f64, start, end, 6.0 * m.unit);
                     if x >= left && x <= right {
                         let p = self.at(x, staff_top - 3.0 * m.unit);
-                        let amber = if ui.visuals().dark_mode {
-                            Color32::from_rgb(245, 188, 91)
-                        } else {
-                            Color32::from_rgb(139, 78, 12)
-                        };
+                        let amber = crate::ui::design::Palette::of(ui).marker;
                         painter.add(Shape::convex_polygon(
                             vec![
                                 p,
@@ -316,7 +286,7 @@ impl Scene<'_> {
                     0.0
                 };
             if p.x >= left && p.x <= self.bounds.right() {
-                let amber = ui.visuals().warn_fg_color;
+                let selection = palette.sync;
                 let head = self.at(p.x, p.y - 23.0 * m.unit);
                 painter.add(Shape::convex_polygon(
                     [
@@ -328,7 +298,7 @@ impl Scene<'_> {
                     .into_iter()
                     .map(|delta| head + delta * m.unit)
                     .collect(),
-                    amber,
+                    selection,
                     Stroke::NONE,
                 ));
             }

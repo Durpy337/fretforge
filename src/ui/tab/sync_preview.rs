@@ -30,7 +30,7 @@ impl Default for SyncPreview {
             track: 0,
             display: Display {
                 zoom: 0.8,
-                cursor: [75, 141, 209],
+                cursor: Display::SYNC_CURSOR,
                 ..Display::default()
             },
             viewport: Viewport::default(),
@@ -75,7 +75,9 @@ impl SyncPreview {
         selected: Option<(usize, Tick)>,
         generation: u64,
     ) -> Option<PreviewAction> {
-        ui.small("Click to select · Alt + click to seek · Drag the white playhead to scrub. Amber flags show saved markers.");
+        ui.small("Click to select · Alt + click to seek · Drag the recording playhead to scrub. Amber flags show saved markers.");
+        let blue = crate::ui::design::Palette::of(ui).sync;
+        self.display.cursor = [blue.r(), blue.g(), blue.b()];
         self.track = self.track.min(score.song.tracks.len().saturating_sub(1));
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_label("Preview track")

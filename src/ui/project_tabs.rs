@@ -1,11 +1,12 @@
 //! One egui tab per runtime project. Dragging changes only the roster order.
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, PointerButton, Rect, RichText, Sense, Stroke, TextStyle,
-    TextWrapMode, Ui, WidgetInfo, WidgetText, WidgetType, pos2, vec2,
+    self, Align, PointerButton, Rect, RichText, Sense, Stroke, TextStyle, TextWrapMode, Ui,
+    WidgetInfo, WidgetText, WidgetType, pos2, vec2,
 };
 
 use super::{
     FretForge,
+    design::{self, Icon, Palette, Type, spacing},
     preferences::Theme,
     projects::{Action, Document},
     sessions::SessionId,
@@ -34,37 +35,20 @@ enum TabCommand {
 }
 
 impl FretForge {
-    pub(super) fn project_header(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+    pub(super) fn tab_strip(&mut self, ui: &mut Ui, frame: &eframe::Frame, height: f32) {
         let mut tabs = std::mem::take(&mut self.project_tabs);
-        let mut command = None;
         let available = self.project_commands_available();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new("FretForge").strong().size(20.0));
-            ui.add_enabled_ui(available, |ui| {
-                ui.menu_button("File", |ui| {
-                    for action in Action::TOOLBAR {
-                        if ui
-                            .button(action.label())
-                            .on_hover_text(action.tooltip())
-                            .clicked()
-                        {
-                            self.command = Some(action);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-            ui.separator();
-            ui.add_enabled_ui(available, |ui| {
-                command = tabs.show(
+        let command = ui
+            .add_enabled_ui(available, |ui| {
+                tabs.show(
                     ui,
                     self.open_sessions(),
                     self.session.id,
                     self.preferences.theme,
-                );
-            });
-        });
+                    height,
+                )
+            })
+            .inner;
         self.project_tabs = tabs;
         if let Some(command) = command {
             self.run_tab_command(command, ui.ctx(), frame);
@@ -79,15 +63,7 @@ impl FretForge {
                 self.activate_session(id);
             }
             TabCommand::Close(id) => self.request_close_session(id, ctx),
-            TabCommand::CloseOthers(id) => {
-                let ids = self
-                    .tab_order()
-                    .iter()
-                    .copied()
-                    .filter(|&other| other != id)
-                    .collect();
-                self.request_close_tabs(ids, ctx);
-            }
+            TabCommand::CloseOthers(id) => self.request_close_others(id, ctx),
             TabCommand::CloseRight(id) => {
                 let ids = self
                     .tab_order()
@@ -134,10 +110,9 @@ impl FretForge {
     }
 }
 
-const TAB_HEIGHT: f32 = 34.0;
 const GAP: f32 = 3.0;
 const ADD_WIDTH: f32 = 30.0;
-const LIST_WIDTH: f32 = 86.0;
+const LIST_WIDTH: f32 = 34.0;
 
 fn tab_width(title: &str) -> f32 {
     (80.0 + title.chars().take(24).count() as f32 * 8.0).clamp(138.0, 228.0)
@@ -158,6 +133,7 @@ impl Tabs {
         docs: impl Iterator<Item = (SessionId, &'a Document)>,
         active: Option<SessionId>,
         theme: Theme,
+        height: f32,
     ) -> Option<TabCommand> {
         let docs: Vec<_> = docs.collect();
         let names = tab_names(&docs);
@@ -184,7 +160,9 @@ impl Tabs {
             ui.ctx().stop_dragging();
         }
         let mut command = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_centered(|ui| {
+            ui.set_height(height);
+            ui.spacing_mut().item_spacing.x = 6.0;
             if !docs.is_empty() {
                 egui::ScrollArea::horizontal()
                     .id_salt("project_tab_scroll")
@@ -208,7 +186,7 @@ impl Tabs {
                                     ui,
                                     id,
                                     doc,
-                                    width,
+                                    vec2(width, height),
                                     active == Some(id),
                                     theme,
                                     (index, docs.len(), names[&id]),
@@ -247,7 +225,7 @@ impl Tabs {
                                             pos2(edge, strip.top() + 3.0),
                                             pos2(edge, strip.bottom() - 3.0),
                                         ],
-                                        Stroke::new(3.0_f32, tab_colors(theme).accent),
+                                        Stroke::new(3.0_f32, Palette::for_theme(theme).accent),
                                     );
                                     if released {
                                         command = Some(TabCommand::Move(id, boundary));
@@ -272,15 +250,28 @@ impl Tabs {
                         });
                     });
             }
-            let add = ui.add_sized([ADD_WIDTH, 28.0], egui::Button::new("+"));
-            add.widget_info(|| {
-                WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "New project tab")
-            });
-            if add.on_hover_text("New Song (Ctrl+T)").clicked() {
+            let paint = ui.painter().clone();
+            let add = design::chrome_button(
+                ui,
+                "New project tab",
+                vec2(ADD_WIDTH, 30.0),
+                None,
+                |r, ink| {
+                    Icon::Plus.paint(&paint, r.rect.center(), spacing::ICON, ink);
+                },
+            );
+            design::tooltips::show(&add, "New Song (Ctrl+T)");
+            if add.clicked() {
                 command = Some(TabCommand::New);
             }
             if overflow {
-                ui.menu_button(format!("Tabs · {}", docs.len()), |ui| {
+                let label = format!("Project tabs ({})", docs.len());
+                let list =
+                    design::chrome_button(ui, &label, vec2(LIST_WIDTH, 30.0), None, |r, ink| {
+                        Icon::More.paint(&paint, r.rect.center(), spacing::ICON, ink);
+                    });
+                design::tooltips::show(&list, label);
+                egui::Popup::menu(&list).show(|ui| {
                     egui::ScrollArea::vertical()
                         .max_height(360.0)
                         .show(ui, |ui| {
@@ -316,39 +307,6 @@ impl Tabs {
             }
         });
         command
-    }
-}
-
-struct TabColors {
-    accent: Color32,
-    active: Color32,
-    inactive: Color32,
-    hover: Color32,
-    title: Color32,
-    muted: Color32,
-    divider: Color32,
-}
-
-fn tab_colors(theme: Theme) -> TabColors {
-    match theme {
-        Theme::Dark => TabColors {
-            accent: Color32::from_rgb(186, 157, 255),
-            active: Color32::from_rgb(48, 43, 62),
-            inactive: Color32::from_rgb(30, 34, 37),
-            hover: Color32::from_rgb(57, 54, 68),
-            title: Color32::from_rgb(252, 248, 255),
-            muted: Color32::from_rgb(200, 200, 213),
-            divider: Color32::from_rgb(65, 68, 77),
-        },
-        Theme::Light => TabColors {
-            accent: Color32::from_rgb(106, 63, 187),
-            active: Color32::from_rgb(240, 232, 255),
-            inactive: Color32::from_rgb(233, 238, 235),
-            hover: Color32::from_rgb(230, 219, 246),
-            title: Color32::from_rgb(38, 24, 61),
-            muted: Color32::from_rgb(67, 70, 78),
-            divider: Color32::from_rgb(180, 184, 187),
-        },
     }
 }
 
@@ -446,13 +404,13 @@ fn show_tab(
     ui: &mut Ui,
     id: SessionId,
     doc: &Document,
-    width: f32,
+    size: egui::Vec2,
     active: bool,
     theme: Theme,
     position: (usize, usize, TabName<'_>),
 ) -> (Rect, egui::Response, Option<TabCommand>) {
     let (index, count, name) = position;
-    let (_, rect) = ui.allocate_space(vec2(width, TAB_HEIGHT));
+    let (_, rect) = ui.allocate_space(size);
     let close_rect = Rect::from_min_max(pos2(rect.right() - 30.0, rect.top()), rect.right_bottom());
     let body = Rect::from_min_max(rect.min, pos2(close_rect.left(), rect.bottom()));
     let response = ui.interact(
@@ -462,8 +420,12 @@ fn show_tab(
     );
     // A scrolled edge can expose the close glyph without any visible title.
     // Only render and register the action when there is enough identifying text.
-    let close = (ui.clip_rect().contains_rect(close_rect)
-        && ui.clip_rect().intersect(body).width() >= 48.0)
+    // At fractional DPI a fitted strip can round its trailing edge by half a point.
+    let clip = ui.clip_rect();
+    let close = (clip.left() <= close_rect.left()
+        && close_rect.right() <= clip.right() + 0.5
+        && clip.intersects(close_rect)
+        && clip.intersect(body).width() >= 48.0)
         .then(|| {
             ui.interact(
                 close_rect,
@@ -479,6 +441,7 @@ fn show_tab(
             accessible_title(doc, index, name),
         )
     });
+    design::consume_keyboard_activation(&response);
     if let Some(close) = &close {
         close.widget_info(|| {
             WidgetInfo::labeled(
@@ -487,51 +450,29 @@ fn show_tab(
                 format!("Close tab {}: {}", index + 1, name.full()),
             )
         });
+        design::consume_keyboard_activation(close);
     }
-    let colors = tab_colors(theme);
+    let palette = Palette::for_theme(theme);
     if ui.is_rect_visible(rect) {
-        let bg = if response.hovered() || close.as_ref().is_some_and(egui::Response::hovered) {
-            colors.hover
-        } else if active {
-            colors.active
+        let hovered = response.hovered() || close.as_ref().is_some_and(egui::Response::hovered);
+        let fg = if active {
+            palette.text
         } else {
-            colors.inactive
+            palette.secondary
         };
-        let fg = if active { colors.title } else { colors.muted };
         let paint = ui.painter().with_clip_rect(rect);
-        let corners = CornerRadius {
-            nw: 7,
-            ne: 7,
-            sw: 0,
-            se: 0,
-        };
-        paint.rect_filled(rect, corners, bg);
-        if active {
-            paint.line_segment(
-                [
-                    rect.left_top() + vec2(7.0, 1.0),
-                    rect.right_top() + vec2(-7.0, 1.0),
-                ],
-                Stroke::new(2.0_f32, colors.accent),
-            );
-        } else {
-            paint.line_segment(
-                [
-                    rect.right_top() + vec2(-0.5, 7.0),
-                    rect.right_bottom() - vec2(0.5, 4.0),
-                ],
-                Stroke::new(1.0_f32, colors.divider),
-            );
-        }
-        let icon = pos2(rect.left() + 13.0, rect.center().y);
-        let music = Stroke::new(1.3_f32, if active { colors.accent } else { fg });
-        paint.circle_filled(icon + vec2(-2.0, 4.0), 2.4, music.color);
-        paint.line_segment([icon + vec2(0.0, 4.0), icon + vec2(0.0, -6.0)], music);
-        paint.line_segment([icon + vec2(0.0, -6.0), icon + vec2(5.0, -4.0)], music);
+        design::tab_surface(&paint, rect, palette, active, hovered, false);
+        let icon = if active { Icon::Sync } else { Icon::Project };
+        icon.paint(
+            &paint,
+            pos2(rect.left() + 13.0, rect.center().y),
+            spacing::ICON_SMALL,
+            if active { palette.accent } else { fg },
+        );
         let right = close_rect.left() - if doc.dirty() { 16.0 } else { 3.0 };
         let origin = rect.left() + 26.0;
         let suffix = name.suffix.map(|number| {
-            WidgetText::from(format!(" ({number})")).into_galley(
+            WidgetText::from(Type::Tab.text(format!(" ({number})"))).into_galley(
                 ui,
                 Some(TextWrapMode::Extend),
                 f32::INFINITY,
@@ -539,7 +480,7 @@ fn show_tab(
             )
         });
         let suffix_width = suffix.as_ref().map_or(0.0, |text| text.size().x);
-        let galley = WidgetText::from(name.base).into_galley(
+        let galley = WidgetText::from(Type::Tab.text(name.base)).into_galley(
             ui,
             Some(TextWrapMode::Truncate),
             (right - origin - suffix_width).max(1.0),
@@ -556,30 +497,27 @@ fn show_tab(
             paint.galley(pos2(suffix_x, y), suffix, fg);
         }
         if doc.dirty() {
-            paint.circle_filled(
-                pos2(close_rect.left() - 7.0, rect.center().y),
-                3.2,
-                colors.accent,
-            );
+            design::dirty_dot(ui, &paint, pos2(close_rect.left() - 7.0, rect.center().y));
         }
         if let Some(close) = &close {
             let close_center = close_rect.center();
             if close.hovered() || close.has_focus() {
-                paint.circle_filled(close_center, 10.0, colors.divider);
+                paint.circle_filled(close_center, 10.0, palette.selected);
             }
-            for diagonal in [-1.0, 1.0] {
-                let delta = vec2(3.5, 3.5 * diagonal);
-                paint.line_segment(
-                    [close_center - delta, close_center + delta],
-                    Stroke::new(1.4_f32, fg),
+            if close.has_focus() {
+                paint.circle_stroke(
+                    close_center,
+                    10.0,
+                    Stroke::new(spacing::FOCUS, palette.accent),
                 );
             }
+            Icon::Close.paint(&paint, close_center, spacing::ICON_SMALL, fg);
         }
         if response.has_focus() {
             paint.rect_stroke(
                 body.shrink(2.0),
-                corners,
-                Stroke::new(1.0_f32, colors.accent),
+                spacing::TAB_RADIUS,
+                Stroke::new(spacing::FOCUS, palette.accent),
                 egui::StrokeKind::Inside,
             );
         }
@@ -597,7 +535,7 @@ fn show_tab(
         None
     };
     if let Some(close) = close {
-        close.on_hover_text("Close project tab (Ctrl+W closes the active tab)");
+        design::tooltips::show(&close, "Close project tab (Ctrl+W closes the active tab)");
     }
     response.context_menu(|ui| {
         ui.add(egui::Label::new(RichText::new(name.full()).strong()).truncate())
@@ -632,7 +570,7 @@ fn show_tab(
             }
         }
     });
-    let response = response.on_hover_text(details(doc, index, name));
+    design::tooltips::show(&response, details(doc, index, name));
     (rect, response, command)
 }
 
@@ -712,6 +650,7 @@ mod tests {
             (PointerButton::Primary, false, TabCommand::Activate(id)),
         ] {
             let ctx = egui::Context::default();
+            design::initialize(&ctx, Theme::Dark, false);
             let mut rect = Rect::NOTHING;
             let mut command = None;
             let mut frame = |events| {
@@ -726,7 +665,7 @@ mod tests {
                                 ui,
                                 id,
                                 doc,
-                                160.0,
+                                vec2(160.0, 34.0),
                                 false,
                                 Theme::Dark,
                                 (

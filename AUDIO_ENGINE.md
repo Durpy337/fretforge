@@ -2,6 +2,8 @@
 
 Milestone 004 adds synthesized multitrack playback and retains a selectable silent preview. FretForge v0.1.0 reads native format versions 1 and 2 and writes version 2.
 
+The bottom transport presents authored expanded score seconds while synthesized or silent playback is selected. Its duration help also reports effective duration at the chosen rate. Committing a scrub uses the existing expanded-time seek and audio state reconstruction. The temporary pointer preview stays in the interface. Volume and mute in this bar affect the local master output or Reference Synth preference. Track mixer levels remain project data.
+
 ## Playback pipeline
 
 1. `audio::repeats::PlaybackMap` expands written measure order into bounded occurrences. It records written and expanded ticks, written tempo offsets, and cumulative elapsed seconds for each occurrence.

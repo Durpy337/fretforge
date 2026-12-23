@@ -1,6 +1,60 @@
 # FretForge handoff
 
-## Combined 008-D.0 and 008-D.1 checkpoint review
+## Combined 008-D.2-A through C checkpoint review
+
+The user completed visual review. The proposed checkpoint contains 28 tracked changes (27 edits and deletion of the old `src/ui/theme.rs`) and 26 new files. The index is empty. Continue on `ui-modernization` at `4c82b25aaba44b7c47461fb26f2ef770b57dd7e3` with the existing `multi-project-v0.1.0` and `pre-ui-v0.1.0` tags and `master` preserved. The external pre-UI executable matched SHA-256 `8696BE8CCE7481C3C7171A1C34D8916550701994C73D882AA65C87E1DD4976BB`.
+
+Checkpoint verification reran `git diff --check`, `cargo test --locked` (290 passed, ten opt-ins ignored) and a focused native **Open Recent** check. In an isolated profile at 1280 × 720, the menu offered **Open Recent** after opening an original project and returned to its existing tab without adding a duplicate. The 277-test browser-disabled suite, strict Clippy, locked check and build, WASAPI, renderer benchmark and broader native and live YouTube verification are from the completed shell milestones. The commit candidate includes all six font files and five upstream license notices, with font and vector asset maintenance documented in `UI_DESIGN.md`. No dependency or project format changes.
+
+Visual follow-ups for subsequent milestones:
+
+- Keep the leftmost project tab fully visible in compact overflow and keep overflow tooltips from obscuring neighboring project entries.
+- Make A–B boundaries and loop duration more visible.
+- Recover vertical space in Practice. At compact window sizes, a complete seven-string staff should fit with its rhythm notation visible.
+- Add individual sounding-note glow with a 100 ms fade-out.
+- Correct singular and plural wording on Home.
+
+Proposed commit message is **Implement shared visual design system, modern application shell and unified playback transport**, with annotated local tag `ui-shell-v0.1.0` on that commit after explicit approval. Milestone 008-D.2-D remains pending.
+
+## 008-D.2-C bottom transport and FretForge menu
+
+The branch is `ui-modernization` at `4c82b25aaba44b7c47461fb26f2ef770b57dd7e3` with the D.2-A and D.2-B work preserved. The FretForge menu previously inherited the cached popup height through egui's parent layout. The previous video clearance calculation also limited the menu regardless of horizontal overlap. The menu now recalculates the parent height from its anchor and the visible viewport, clips above an intersecting native child and resets the scroll offset when reopened.
+
+The bottom bar routes commands through the existing score, recording and reference owners. It replaces both the upper playback rows and the permanent status bar. The bar shows authored or media time, expanded measure navigation, speed, level and a loop overlay. A pointer scrub previews locally and submits one seek on release. A pending video seek has a separate indicator. The Practice workspace retains loop, training, metronome, count-in and synchronization tools. Playback options provides status, import reports and five-second seeks. Deliberate recording loading and paused restoration remain required.
+
+At Windows 120 DPI (125%), Copper Switchyard with the default Practice setup gained 61 physical pixels of score viewport at 1280 × 720 (80 to 141 px) and 91 at 2020 × 1340 (594 to 685 px). These measurements use the native UI Automation bounds of the visible scroll interaction beside the tablature, rather than the height of all score rows. The isolated D.2-B and D.2-C runs used the same sizes, theme, zoom, layout and collapsed rail.
+
+The default test run passed 290 tests, and browser-disabled offline passed 277. Each skipped ten opt-ins. Strict Clippy, formatting, locked check and build, and Git whitespace verification passed. The WASAPI probe completed five practice loops with zero errors and zero underruns. The separate 48 kHz, 256-frame renderer benchmark measured p95 of 0.0267 ms for the authored renderer and 0.0276 ms for the reference renderer. Native menu tests exercised compact scrolling, resizing while open and resetting the scroll position with zero, one and two documents, with expanded navigation and while synthesis continued.
+
+Native live YouTube confirmed one command on release from a drag, targeting and landing at 52.689 s in that run. It also confirmed 0.75× playback and an explicitly restored 6.000 s paused and muted cue after a tab switch. Next Measure took the second repeat occurrence forward to 8.000 s and Previous returned to 6.000 s. Reference audition released the browser and explicitly returning opened the recording paused. Human listening, other display scaling factors and subjective playback alignment are unverified.
+
+The Windows executable is `C:/RustProjects/fretforge/target/ui-transport/FretForge-008-D.2-C.exe`. The browser-disabled executable and ignored automation evidence are in the same directory. The twelve reviewed native captures and verified 2,784,747-byte ZIP are under `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-C/`. All changes remain unstaged. Await visual review before 008-D.2-D.
+
+## 008-D.2-B application header and navigation sidebar
+
+The branch remains `ui-modernization` at `4c82b25aaba44b7c47461fb26f2ef770b57dd7e3`. The prior uncommitted D.2-A work is present. The single-row header holds the FretForge menu, stable project tabs, overflow, plus, search, theme and offline Help. The 52/66-pixel collapsed rail expands to 192 logical pixels. New profiles start collapsed, and saved preferences retain their chosen state. The rounded icon mesh removes the guitar headstock miter spike. The format, version and dependency manifests are unchanged.
+
+Native Windows checks at 120 DPI covered 2020 × 1340, 1366 × 768 and 1280 × 720. New, Open, Recent, Save, Save As, import, MIDI export and canceled dirty close worked through the menu. All nine workspaces, expanded preference persistence, tab drag, context menu, duplicate titles, accented and Greek text, and twenty-tab overflow were exercised. At 1280 × 720, canceling Close All after the first discard decision preserved both unsaved imports of a long international title and kept all header actions visible. Help, search typing with synthesis running, and the browser-disabled build also passed. On a focused shell control Space activated the control and left synthesis running. Tab moved within the application menu, and Escape dismissed it and restored focus.
+
+Native observations sampled animation widths through Windows UI Automation. The last measured change was 181–207 ms across the representative toggles. Reduced motion exposed only the starting and final widths. Wrapped score geometry stays cached during the width interpolation and recalculates at the settled width. The separate WASAPI probe completed five loops with zero errors and underruns. These observations do not isolate GPU frame costs. Listening for Windows system sounds and screen-reader behavior were not verified.
+
+The live recording advanced from 0.835 to 3.835 s through Practice and Sync Editor, a sidebar resize and both theme switches. The embedded child remained inside its dock. Switching to another project parked it. Returning produced no reports until explicit restoration, which confirmed its 4.585 s cue and left it paused. Native Practice still gives limited score height at 1280 × 720. Keep the existing transport and dock layout through this milestone.
+
+Formatting, locked check and build, strict Clippy, release check and Git whitespace verification passed. The default suite passed 288 tests and the browser-disabled offline suite passed 275, each with 10 opt-ins skipped. The Windows review executable is `C:/RustProjects/fretforge/target/ui-header/FretForge-008-D.2-B.exe`, with the browser-disabled build and ignored diagnostics in the same directory. The ZIP at `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-B/FretForge-008-D.2-B-Screenshots.zip` contains twelve inspected original PNGs and is 2,918,489 bytes. All changes remain unstaged. Await visual review before 008-D.2-C.
+
+## 008-D.2-A visual design system
+
+The branch is `ui-modernization` at `4c82b25aaba44b7c47461fb26f2ef770b57dd7e3`, the target of `multi-project-v0.1.0`. The shared design system, local Inter and Noto fonts, Lucide vector paths and notices are in `src/ui/design` and `assets/ui`. The existing shell, tabs, menus, Settings, prompts and tablature colors use the new tokens. Window layout, engraving geometry, project sessions, audio and synchronization behavior retain their existing implementation. The app is v0.1.0 with native format 2 and version 1 reading support.
+
+Open **Settings → Open Design System Showcase** in the debug build. The showcase covers typography, iconography, dark and light states, shared widgets and an example confirmation. Reduced motion and theme are stored in application preferences. The current Windows executable is `C:/RustProjects/fretforge/target/ui-design-system/FretForge-008-D.2-A.exe`. The browser-disabled executable is `FretForge-008-D.2-A-offline.exe` in the same ignored directory. Test logs, isolated profiles and smoke scripts are also in that directory.
+
+Formatting, locked Cargo check, strict Clippy, locked build and Git whitespace checks passed. The default suite passed 284 tests and the browser-disabled offline suite passed 271, each with 10 opt-ins skipped. The WASAPI opt-in was run separately and reported five completed loops, zero errors and zero xruns. The font payload totals 4,035,184 bytes. Install happens once per egui context and the icon paths are static. No dependency changes.
+
+Native tests at 120 DPI verified theme switching and restart persistence, reduced motion, hover help, keyboard focus across 17 named controls, disabled focus handling, tab switching, unsaved-close cancellation, synthesized transport, and Sync Editor access. The native window was exercised at 2020 × 1340, 1366 × 768 and 1280 × 720. The ten reviewed PNGs and verified 2,072,309-byte ZIP are under `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-A/`. The existing Practice layout at 1280 × 720 still leaves little score space. Human listening, screen-reader behavior, other DPI settings and live recording playback were outside this pass.
+
+All changes remain unstaged. `master` and the pre-UI tag still point to `e6fac80`. The pre-UI backup still matches its recorded SHA-256. Await visual review of the showcase and screenshots before starting the next layout milestone.
+
+## Historical combined 008-D.0 and 008-D.1 checkpoint review
 
 The desktop audit and milestones 008-D.1-A through 008-D.1-C are ready for checkpoint approval on `ui-modernization`. The branch, `master` and annotated `pre-ui-v0.1.0` point to `e6fac809f61b60ac9dfa55ab42cd506ecddf99a3`. The proposed checkpoint contains 29 modified and four new source or documentation files with an empty index. The audit and design artifacts, executable backup and private verification data remain outside the proposed file list. Dependency manifests, bundled assets and license notices are unchanged. The application remains v0.1.0 with native format 2 and format 1 reading support.
 

@@ -17,6 +17,7 @@ mod tab;
 mod tempo;
 mod transport_bar;
 mod video;
+mod window_chrome;
 mod workspaces;
 
 use eframe::egui::{self, Frame};
@@ -67,6 +68,7 @@ pub struct FretForge {
     close_prompt_covers_player: bool,
     project_tabs: project_tabs::Tabs,
     header: header::Header,
+    window: window_chrome::Chrome,
     navigation: navigation::Rail,
     command: Option<Action>,
     open_recent: Option<PathBuf>,
@@ -99,6 +101,7 @@ impl FretForge {
             preferences.reduced_motion,
         );
         Self {
+            window: window_chrome::Chrome::new(context),
             preferences,
             catalog_search: search::Search::with_coordinator(coordinator),
             ..Self::default()
@@ -112,6 +115,7 @@ impl eframe::App for FretForge {
         design::tooltips::update_input(context);
         self.prepare_active_audio();
         if std::mem::take(&mut self.reset_project_input) {
+            self.header.reset();
             context.stop_dragging();
             context.memory_mut(|memory| {
                 if let Some(id) = memory.focused() {
@@ -123,6 +127,7 @@ impl eframe::App for FretForge {
         self.session.video.begin_frame();
         self.session.playback.update(std::time::Instant::now());
         self.window_close(context);
+        self.window.clear_regions();
         if !self.session.practice.focus() {
             self.header_panel(context, frame);
         }
@@ -168,6 +173,7 @@ impl eframe::App for FretForge {
                             ui.label(&self.notice);
                         }
                         self.practice(ui);
+                        self.show_tempo_editor(ui);
                         return;
                     }
                     egui::ScrollArea::vertical()
@@ -179,6 +185,7 @@ impl eframe::App for FretForge {
                             }
                             self.workspace(ui);
                         });
+                    self.show_tempo_editor(ui);
                 });
             });
         if self.session.playback.pending_setup() {
@@ -203,7 +210,12 @@ impl eframe::App for FretForge {
         }
         self.close_prompt_covers_player = false;
         self.handle_projects(context, frame);
+        let minimized = self.window.minimized(context);
+        if minimized && self.session.video.wants_video() {
+            self.session.video.park();
+        }
         let video_visible = self.session.source == PlaybackSource::YouTube
+            && !minimized
             && !self.allow_close
             && self.session.document.is_some()
             && !self.import_dialog.is_open()
@@ -212,9 +224,7 @@ impl eframe::App for FretForge {
             && self.close_keeps_recording_visible()
             && self.pending_midi_export.is_none()
             && !self.session.show_import_report
-            && !context.input(|input| {
-                input.viewport().minimized.unwrap_or(false) || input.viewport().close_requested()
-            });
+            && !context.input(|input| input.viewport().close_requested());
         self.update_reference(context, !video_visible);
         if !self.reference.active() {
             self.session

@@ -276,7 +276,7 @@ impl Panel {
         }
         let previous = settings.quick;
         let capture = self.confirmed_time(recording, now);
-        ui.menu_button("Quick Sync", |ui| {
+        ui.collapsing("Quick Sync", |ui| {
             controls(ui, &mut settings.quick, capture)
         });
         if settings.quick != previous {

@@ -27,6 +27,7 @@ pub(super) struct MeasureData {
     pub initial_tempo: u32,
     pub heading: String,
     pub heading_short: String,
+    pub section: Option<String>,
     pub repeat_start: bool,
     pub repeat_end: Option<u8>,
     pub ending_passes: Vec<u8>,
@@ -350,6 +351,7 @@ impl TabScore {
                 beat_ticks: measure.meter.beat_ticks().unwrap_or(480),
                 heading,
                 heading_short,
+                section: measure.section.clone(),
                 meter_changed: index == 0 || song.measures[index - 1].meter != measure.meter,
                 beam_ticks: measure.meter.beat_ticks().unwrap_or(480)
                     * if measure.meter.denominator >= 8

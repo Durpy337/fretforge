@@ -82,6 +82,10 @@ pub enum Command {
         seconds: f64,
         revision: u64,
     },
+    SeekWithCountIn {
+        seconds: f64,
+        revision: u64,
+    },
     Speed(f64),
     Mix {
         track: usize,
@@ -604,12 +608,16 @@ impl Renderer {
                 self.playing = false;
                 self.reset(0.0);
             }
-            Command::Seek { seconds, revision } => {
+            Command::Seek { seconds, revision }
+            | Command::SeekWithCountIn { seconds, revision } => {
                 self.eligible = self.region.is_some_and(|range| seconds == range.start);
                 self.revision = revision;
                 self.reset(seconds);
                 if self.playing {
                     self.rebuild();
+                    if matches!(command, Command::SeekWithCountIn { .. }) {
+                        self.wait(0.0, self.options.count_length());
+                    }
                 }
             }
             Command::Speed(speed) if speed.is_finite() => {

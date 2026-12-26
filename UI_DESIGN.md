@@ -32,7 +32,7 @@ The six-image native review archive is `C:\RustProjects\FretForge_UI_Design\Prog
 
 ## 008-D.2-A design system
 
-Use `src/ui/design` when migrating a workspace. The module owns egui styling, semantic colors, type roles, vector icons, dimensions, control treatments and tooltip behavior. Theme switching updates the native client area immediately. Theme and reduced motion are application preferences. The system controls the native Windows title bar.
+Use `src/ui/design` when migrating a workspace. The module owns egui styling, semantic colors, type roles, vector icons, dimensions, control treatments and tooltip behavior. Theme switching updates the native client area immediately. Theme and reduced motion are application preferences. The Windows caption uses these same controls in the application header.
 
 ### Colors and contrast
 
@@ -81,3 +81,49 @@ The fixed bar is 75 logical pixels high in the standard layout and 59 in the com
 The timeline uses a native slider for pointer, keyboard and accessibility input. Dragging draws a local preview and release commits a single seek. YouTube distinguishes a pending requested target from its confirmed time. The colored line beneath the rail shows an enabled or retained A–B range when the current timing axis can represent it. Practice retains the full loop, training, metronome and count-in settings. Open **Playback options and status** for five-second seeks, shortcuts to practice controls, import reports, audio and recording messages, and the version.
 
 The FretForge menu opens at natural height when it fits. It recalculates from the anchor and current viewport on every draw, resets scroll on open, and constrains the column above the native recording child only when their bounds intersect. This keeps ordinary workspace and playback panel reservations out of the menu height calculation.
+
+## 008-D.2-D.1 compact Practice toolbar
+
+Practice uses a single 54-point row in the standard layout and a 44-point row in the compact layout. The project tab provides the title and artist. The toolbar keeps the authored track name, compact tuning label and authored Mute and Solo toggles together. Recognized tuning names match the complete effective open-pitch sequence, including octave and string count. Hover for the pitches, physical fret count, capo, active arrangement and any available unresolved-fingering count. The tuning menu restores the original fingering, selects saved alternatives and opens the unchanged preview and conversion dialog. Melodic non-fretted tracks use Pitch view and can convert to guitar tablature. Percussion omits the tuning selector.
+
+The Loop, Metronome and Sections icons open scrollable controls anchored to the toolbar. The Fretboard icon opens a resizable in-app window with handedness, upcoming notes, fret and pitch labels, and height controls. Sync provides explicit player loading and restoration, Quick and Assisted Sync, Reference Synth, and access to the Sync Editor for associations and advanced markers. These popovers use the space above the native video surface. Assisted alignment displays its instructions while selection is active.
+
+Layout switches between Wrapped and Horizontal. The zoom control retains the 60–200% range, precise entry, Ctrl+wheel and reset to 100%. Focus view can still be closed with Escape. Resume Following appears when manual scrolling has suspended follow. Practice Options contains Display settings, Notation Guide and the tempo editor. The transport's musical-position menu can also open the tempo editor. At narrow widths the track label truncates and Sync uses its icon. Metronome, Sections and Fretboard move into Practice Options when space requires it. Opening a popover or the fretboard window keeps the score viewport in place.
+
+The native comparison at 125% scaling measured 436 physical pixels of score viewport at 1280 × 720 and 1,015 at 2020 × 1340, up from 141 and 685 respectively in 008-D.2-C. At 1280 × 720 the first seven-string Copper Switchyard system fits with default rhythm and articulation display at 100% zoom. The 14 native review images are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-D.1/`. The next Practice milestone refines how users work with loops and other tools, including clearer boundaries and loop duration.
+
+## 008-D.2-D.2 Practice tools and following
+
+The Loop popover separates loop settings and progressive speed training. It shows written positions, repeat passes where needed, the exclusive B boundary, and authored duration from the expanded playback order. Recording loops show their mapped media duration when coverage is available. Duration at the active speed excludes count-in and rest time. Raw ticks and recording pass controls remain in Advanced. Lavender indicates a selection, green an enabled loop, and amber a suspended or unavailable recording loop. The written score shows the applicable fragment of a repeated recording range. The transport takes its range directly from the same resolved loop timing. Drag an A or B handle below the staff to adjust it. Ordinary clicks still seek.
+
+The transport shows trainer repetitions and target speed while the popover is closed. Metronome and count-in share one popover with controls appropriate to the current source. Navigation filters authored sections and personal bookmarks by name or location and indicates the current section. Short section names use badges when the heading has room. The fretboard retains its own window and controls.
+
+Under Practice Options → Display Settings, automatic following, idle resumption and smooth scrolling default on. The idle delay defaults to three seconds and the horizontal anchor to 25%. Wrapped following defaults to **Top row** and uses the current engraving system, including trailing scroll space for the final system. Adjacent wrapped rows move over approximately 180 ms. Seeks, repeat jumps, loop restarts and relevant layout changes reposition immediately. Reduced motion switches immediately. These settings affect only the viewport. The current score or recording position still comes from the existing transport. Resume Following appears when suspended, including in Focus mode.
+
+The native review package at `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-D.2/` contains 16 original captures. The compact 1280 × 720 view still fits the full seven-string Copper Switchyard system at 125% Windows scaling and 100% notation zoom with optional panels closed. It shows the default rhythm and articulation markings. The other captures show loop editing, training, bookmarks, fretboard, follow preferences, Focus and a loaded recording.
+
+## 008-D.2-D.2.1 Practice visual corrections
+
+The trainer uses the bundled `→` glyph between completed repetitions and target speed. The tooltip expands the repetition count and target, and the current speed remains in the transport. The tuning selector measures its effective label before truncating the track name. It shows standard tuning names and the effective string count, with the arrangement, open pitches, frets and capo in its details. Authored track names retain their original wording.
+
+The floating fretboard starts at its content height and remains resizable within the available workspace. Position dots follow the physical fret numbers after applying the capo offset and mirror with the board. Octaves have double dots and open notes use an outlined diamond. An optional docked fretboard is future work.
+
+Lavender handles and shading mark the loop. An enabled range uses stronger shading and filled handle labels. The suspended range retains an amber baseline. The green measure highlight and cursor identify playback. The cursor paints below the fret-number masks and text so open notes, chord numbers and ornament glyphs remain legible. Animated sounding-note illumination and its 100 ms fade remain in 008-D.3.
+
+The eight native review captures are under `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-D.2.1/`. They include the compact seven-string score, dark and light trainer feedback, the initial and left-handed fretboard views, and the effective eight-string tuning tooltip.
+
+## 008-D.2-D.3 integrated title bar
+
+The FretForge menu, project tabs, plus button, blank caption area, Search, Theme, Help and window controls share one row on Windows. Tab sizing reserves the caption controls and an area for dragging. Focus view keeps the window actions in its existing toolbar. Minimize, Maximize or Restore, and Close have accessible names. The Close button uses the same unsaved-project transition as the application menu, and Alt+F4 goes through the native close guard.
+
+The pinned egui/eframe 0.33.3 and Winit 0.30.13 continue managing the window lifecycle, viewport commands and saved geometry. The Windows adapter uses the existing `windows` bindings to extend the client area into the title bar and expose the caption, resize edges and maximize target to Windows. The shell still owns moving, sizing, the system menu and work-area limits. The maximize target returns `HTMAXBUTTON` for Windows 11 Snap Layouts. Windows 10 testing verified the native hit target, right-half Snap by dragging the caption to the desktop edge, and maximize and restore across 125% and 100% monitors. Snap keyboard tiling and Windows 11 hover remain unverified. The existing minimum window size can limit eligible Snap zones. [Microsoft Win32 Snap Layout guidance](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)
+
+System decorations remain on other platforms and when Windows caption initialization fails. Set `FRETFORGE_SYSTEM_TITLE_BAR=1` before launch to choose the system decorations on Windows. The browser-disabled build uses the same Windows caption. An active recording stays in its existing host through sizing and theme changes. Minimizing parks the last confirmed cue and releases the host. The player can be restored explicitly from Practice after the window is restored.
+
+The eight native review captures are at `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-D.3/`. They show the compact seven-string score, both themes, three tabs and nine-tab overflow, maximize, the Close hover and dirty confirmation, and an active embedded recording. Future playhead and note illumination work must keep fret numbers readable where they intersect.
+
+## 008-D.2-D.3.1 Header menu and seek count-in
+
+The application menu owns the input frame that opens it, including repeat layout passes in that frame. Later outside clicks, Escape and a new window focus-loss event dismiss it. A cached unfocused state can persist around an embedded child window, so it no longer dismisses an otherwise valid header invocation. Project activation clears the previous menu and its pending focus restoration. Interactive header controls continue to use client hit testing.
+
+Practice → Metronome and count-in has **After seeking during playback**. It defaults on and uses the selected nonzero count-in duration. A tablature seek or committed transport timeline seek while playing holds the new position at its resolved repeat occurrence, and a new seek replaces an unfinished count. Synth uses its audio sample clock and audible clicks. Silent practice holds the score clock and shows the beats in the transport. YouTube shows a visual count only after its paused cue and rate are confirmed. A video timeline position outside synchronization coverage can still be sought without a score-based count-in. Paused seeks stay paused. The existing start, resume and loop count-in choices stay independent, and the new choices are local to each project and playback setting.

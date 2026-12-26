@@ -1,10 +1,9 @@
 //! Practice tuning configuration and an opt-in visual arrangement preview.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use eframe::egui::{self, ComboBox, DragValue, Ui};
 use fretforge::{
     arrangement::{self, Conversion, Mode, Target},
-    audio::bank::Preset,
     music::{EventKind, InstrumentPreset, Pitch, Song, Track, Tuning, ValidationError},
     project::Arrangement,
 };
@@ -152,6 +151,127 @@ fn pitch_text(tuning: &Tuning, capo: u16) -> String {
         .join(" ")
 }
 
+#[cfg(test)]
+#[test]
+fn compact_tuning_labels_match_all_effective_open_pitches() {
+    use InstrumentPreset::{Bass5, Guitar6, Guitar7, Guitar8};
+
+    assert_eq!(tuning_name(&Guitar6.tuning(false)), "E Standard");
+    assert_eq!(tuning_name(&Guitar7.tuning(false)), "B Standard");
+    assert_eq!(tuning_name(&Guitar7.tuning(true)), "Drop A");
+    assert_eq!(
+        tuning_caption(Some(&Guitar8.tuning(false))),
+        "F♯ Standard · 8 str"
+    );
+    assert_eq!(tuning_name(&Guitar8.tuning(true)), "Drop E");
+    assert_eq!(tuning_name(&Bass5.tuning(false)), "B Standard");
+
+    let drop_d = Guitar6.tuning(true);
+    let reversed = Tuning::new(drop_d.open_strings().iter().rev().copied().collect(), 24).unwrap();
+    assert_eq!(tuning_name(&reversed), "Drop D");
+    let mut custom = drop_d.open_strings().to_vec();
+    custom[2] = Pitch(custom[2].0 + 1);
+    assert_eq!(tuning_name(&Tuning::new(custom, 22).unwrap()), "Custom");
+
+    let d_standard = arrangement::presets(Guitar6)
+        .iter()
+        .find(|preset| preset.name == "D standard")
+        .unwrap()
+        .tuning(Guitar6);
+    let capo_two = arrangement::with_capo(d_standard.open_strings(), 24, 2).unwrap();
+    assert_eq!(tuning_name(&capo_two), "E Standard");
+}
+
+/// Recognize the complete pitch sequence, including its octave and string count.
+pub(super) fn tuning_name(tuning: &Tuning) -> &'static str {
+    static PRESETS: LazyLock<Vec<(String, Tuning)>> = LazyLock::new(|| {
+        InstrumentPreset::ALL
+            .into_iter()
+            .flat_map(|profile| {
+                arrangement::presets(profile).iter().map(move |preset| {
+                    let name = preset.name.replace("-sharp", "♯").replace("-flat", "♭");
+                    (
+                        name.replace(" standard", " Standard"),
+                        preset.tuning(profile),
+                    )
+                })
+            })
+            .collect()
+    });
+    let open = tuning.open_strings();
+    PRESETS
+        .iter()
+        .find_map(|(name, preset)| {
+            let candidate = preset.open_strings();
+            (open == candidate || open.iter().eq(candidate.iter().rev())).then_some(name.as_str())
+        })
+        .unwrap_or("Custom")
+}
+
+pub(super) fn tuning_caption(tuning: Option<&Tuning>) -> String {
+    tuning.map_or_else(
+        || "Pitch view".into(),
+        |tuning| {
+            format!(
+                "{} · {} str",
+                tuning_name(tuning),
+                tuning.open_strings().len()
+            )
+        },
+    )
+}
+
+pub(super) fn tuning_details(
+    track: &Track,
+    visual: Option<&Arrangement>,
+    unresolved: Option<usize>,
+) -> String {
+    let title = visual
+        .and_then(|a| a.profile)
+        .map_or(track.instrument.name.as_str(), |p| p.label());
+    let mut details = title.to_owned();
+    let tuning = visual
+        .map(|a| &a.tuning)
+        .or(track.instrument.tuning.as_ref());
+    if let Some(tuning) = tuning {
+        let capo = visual.map_or(0, |a| a.capo);
+        details.push_str(&format!(
+            "
+{} · {} strings · {} frets
+Open strings: {}",
+            tuning_name(tuning),
+            tuning.open_strings().len(),
+            tuning.fret_count().saturating_add(capo),
+            pitch_text(tuning, 0)
+        ));
+        if capo > 0 {
+            details.push_str(&format!(
+                "
+Capo {capo}"
+            ));
+        }
+        if let Some(unresolved) = unresolved.filter(|&count| count > 0) {
+            details.push_str(&format!(
+                "
+{unresolved} notes have unresolved fingerings"
+            ));
+        }
+    } else {
+        details.push_str(
+            "
+Pitch and rhythm view",
+        );
+    }
+    if let Some(arrangement) = visual {
+        details.push_str(&format!(
+            "
+Arrangement: {}",
+            arrangement.title
+        ));
+    }
+    details
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     dialog: Option<Dialog>,
@@ -187,7 +307,7 @@ pub(super) fn selected<'a>(
 }
 
 impl Panel {
-    pub fn toolbar(
+    pub fn choices(
         &mut self,
         ui: &mut Ui,
         track: &Track,
@@ -197,16 +317,13 @@ impl Panel {
     ) {
         let old = selected(arrangements, choices, track.id).map(|a| a.id);
         let mut choice = old;
-        let active = selected(arrangements, choices, track.id);
         if arrangements.iter().any(|a| a.track_id == track.id) {
-            ComboBox::from_label("Arrangement")
-                .selected_text(active.map_or("Original", |a| a.title.as_str()))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut choice, None, "Original");
-                    for a in arrangements.iter().filter(|a| a.track_id == track.id) {
-                        ui.selectable_value(&mut choice, Some(a.id), &a.title);
-                    }
-                });
+            ui.collapsing("Arrangement", |ui| {
+                ui.selectable_value(&mut choice, None, "Original");
+                for a in arrangements.iter().filter(|a| a.track_id == track.id) {
+                    ui.selectable_value(&mut choice, Some(a.id), &a.title);
+                }
+            });
             if choice != old {
                 if let Some(id) = choice {
                     choices.insert(track.id, id);
@@ -214,58 +331,20 @@ impl Panel {
                     choices.remove(&track.id);
                 }
                 self.dialog = None;
+                ui.ctx().request_repaint();
             }
         }
         let active = selected(arrangements, choices, track.id);
-        let preview = self
-            .dialog
-            .as_ref()
-            .filter(|d| d.track == track.id)
-            .and_then(|d| d.preview.as_ref())
-            .filter(|p| p.is_pitch_preserving());
-        let visual = preview.map(|c| &c.arrangement).or(active);
-        let tuning = visual
+        let tuning = active
             .map(|a| &a.tuning)
             .or(track.instrument.tuning.as_ref());
-        let capo = visual.map_or(0, |a| a.capo);
-        ui.label(
-            visual
-                .and_then(|a| a.profile)
-                .map_or(track.instrument.name.as_str(), |profile| profile.label()),
-        );
-        if let Some(tuning) = tuning {
-            ui.label(format!(
-                "{} strings · {} frets",
-                tuning.open_strings().len(),
-                tuning.fret_count().saturating_add(capo)
-            ))
-            .on_hover_text(format!(
-                "Open pitches in stored string order\n{}",
-                pitch_text(tuning, 0)
-            ));
-            ui.label(pitch_text(tuning, 0));
-            if capo > 0 {
-                ui.label(format!("Capo {capo}"));
-            }
-        }
-        if preview.is_some() {
-            ui.weak("Preview");
-        }
-        let percussion = Preset::for_track(track, 27).bank == 128;
-        let label = if track.performance.is_some() && active.is_none() {
+        let label = if tuning.is_none() {
             "Convert to Guitar Tab"
         } else {
             "Instrument & tuning"
         };
-        if ui
-            .add_enabled(!percussion, egui::Button::new(label))
-            .on_hover_text(if percussion {
-                "Select a melodic track to arrange it for guitar or bass."
-            } else {
-                "Choose a tuning and preview the playable fingerings for this track."
-            })
-            .clicked()
-        {
+        if ui.button(label).clicked() {
+            ui.close();
             let config = if let Some(a) = active {
                 Settings::from_tuning(
                     &a.tuning,
@@ -374,18 +453,29 @@ impl Panel {
         None
     }
 
+    pub fn preview(&self, track: &Track) -> Option<&Arrangement> {
+        self.dialog
+            .as_ref()
+            .filter(|d| d.track == track.id)
+            .and_then(|d| d.preview.as_ref())
+            .filter(|p| p.is_pitch_preserving())
+            .map(|r| &r.arrangement)
+    }
+
+    pub fn visual<'a>(
+        &'a self,
+        track: &Track,
+        active: Option<&'a Arrangement>,
+    ) -> Option<&'a Arrangement> {
+        self.preview(track).or(active)
+    }
+
     pub fn displayed<'a>(
         &'a mut self,
         track: &'a Track,
         active: Option<&Arrangement>,
     ) -> (&'a Track, u64) {
-        let preview = self
-            .dialog
-            .as_ref()
-            .filter(|d| d.track == track.id)
-            .and_then(|d| d.preview.as_ref())
-            .filter(|p| p.is_pitch_preserving());
-        let desired = preview.map(|r| &r.arrangement).or(active);
+        let desired = self.visual(track, active);
         let key = desired.map(|a| (track.id, a.id));
         if self.projection.as_ref().map(|(key, _)| *key) != key {
             self.projection = desired.map(|a| ((track.id, a.id), a.project_track(track)));

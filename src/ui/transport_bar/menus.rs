@@ -103,14 +103,34 @@ impl FretForge {
             return;
         }
         let transport = &self.session.playback;
-        let detail = if local && let Some(pulses) = transport.countdown {
+        let training = if local && transport.training {
+            let [_, completed, remaining, _] = transport.training_progress;
+            Some((
+                format!(
+                    "{completed}/{} → {}%",
+                    completed + remaining,
+                    transport.training_target
+                ),
+                crate::ui::tab::practice_controls::local_training_label(transport),
+            ))
+        } else if local {
+            None
+        } else {
+            self.session.video.practice.training_feedback(now)
+        };
+        let countdown = if local {
+            transport.countdown
+        } else {
+            video.and_then(|v| v.countdown)
+        };
+        let detail = if let Some(pulses) = countdown {
             Some(if pulses == 0 {
                 "Loop rest".into()
             } else {
                 format!("Count-in · {pulses}")
             })
-        } else if local && transport.training {
-            Some(format!("Training · {}", transport.training_progress[0]))
+        } else if let Some((label, _)) = &training {
+            Some(label.clone())
         } else {
             video.and_then(|view| view.indicator.map(str::to_owned))
         };
@@ -136,7 +156,11 @@ impl FretForge {
                 },
             )
         });
-        let name = if let Some(p) = position {
+        let name = if countdown.is_some() {
+            label.clone()
+        } else if let Some((_, details)) = &training {
+            details.clone()
+        } else if let Some(p) = position {
             let location = format!("Measure {} · Beat {}", p.measure + 1, p.beat + 1);
             if let Some(indicator) = video.and_then(|view| view.indicator) {
                 format!("{indicator} · {location}")
@@ -147,7 +171,7 @@ impl FretForge {
             label.clone()
         };
         let response = ui
-            .add_enabled_ui(position.is_some(), |ui| {
+            .add_enabled_ui(position.is_some() || training.is_some(), |ui| {
                 chip(ui, &name, &label, None, width)
             })
             .inner;
@@ -193,11 +217,22 @@ impl FretForge {
                     ui.label(&name);
                     ui.small(format!("{authored:.1} authored BPM"));
                 }
+                if ui
+                    .button("Tempo editor…")
+                    .on_hover_text("Edit authored tempo. Playback speed is controlled separately.")
+                    .clicked()
+                {
+                    self.open_tempo_editor();
+                    ui.close();
+                }
             });
         } else {
             tooltips::show(
                 &response,
-                video.map_or("Playback location is unavailable.", |v| v.status),
+                training.as_ref().map_or_else(
+                    || video.map_or("Playback location is unavailable.", |v| v.status),
+                    |(_, details)| details.as_str(),
+                ),
             );
         }
     }

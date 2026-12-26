@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::{
     Display,
+    follow::Follow,
     layout::{Hit, Layout, Mode, Options},
+    loop_view::{Boundary, LoopView},
     paint::{Overlay, Scene},
     score::TabScore,
 };
@@ -24,6 +26,7 @@ pub(super) enum Interaction {
     Anchor { measure: usize, tick: Tick },
     Boundary(Tick),
     Range(Tick, Tick),
+    MoveBoundary(Boundary, Tick),
     PreviewSeek { measure: usize, tick: Tick },
     PreviewScrub { tick: Tick, phase: ScrubPhase },
 }
@@ -85,6 +88,12 @@ impl Cache {
         self.score.as_ref().map(|(_, score)| score)
     }
 
+    pub fn unresolved_for(&self, track: Uuid, generation: u64) -> Option<usize> {
+        self.score.as_ref().and_then(|((version, id, _), score)| {
+            (*version == generation && *id == track).then_some(score.unresolved)
+        })
+    }
+
     pub(super) fn layout(
         &mut self,
         options: Options,
@@ -109,16 +118,17 @@ pub(super) struct Viewport {
     pub anchors: Vec<(usize, Tick)>,
     pub suspended: bool,
     pub reveal: bool,
-    pub loop_range: Option<(Tick, Tick)>,
+    pub loop_view: Option<LoopView>,
     pub select_loop: bool,
     pub select_sync: bool,
     pub sync_selection: Option<Tick>,
     pub preview_playback: Option<PreviewPlayback>,
     preview_drag: Option<PreviewDrag>,
     drag_start: Option<Tick>,
+    boundary_drag: Option<super::loop_view::Boundary>,
     offset: Vec2,
     rect: Option<Rect>,
-    last_tick: Option<f64>,
+    follow: Follow,
     scrollbar_drag: bool,
     #[cfg(all(windows, feature = "webview2"))]
     drawn_cursor: Option<(f64, Pos2)>,
@@ -127,9 +137,11 @@ pub(super) struct Viewport {
 impl Viewport {
     pub(super) fn park(&mut self) {
         self.drag_start = None;
+        self.boundary_drag = None;
         self.preview_drag = None;
         self.preview_playback = None;
         self.scrollbar_drag = false;
+        self.follow = Follow::default();
         self.rect = None;
     }
 
@@ -144,6 +156,14 @@ impl Viewport {
             self.reveal = true;
         }
     }
+    pub fn follow_view_change(&mut self, enabled: bool) {
+        if enabled {
+            self.suspended = false;
+            self.reveal |= self.follow.was_playing;
+        }
+        self.follow.reset_motion();
+    }
+
     pub fn wheel_zoom(&self, ui: &Ui) -> Option<f32> {
         let rect = self.rect?;
         ui.input(|input| {
@@ -224,19 +244,8 @@ impl Viewport {
             .layout
             .as_ref()
             .filter(|layout| layout.options != options);
+        let previous_layout = previous.is_some();
         let anchor = previous.map(|layout| layout.anchor_tick(self.offset));
-        let visible_cursor = previous.and_then(|layout| {
-            let (_, cursor) = layout.point_at(follow_pos?.tick)?;
-            let size = self.rect?.size();
-            let relative = cursor.to_vec2() - self.offset;
-            (display.auto_follow
-                && !self.suspended
-                && relative.x >= 0.0
-                && relative.x <= size.x
-                && relative.y >= -layout.staff_height
-                && relative.y <= size.y)
-                .then_some(relative.y)
-        });
         let metrics = RefCell::new(HashMap::<(String, u32), f32>::new());
         let (score, layout) = self.cache.layout(options, |text, size| {
             let key = (text.to_owned(), size.to_bits());
@@ -250,66 +259,95 @@ impl Viewport {
             })
         })?;
         let height = ui.available_height().max(100.0);
-        let size = self
-            .rect
-            .map_or(ui.available_size(), |r| r.size())
-            .max(egui::vec2(1.0, 1.0));
-        let limit = (layout.size - size).max(Vec2::ZERO);
-        let manual = self.rect.is_some_and(|rect| {
-            ui.input(|input| {
-                if !input.pointer.any_down() {
-                    self.scrollbar_drag = false;
-                }
-                let Some(pointer) = input.pointer.hover_pos() else {
-                    return self.scrollbar_drag;
-                };
-                let wheel = rect.contains(pointer)
-                    && !input.modifiers.ctrl
-                    && input.raw_scroll_delta != Vec2::ZERO;
+        let size = Vec2::new(
+            self.rect
+                .map_or_else(|| ui.available_width(), |r| r.width()),
+            height,
+        )
+        .max(egui::vec2(1.0, 1.0));
+        let top_row = display.mode == Mode::Wrapped && display.auto_follow && display.wrapped_top;
+        let mut canvas = layout.size;
+        if top_row && let Some(last) = layout.systems.last() {
+            canvas.y = canvas.y.max(last.top + height - 4.0);
+        }
+        let limit = (canvas - size).max(Vec2::ZERO);
+        let (now, manual, interacting) = ui.input(|input| {
+            let down = input.pointer.any_down();
+            if !down {
+                self.scrollbar_drag = false;
+            }
+            let mut wheel = false;
+            let mut interacting = false;
+            if let Some(rect) = self.rect {
+                let hovered = input.pointer.hover_pos().is_some_and(|p| rect.contains(p));
+                wheel = hovered && !input.modifiers.ctrl && input.raw_scroll_delta != Vec2::ZERO;
                 if let Some(origin) = input.pointer.press_origin()
-                    && input.pointer.any_down()
+                    && down
                     && rect.expand(18.0).contains(origin)
-                    && ((limit.y > 0.0 && origin.x >= rect.right() - 10.0)
-                        || (limit.x > 0.0 && origin.y >= rect.bottom() - 10.0))
                 {
-                    self.scrollbar_drag = true;
+                    interacting = true;
+                    self.scrollbar_drag |= (limit.y > 0.0 && origin.x >= rect.right() - 10.0)
+                        || (limit.x > 0.0 && origin.y >= rect.bottom() - 10.0);
                 }
-                wheel || self.scrollbar_drag
-            })
+                interacting |= hovered && input.pointer.delta() != Vec2::ZERO;
+            }
+            (input.time, wheel || self.scrollbar_drag, interacting)
         });
-        if manual && display.auto_follow {
+        let resumed = playing && !self.follow.was_playing;
+        self.follow.was_playing = playing;
+        let jump = follow_pos.is_some_and(|pos| {
+            self.follow
+                .last_tick
+                .is_some_and(|last| pos.tick + 0.01 < last)
+                || self
+                    .follow
+                    .last_measure
+                    .is_some_and(|last| pos.measure > last + 1)
+        });
+        self.follow.last_tick = follow_pos.map(|pos| pos.tick);
+        self.follow.last_measure = follow_pos.map(|pos| pos.measure);
+        let gesture = self.drag_start.is_some()
+            || self.preview_drag.is_some()
+            || self.select_loop
+            || self.boundary_drag.is_some();
+        if !display.auto_follow {
+            self.suspended = false;
+            self.follow.reset_motion();
+        } else if manual {
             self.suspended = true;
             self.reveal = false;
+        } else if playing && (resumed || jump || discontinuity) && !gesture && !interacting {
+            self.suspended = false;
+            self.reveal = true;
         }
-        let mut desired = anchor.and_then(|tick| {
-            let (system, _) = layout.point_at(tick as f64)?;
-            Some(if display.mode == Mode::Wrapped {
-                egui::vec2(0.0, layout.systems[system].top)
-            } else {
-                egui::vec2(
-                    layout.measures[layout.measure_at(tick as f64)].x - layout.gutter,
-                    self.offset.y,
-                )
-            })
+        if self.suspended {
+            self.follow.reset_motion();
+            if manual || interacting || gesture || !playing {
+                self.follow.touch(now);
+            } else if display.auto_resume
+                && self
+                    .follow
+                    .idle_elapsed(now, f64::from(display.resume_delay.clamp(0.5, 15.0)))
+            {
+                self.suspended = false;
+                self.reveal = true;
+            }
+        }
+        let mut desired = anchor.map(|tick| match display.mode {
+            Mode::Wrapped => super::follow::wrapped_target(layout, tick as f64),
+            Mode::Horizontal => egui::vec2(
+                layout.measures[layout.measure_at(tick as f64)].x - layout.gutter,
+                self.offset.y,
+            ),
         });
-        // egui restores scroll offsets by widget ID. A newly opened score starts at its own beginning.
         if self.rect.is_none() {
-            desired = Some(Vec2::ZERO);
-        }
-        if let (Some(relative_y), Some(pos)) = (visible_cursor, follow_pos)
-            && let Some((system, cursor)) = layout.point_at(pos.tick)
-        {
-            let offset = desired.get_or_insert(self.offset);
-            let staff_room = (height - layout.staff_height - 8.0).max(height * 0.25);
-            offset.y =
-                (cursor.y - relative_y.clamp(0.0, staff_room)).max(layout.systems[system].top);
+            desired = Some(self.offset);
         }
         if let Some(pos) = follow_pos
             && display.auto_follow
             && !self.suspended
-            && self.drag_start.is_none()
-            && self.preview_drag.is_none()
             && !manual
+            && !gesture
             && (playing || self.reveal || discontinuity)
         {
             let start = desired.unwrap_or(self.offset).clamp(Vec2::ZERO, limit);
@@ -319,34 +357,38 @@ impl Viewport {
             } else {
                 display.follow_region
             };
-            let mut goal =
-                follow_goal(layout, pos.tick, start, size, region).clamp(Vec2::ZERO, limit);
-            let jump = self.reveal
-                || self.last_tick.is_some_and(|tick| {
-                    pos.tick + 0.01 < tick || (goal.x - start.x).abs() > size.x
-                });
-            if horizontal && (display.smooth_horizontal_follow || jump || discontinuity) {
-                goal.x = horizontal_offset(layout, pos.tick, size.x, region);
-                desired = Some(goal);
-                self.reveal = false;
-            } else if discontinuity {
-                desired = Some(goal);
-                self.reveal = false;
+            let snap = self.reveal
+                || jump
+                || discontinuity
+                || previous_layout
+                || self
+                    .rect
+                    .is_none_or(|rect| (rect.height() - height).abs() > 2.0);
+            let mut goal = if top_row {
+                super::follow::wrapped_target(layout, pos.tick)
             } else {
-                let distance = goal - start;
-                if distance.length() > 0.5 {
-                    let dt = ui
-                        .input(|input| input.stable_dt)
-                        .clamp(1.0 / 120.0, 1.0 / 15.0);
-                    desired = Some(start + distance * (1.0 - (-13.0 * dt).exp()));
+                follow_goal(layout, pos.tick, start, size, region)
+            }
+            .clamp(Vec2::ZERO, limit);
+            if horizontal && (display.smooth_horizontal_follow || snap) {
+                goal.x = horizontal_offset(layout, pos.tick, size.x, region);
+            }
+            if horizontal {
+                self.follow.reset_motion();
+            } else {
+                let animate =
+                    playing && !snap && display.smooth_scroll && ui.style().animation_time > 0.0;
+                let (y, pending) = self.follow.wrapped(self.offset.y, goal.y, now, animate);
+                goal.y = y;
+                if pending {
                     ui.ctx().request_repaint();
-                } else if self.reveal {
-                    desired = Some(goal);
-                    self.reveal = false;
                 }
             }
+            desired = Some(goal);
+            self.reveal = false;
+        } else if !playing || manual || gesture {
+            self.follow.reset_motion();
         }
-        self.last_tick = follow_pos.map(|pos| pos.tick);
         if display.mode == Mode::Horizontal && layout.size.y <= height - 24.0 {
             let hovered = self.rect.is_some_and(|r| ui.rect_contains_pointer(r));
             if hovered {
@@ -372,12 +414,15 @@ impl Viewport {
         }
         let viewport_left = ui.available_rect_before_wrap().left();
         let output = area.show_viewport(ui, |ui, visible| {
-            let sense = if self.select_loop || self.preview_playback.is_some() {
+            let sense = if self.select_loop
+                || self.preview_playback.is_some()
+                || self.loop_view.is_some()
+            {
                 Sense::click_and_drag()
             } else {
                 Sense::click()
             };
-            let (rect, response) = ui.allocate_exact_size(layout.size, sense);
+            let (rect, response) = ui.allocate_exact_size(canvas, sense);
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Other,
@@ -444,14 +489,60 @@ impl Viewport {
                     }
                 }
             };
-            if self.select_loop && response.drag_started() {
-                self.drag_start = ui
-                    .input(|input| input.pointer.press_origin())
-                    .and_then(boundary);
+            let loop_view = self.loop_view;
+            let on_handle = |screen: Pos2| {
+                if self.select_sync || !ui.clip_rect().contains(screen) {
+                    return None;
+                }
+                let local = to_content(screen);
+                loop_view?
+                    .handles(layout, visible)
+                    .find_map(|handle| handle.hit_rect().contains(local).then_some(handle.edge))
+            };
+            let pressed_handle = ui
+                .input(|input| input.pointer.press_origin())
+                .and_then(on_handle);
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.boundary_drag = pressed_handle;
+                if self.select_loop && pressed_handle.is_none() {
+                    self.drag_start = ui
+                        .input(|input| input.pointer.press_origin())
+                        .and_then(boundary);
+                }
             }
+            let hovered_handle = response.hover_pos().and_then(on_handle);
+            if hovered_handle.is_some() || self.boundary_drag.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if let Some(edge) = hovered_handle {
+                crate::ui::design::tooltips::show(
+                    &response,
+                    if edge == Boundary::A {
+                        "Drag loop start A"
+                    } else {
+                        "Drag exclusive loop end B"
+                    },
+                );
+            }
+            let end = *layout.starts.last().unwrap_or(&0);
+            let moved = self
+                .boundary_drag
+                .zip(response.interact_pointer_pos().and_then(boundary));
             let drag_tick = self
                 .drag_start
                 .zip(response.interact_pointer_pos().and_then(boundary));
+            let visual = if let Some((edge, tick)) = moved {
+                loop_view
+                    .and_then(|view| view.adjusted(edge, tick, end))
+                    .or(loop_view)
+            } else if let Some((a, b)) = drag_tick.filter(|(a, b)| a != b) {
+                Some(LoopView::written(
+                    (Some(a.min(b)), Some(a.max(b))),
+                    super::loop_view::Appearance::Selected,
+                ))
+            } else {
+                loop_view
+            };
             let _painted = scene.paint(
                 ui,
                 &Overlay {
@@ -460,9 +551,7 @@ impl Viewport {
                     selected: self.selected,
                     sync_selection: self.sync_selection,
                     anchors: &self.anchors,
-                    loop_range: drag_tick
-                        .map(|(a, b)| (a.min(b), a.max(b)))
-                        .or(self.loop_range),
+                    loop_view: visual,
                     cursor: display.cursor_color(ui),
                     thickness: display.thickness,
                     highlight_measure: display.highlight_measure,
@@ -554,7 +643,7 @@ impl Viewport {
                     self.preview_drag = None;
                 }
             }
-            if let Some(local) = pointer {
+            if let Some(local) = pointer.filter(|_| hovered_handle.is_none()) {
                 let text = (match hovered {
                     Some(Hit::Note {
                         measure,
@@ -605,6 +694,25 @@ impl Viewport {
                 if let Some(text) = text {
                     response.clone().on_hover_text(text);
                 }
+            }
+            if self.boundary_drag.is_some() {
+                if response.drag_stopped_by(egui::PointerButton::Primary) {
+                    self.boundary_drag = None;
+                    return moved
+                        .filter(|&(edge, tick)| {
+                            loop_view
+                                .and_then(|view| view.adjusted(edge, tick, end))
+                                .is_some()
+                        })
+                        .map(|(edge, tick)| Interaction::MoveBoundary(edge, tick));
+                }
+                if !ui.input(|input| input.pointer.primary_down()) {
+                    self.boundary_drag = None;
+                }
+                return None;
+            }
+            if response.clicked() && pressed_handle.is_some() {
+                return None;
             }
             if self.select_loop && response.drag_stopped() {
                 self.drag_start = None;
@@ -742,6 +850,73 @@ pub(super) fn follow_goal(
 mod interaction_tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton, pos2, vec2};
+
+    #[test]
+    fn fret_background_and_text_are_painted_above_the_playback_line() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let song = &project.song;
+        let timeline = Timeline::new(song);
+        for mode in [Mode::Wrapped, Mode::Horizontal] {
+            let mut viewport = Viewport::default();
+            assert!(
+                viewport
+                    .cache
+                    .interpret(0, song, &song.tracks[0], &timeline, false)
+            );
+            let display = Display {
+                mode,
+                cursor: [79, 177, 93],
+                ..Display::default()
+            };
+            let context = egui::Context::default();
+            let output = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 520.0))),
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        viewport.show(ui, &display, timeline.position(0.0), false, false);
+                    });
+                },
+            );
+            let ink = Color32::from_rgb(79, 177, 93);
+            let (line, points) = output
+                .shapes
+                .iter()
+                .enumerate()
+                .find_map(|(index, shape)| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke } if stroke.color == ink => {
+                        Some((index, points))
+                    }
+                    _ => None,
+                })
+                .expect("opening playback line");
+            let (note, center) = output
+                .shapes
+                .iter()
+                .enumerate()
+                .find_map(|(index, shape)| {
+                    let egui::Shape::Text(text) = &shape.shape else {
+                        return None;
+                    };
+                    let bounds = text.visual_bounding_rect();
+                    (text.galley.text() == "0"
+                        && bounds.x_range().contains(points[0].x)
+                        && (points[0].y..=points[1].y).contains(&bounds.center().y))
+                    .then_some((index, bounds.center()))
+                })
+                .expect("open fret overlapping the playback line");
+            assert!(line < note);
+            assert!(output.shapes[line + 1..note].iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect.width() < 28.0
+                    && rect.rect.contains(pos2(points[0].x, center.y)))
+            }));
+        }
+    }
 
     #[test]
     fn preview_distinguishes_selection_alt_seek_and_playhead_drag_in_both_layouts() {
@@ -906,22 +1081,223 @@ mod interaction_tests {
                 (barline + 0.25, false),
                 (960.0, true),
             ] {
-                let old_offset = viewport.offset;
                 let size = viewport.rect.unwrap().size();
                 frame(&mut viewport, tick, jump);
                 let layout = viewport.cache.layout.as_ref().unwrap();
-                assert_eq!(viewport.last_tick, Some(tick));
+                assert_eq!(viewport.follow.last_tick, Some(tick));
                 if mode == Mode::Horizontal {
                     let expected =
                         horizontal_offset(layout, tick, size.x, display.horizontal_anchor);
                     assert!((viewport.offset.x - expected).abs() < 1.0);
                 } else if jump {
-                    let expected =
-                        follow_goal(layout, tick, old_offset, size, display.follow_region)
-                            .clamp(Vec2::ZERO, (layout.size - size).max(Vec2::ZERO));
+                    let expected = super::super::follow::wrapped_target(layout, tick);
                     assert!((viewport.offset - expected).length() < 1.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wrapped_top_follows_ten_systems_and_aligns_the_last_system() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let song = &project.song;
+        let timeline = Timeline::new(song);
+        let mut viewport = Viewport::default();
+        assert!(
+            viewport
+                .cache
+                .interpret(0, song, &song.tracks[0], &timeline, false)
+        );
+        let context = egui::Context::default();
+        let display = Display {
+            zoom: 2.0,
+            smooth_scroll: false,
+            ..Display::default()
+        };
+        let frame = |viewport: &mut Viewport, tick| {
+            let _ = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 520.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        viewport.show(ui, &display, timeline.position(tick), true, false);
+                    });
+                },
+            );
+        };
+        frame(&mut viewport, 0.0);
+        let targets: Vec<_> = viewport
+            .cache
+            .layout
+            .as_ref()
+            .unwrap()
+            .systems
+            .iter()
+            .map(|system| {
+                (
+                    timeline.starts()[system.range.start] as f64,
+                    (system.top - 4.0).max(0.0),
+                )
+            })
+            .collect();
+        assert!(targets.len() > 10);
+        for (tick, top) in targets {
+            frame(&mut viewport, tick);
+            assert!(
+                (viewport.offset.y - top).abs() < 1.0,
+                "{tick}: {} != {top}",
+                viewport.offset.y
+            );
+            assert_eq!(viewport.follow.last_tick, Some(tick));
+        }
+    }
+
+    #[test]
+    fn manual_follow_suspension_respects_pause_preferences_and_idle_time() {
+        use egui::{Event, Modifiers, MouseWheelUnit};
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let song = &project.song;
+        let timeline = Timeline::new(song);
+        let mut viewport = Viewport::default();
+        viewport
+            .cache
+            .interpret(0, song, &song.tracks[0], &timeline, false);
+        let context = egui::Context::default();
+        let mut display = Display {
+            smooth_scroll: false,
+            ..Display::default()
+        };
+        let frame = |viewport: &mut Viewport, display: &Display, age, playing, scroll| {
+            let events = if scroll {
+                vec![
+                    Event::PointerMoved(Pos2::new(220.0, 240.0)),
+                    Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: vec2(0.0, -110.0),
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            } else {
+                vec![]
+            };
+            let _ = context.run(
+                egui::RawInput {
+                    time: Some(age),
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 360.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        viewport.show(ui, display, timeline.position(0.0), playing, false);
+                    });
+                },
+            );
+        };
+        frame(&mut viewport, &display, 0.0, true, false);
+        frame(&mut viewport, &display, 1.0, true, true);
+        assert!(viewport.suspended);
+        frame(&mut viewport, &display, 3.0, true, true);
+        frame(&mut viewport, &display, 5.0, true, false);
+        assert!(viewport.suspended);
+        frame(&mut viewport, &display, 6.1, true, false);
+        assert!(!viewport.suspended);
+        display.auto_resume = false;
+        frame(&mut viewport, &display, 7.0, true, true);
+        frame(&mut viewport, &display, 11.0, true, false);
+        assert!(viewport.suspended);
+        frame(&mut viewport, &display, 12.0, false, false);
+        frame(&mut viewport, &display, 20.0, false, false);
+        assert!(viewport.suspended);
+        frame(&mut viewport, &display, 21.0, true, false);
+        assert!(!viewport.suspended);
+        display.auto_follow = false;
+        frame(&mut viewport, &display, 22.0, true, true);
+        assert!(!viewport.suspended);
+    }
+
+    #[test]
+    fn loop_handle_drag_is_captured_without_seeking() {
+        let button = |pos, pressed, modifiers| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        for mode in [Mode::Wrapped, Mode::Horizontal] {
+            let project = fretforge::project::Project::from_bytes(include_bytes!(
+                "../../../assets/copper-switchyard.ffsong"
+            ))
+            .unwrap();
+            let song = &project.song;
+            let timeline = Timeline::new(song);
+            let mut viewport = Viewport::default();
+            viewport
+                .cache
+                .interpret(0, song, &song.tracks[0], &timeline, false);
+            viewport.loop_view = Some(LoopView::written(
+                (Some(0), Some(1440)),
+                super::super::loop_view::Appearance::Enabled,
+            ));
+            let context = egui::Context::default();
+            let display = Display {
+                mode,
+                ..Display::default()
+            };
+            let frame = |v: &mut Viewport, events| {
+                let mut result = None;
+                let _ = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1020.0, 650.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            result = v.show(ui, &display, timeline.position(0.0), false, false);
+                        });
+                    },
+                );
+                result
+            };
+            frame(&mut viewport, vec![]);
+            let rect = viewport.rect.unwrap();
+            let scene_bounds = Rect::from_min_size(viewport.offset.to_pos2(), rect.size());
+            let layout = viewport.cache.layout.as_ref().unwrap();
+            let handle = viewport
+                .loop_view
+                .unwrap()
+                .handles(layout, scene_bounds)
+                .find(|handle| handle.edge == Boundary::B)
+                .unwrap();
+            let origin = rect.min - viewport.offset;
+            let start = origin + handle.center.to_vec2();
+            let end =
+                origin + eframe::egui::vec2(layout.point_at(480.0).unwrap().1.x, handle.anchor.y);
+            assert!(
+                frame(
+                    &mut viewport,
+                    vec![
+                        egui::Event::PointerMoved(start),
+                        button(start, true, egui::Modifiers::NONE),
+                    ]
+                )
+                .is_none()
+            );
+            frame(&mut viewport, vec![egui::Event::PointerMoved(end)]);
+            assert_eq!(viewport.boundary_drag, Some(Boundary::B));
+            assert!(
+                matches!(frame(&mut viewport, vec![button(end, false, egui::Modifiers::NONE)]),
+                Some(Interaction::MoveBoundary(Boundary::B, tick)) if tick > 0 && tick < 1440)
+            );
         }
     }
 

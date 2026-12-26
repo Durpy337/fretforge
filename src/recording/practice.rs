@@ -1,4 +1,7 @@
 //! Recording practice advances only from observations and acknowledged player commands.
+
+mod seek_count_in;
+pub use seek_count_in::SeekCountIn;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +22,7 @@ const LAND_EARLY_MS: u64 = 100;
 const LAND_LATE_MS: u64 = 250;
 const RECOVERY: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub bounds: (Option<Tick>, Option<Tick>),
@@ -27,6 +30,20 @@ pub struct Settings {
     pub rest_seconds: f32,
     pub trainer: Trainer,
     pub count_in: u8,
+    pub count_seek: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bounds: (None, None),
+            structure: None,
+            rest_seconds: 0.0,
+            trainer: Trainer::default(),
+            count_in: 0,
+            count_seek: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

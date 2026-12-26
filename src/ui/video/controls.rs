@@ -5,7 +5,10 @@ use super::{
     Panel,
     bridge::{Command, Status},
 };
-use fretforge::recording::clock::PlaybackState;
+use fretforge::{
+    recording::{clock::PlaybackState, practice::SeekCountIn},
+    transport::Position,
+};
 
 impl Panel {
     pub(in crate::ui) fn toggle_play(&mut self) {
@@ -21,7 +24,9 @@ impl Panel {
     }
 
     fn practice_toggle(&self, state: PlaybackState) -> Command {
-        if self.practice.run.as_ref().is_some_and(|run| run.busy()) {
+        if self.practice.seek_count.is_some()
+            || self.practice.run.as_ref().is_some_and(|run| run.busy())
+        {
             Command::Pause
         } else {
             play_pause(state)
@@ -32,6 +37,18 @@ impl Panel {
         let Some(player) = &self.player else {
             return;
         };
+        if matches!(
+            command,
+            Command::Pause | Command::Stop | Command::Rate(_) | Command::Seek(_)
+        ) {
+            self.practice.seek_warning = None;
+            if self.practice.seek_count.take().is_some()
+                && matches!(command, Command::Pause | Command::Stop)
+            {
+                player.host.interrupt(command, now);
+                return;
+            }
+        }
         if let Some(run) = &mut self.practice.run {
             match command {
                 Command::Play if run.paused() => {
@@ -56,6 +73,43 @@ impl Panel {
         player.host.send(command, now);
     }
 
+    pub(super) fn practice_seek(
+        &mut self,
+        target: u64,
+        position: Option<Position>,
+        now: Instant,
+    ) -> bool {
+        if self.is_hidden() || self.is_pausing() {
+            return false;
+        }
+        let Some(player) = &self.player else {
+            return false;
+        };
+        let view = player.host.view(now);
+        let replacing = self.practice.seek_count.take().is_some();
+        let measures = self.practice.settings.count_in;
+        let count = self.practice.settings.count_seek
+            && matches!(measures, 1 | 2 | 4)
+            && (replacing
+                || !view.pending
+                    && matches!(view.status, Status::Playback(PlaybackState::Playing)));
+        self.practice.seek_warning = None;
+        self.practice.seek_count = if let Some(position) = position.filter(|_| count) {
+            Some(SeekCountIn::new(target, position, measures, now))
+        } else if player.host.try_send(Command::Seek(target), now) {
+            None
+        } else {
+            if replacing && view.pending {
+                player.host.interrupt(Command::Pause, now);
+            }
+            return false;
+        };
+        if let Some(run) = &mut self.practice.run {
+            run.manual_seek();
+        }
+        true
+    }
+
     pub(in crate::ui) fn transport_view(
         &self,
         now: Instant,
@@ -67,7 +121,8 @@ impl Panel {
         let ready = matches!(view.status, Status::Playback(_));
         let available =
             active && ready && !view.pending && observation.is_some_and(|obs| obs.fresh(now));
-        let can_interrupt = active && self.practice.active();
+        let count = self.practice.seek_count.as_ref();
+        let can_interrupt = active && (self.practice.active() || count.is_some());
         let playing = match view.status {
             Status::Playback(state) => self.practice_toggle(state) == Command::Pause,
             _ => false,
@@ -88,9 +143,14 @@ impl Panel {
             play_ready: available || can_interrupt && playing,
             stop_ready: available || can_interrupt,
             available,
+            seek_ready: available || active && ready && count.is_some(),
+            countdown: count.and_then(|count| count.remaining(now)),
             indicator: match view.status {
                 Status::Loading => Some("Loading…"),
                 _ if view.seek_target.is_some() => Some("Seeking…"),
+                _ if count.is_some_and(|count| count.remaining(now).is_none()) => {
+                    Some("Preparing count-in…")
+                }
                 Status::Playback(PlaybackState::Buffering) => Some("Buffering…"),
                 _ if view.pending => Some("Waiting…"),
                 Status::Playback(PlaybackState::Ended) => Some("Ended"),
@@ -105,7 +165,7 @@ impl Panel {
             } else {
                 view.status.label()
             },
-            warning: view.warning,
+            warning: self.practice.seek_warning.or(view.warning),
         })
     }
 

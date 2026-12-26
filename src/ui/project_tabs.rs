@@ -35,10 +35,10 @@ enum TabCommand {
 }
 
 impl FretForge {
-    pub(super) fn tab_strip(&mut self, ui: &mut Ui, frame: &eframe::Frame, height: f32) {
+    pub(super) fn tab_strip(&mut self, ui: &mut Ui, frame: &eframe::Frame, height: f32) -> f32 {
         let mut tabs = std::mem::take(&mut self.project_tabs);
         let available = self.project_commands_available();
-        let command = ui
+        let (command, end) = ui
             .add_enabled_ui(available, |ui| {
                 tabs.show(
                     ui,
@@ -54,6 +54,7 @@ impl FretForge {
             self.run_tab_command(command, ui.ctx(), frame);
             ui.ctx().request_repaint();
         }
+        end
     }
 
     fn run_tab_command(&mut self, command: TabCommand, ctx: &egui::Context, frame: &eframe::Frame) {
@@ -134,7 +135,7 @@ impl Tabs {
         active: Option<SessionId>,
         theme: Theme,
         height: f32,
-    ) -> Option<TabCommand> {
+    ) -> (Option<TabCommand>, f32) {
         let docs: Vec<_> = docs.collect();
         let names = tab_names(&docs);
         let widths: Vec<_> = docs
@@ -160,7 +161,7 @@ impl Tabs {
             ui.ctx().stop_dragging();
         }
         let mut command = None;
-        ui.horizontal_centered(|ui| {
+        let row = ui.horizontal_centered(|ui| {
             ui.set_height(height);
             ui.spacing_mut().item_spacing.x = 6.0;
             if !docs.is_empty() {
@@ -305,8 +306,9 @@ impl Tabs {
                         });
                 });
             }
+            ui.cursor().left()
         });
-        command
+        (command, row.inner)
     }
 }
 

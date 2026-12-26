@@ -1063,6 +1063,56 @@ fn count_in_holds_cursor_and_can_be_canceled() -> TestResult {
 }
 
 #[test]
+fn seeking_during_synthesis_replaces_the_sample_clock_count_in() -> TestResult {
+    use fretforge::audio::practice::Options;
+
+    let mut renderer = Renderer::new(
+        Arc::new(Sequence::new(&practice_fixture())?),
+        bank::load(None)?,
+        8000,
+        &[],
+        0.8,
+    )?;
+    renderer.command(Command::Practice(Options {
+        count_measures: 1,
+        ..Options::default()
+    }));
+    renderer.command(Command::Play {
+        seconds: 0.0,
+        speed: 2.0,
+        revision: 1,
+    });
+    renderer.command(Command::SeekWithCountIn {
+        seconds: 0.25,
+        revision: 2,
+    });
+    renderer.render(500, |_, _| {});
+    assert_eq!(renderer.position(), 0.25);
+    renderer.command(Command::SeekWithCountIn {
+        seconds: 2.0,
+        revision: 3,
+    });
+    renderer.render(7999, |_, _| {});
+    assert_eq!(renderer.position(), 2.0);
+    assert!(renderer.waiting().0);
+    renderer.render(2, |_, _| {});
+    assert!(!renderer.waiting().0 && renderer.position() > 2.0);
+    renderer.command(Command::SeekWithCountIn {
+        seconds: 3.0,
+        revision: 4,
+    });
+    renderer.command(Command::Pause { revision: 5 });
+    assert!(!renderer.waiting().0 && !renderer.playing);
+    renderer.command(Command::SeekWithCountIn {
+        seconds: 1.0,
+        revision: 6,
+    });
+    renderer.render(16_000, |l, r| assert_eq!((l, r), (0.0, 0.0)));
+    assert_eq!(renderer.position(), 1.0);
+    Ok(())
+}
+
+#[test]
 fn trainer_discards_partial_passes_clamps_and_stops_at_target() -> TestResult {
     use fretforge::audio::practice::{LoopRange, Trainer};
 

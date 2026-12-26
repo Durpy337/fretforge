@@ -8,7 +8,8 @@ use super::{
     FretForge,
     design::{self, Icon, Palette, Type, spacing},
     preferences::{Theme, Workspace},
-    projects::{Action, recent_label},
+    projects::{Action, Transition, recent_label},
+    window_chrome::DRAG_RESERVE,
 };
 
 const BRAND: f32 = 156.0;
@@ -38,6 +39,7 @@ pub(super) struct Header {
     anchor: Rect,
     trigger: egui::Id,
     return_focus: bool,
+    opened_frame: u64,
 }
 
 impl Default for Header {
@@ -48,6 +50,7 @@ impl Default for Header {
             anchor: Rect::NOTHING,
             trigger: egui::Id::NULL,
             return_focus: false,
+            opened_frame: 0,
         }
     }
 }
@@ -63,6 +66,11 @@ impl Header {
         self.trigger = response.id;
         self.first_focus = true;
         self.return_focus = false;
+        self.opened_frame = response.ctx.cumulative_frame_nr();
+    }
+
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
     }
 
     fn restore_menu_focus(&mut self, ctx: &egui::Context) {
@@ -91,7 +99,13 @@ impl FretForge {
         let height = if compact { 43.0 } else { 50.0 };
         let search_label = !compact;
         let search_width = if search_label { SEARCH } else { BUTTON };
-        let right_width = search_width + 2.0 * BUTTON + 2.0 * GAP;
+        let caption_width = self.window.width();
+        let right_width = search_width + 2.0 * BUTTON + 2.0 * GAP + caption_width;
+        let drag_reserve = if caption_width > 0.0 {
+            DRAG_RESERVE + GAP
+        } else {
+            0.0
+        };
         egui::TopBottomPanel::top("toolbar")
             .exact_height(height)
             .frame(
@@ -144,16 +158,25 @@ impl FretForge {
                         }
                     });
 
-                    let room = (ui.available_width() - right_width - GAP - 9.0).max(0.0);
-                    ui.allocate_ui_with_layout(
-                        vec2(room, height),
-                        Layout::left_to_right(Align::BOTTOM),
-                        |ui| {
-                            ui.set_min_width(room);
-                            self.tab_strip(ui, frame, height - 6.0);
-                        },
-                    );
+                    let room =
+                        (ui.available_width() - right_width - GAP - 9.0 - drag_reserve).max(0.0);
+                    let tab_end = ui
+                        .allocate_ui_with_layout(
+                            vec2(room, height),
+                            Layout::left_to_right(Align::BOTTOM),
+                            |ui| {
+                                ui.set_min_width(room);
+                                self.tab_strip(ui, frame, height - 6.0)
+                            },
+                        )
+                        .inner;
+                    if drag_reserve > 0.0 {
+                        ui.add_space(drag_reserve);
+                    }
                     let divider = ui.allocate_space(vec2(5.0, 20.0)).1;
+                    let top = ui.max_rect().top();
+                    let drag_space =
+                        Rect::from_min_max(pos2(tab_end, top), pos2(divider.left(), top + height));
                     ui.painter().vline(
                         divider.center().x,
                         divider.y_range(),
@@ -199,6 +222,15 @@ impl FretForge {
                             self.header.open(Menu::Help, &help);
                         }
                     });
+                    let close = ui
+                        .add_enabled_ui(available, |ui| {
+                            self.window
+                                .show(ui, drag_space, available && !self.header.owns_keys())
+                        })
+                        .inner;
+                    if close {
+                        self.request_transition(Transition::CloseWindow, ctx);
+                    }
                 });
             });
     }
@@ -263,13 +295,25 @@ impl FretForge {
                     Menu::About | Menu::Shortcuts => self.help_page(ui, menu, first),
                 });
             });
+        // One input frame can be laid out more than once when the modal is first sized.
+        // The opener owns that frame, including its pointer release.
+        if self.header.opened_frame == ctx.cumulative_frame_nr() {
+            return;
+        }
         if popup.should_close() {
             self.header.menu = None;
             if !popup.backdrop_response.clicked() {
                 self.header.return_focus = true;
                 ctx.request_repaint();
             }
-        } else if !ctx.input(|i| i.focused) {
+        } else if ctx.input(|i| {
+            // A child HWND can leave egui's cached focus flag false even as a header
+            // action is invoked. Dismiss on a new loss of focus, not the cached level.
+            i.events.iter().rev().find_map(|event| match event {
+                egui::Event::WindowFocused(focused) => Some(*focused),
+                _ => None,
+            }) == Some(false)
+        }) {
             self.header.menu = None;
         }
     }
@@ -471,4 +515,107 @@ fn menu_row(
         response.scroll_to_me(None);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers, PointerButton, RawInput};
+
+    fn frame(
+        app: &mut FretForge,
+        ctx: &egui::Context,
+        open: bool,
+        focused: bool,
+        events: Vec<Event>,
+    ) {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                focused,
+                events,
+                ..RawInput::default()
+            },
+            |ctx| {
+                if open {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = ui.button("Menu test trigger");
+                        app.header.open(Menu::Application, &response);
+                    });
+                }
+                app.header_menu(ctx);
+            },
+        );
+    }
+
+    #[test]
+    fn cached_foreign_focus_does_not_dismiss_an_invoked_menu() {
+        let ctx = egui::Context::default();
+        design::initialize(&ctx, Theme::Dark, true);
+        let mut app = FretForge::default();
+        frame(&mut app, &ctx, true, false, vec![]);
+        assert!(app.header.owns_keys());
+        frame(&mut app, &ctx, false, false, vec![]);
+        assert!(
+            app.header.owns_keys(),
+            "a cached focus flag is not a dismissal event"
+        );
+        frame(
+            &mut app,
+            &ctx,
+            false,
+            true,
+            vec![Event::WindowFocused(true)],
+        );
+        assert!(app.header.owns_keys());
+        frame(
+            &mut app,
+            &ctx,
+            false,
+            false,
+            vec![Event::WindowFocused(false)],
+        );
+        assert!(!app.header.owns_keys());
+    }
+
+    #[test]
+    fn a_later_escape_or_backdrop_click_closes_the_menu() {
+        let ctx = egui::Context::default();
+        design::initialize(&ctx, Theme::Dark, true);
+        let mut app = FretForge::default();
+        frame(&mut app, &ctx, true, true, vec![]);
+        frame(
+            &mut app,
+            &ctx,
+            false,
+            true,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!app.header.owns_keys());
+        frame(&mut app, &ctx, true, true, vec![]);
+        frame(&mut app, &ctx, false, true, vec![]);
+        let pos = pos2(700.0, 200.0);
+        let pointer = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            &ctx,
+            false,
+            true,
+            vec![Event::PointerMoved(pos), pointer(true)],
+        );
+        assert!(app.header.owns_keys());
+        frame(&mut app, &ctx, false, true, vec![pointer(false)]);
+        assert!(!app.header.owns_keys());
+    }
 }

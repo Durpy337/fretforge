@@ -430,12 +430,17 @@ impl FretForge {
         .recording_at(target)
     }
 
-    pub(in crate::ui) fn seek_recording_from_score(&mut self, tick: Tick, now: Instant) -> bool {
+    pub(in crate::ui) fn seek_recording_from_score(
+        &mut self,
+        tick: Tick,
+        count_in: bool,
+        now: Instant,
+    ) -> bool {
         #[cfg(all(windows, feature = "webview2"))]
-        let result = self.recording_score_seek(tick, now);
+        let result = self.recording_score_seek(tick, count_in, now);
         #[cfg(not(all(windows, feature = "webview2")))]
         let result: Result<(), &str> = {
-            let _ = (tick, now);
+            let _ = (tick, count_in, now);
             Err("Embedded video is unavailable in this build.")
         };
         if let Err(message) = result {
@@ -446,9 +451,12 @@ impl FretForge {
     }
 
     #[cfg(all(windows, feature = "webview2"))]
-    fn recording_score_seek(&mut self, tick: Tick, now: Instant) -> Result<(), &'static str> {
-        use super::bridge::Command;
-
+    fn recording_score_seek(
+        &mut self,
+        tick: Tick,
+        count_in: bool,
+        now: Instant,
+    ) -> Result<(), &'static str> {
         let document = self
             .session
             .document
@@ -529,19 +537,59 @@ impl FretForge {
         }
         .ok_or("This score position has no synchronized video time.")?;
         let (expanded, target) = destination;
-        if !player.host.try_send(Command::Seek(target.0), now) {
+        let position = count_in.then(|| timeline.position(tick as f64)).flatten();
+        if !self.session.video.practice_seek(target.0, position, now) {
             return Err("YouTube is unable to seek now. Wait for the current operation to finish.");
         }
-        if let Some(run) = &mut self.session.video.practice.run {
-            run.manual_seek();
+        if let Some(player) = &self.session.video.player {
+            player.host.trace_event(|| {
+                serde_json::json!({
+                    "kind": "score_seek", "written_tick": tick, "expanded_tick": expanded,
+                    "target_ms": target.0, "sync_mode": settings.mode,
+                })
+            });
         }
-        player.host.trace_event(|| {
-            serde_json::json!({
-                "kind": "score_seek", "written_tick": tick, "expanded_tick": expanded,
-                "target_ms": target.0, "sync_mode": settings.mode,
-            })
-        });
         Ok(())
+    }
+
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(in crate::ui) fn seek_recording_timeline(&mut self, seconds: f64, now: Instant) {
+        use fretforge::recording::reference::ReferenceMap;
+
+        let session = &mut self.session;
+        let target = (seconds * 1000.0).round() as u64;
+        let position = (|| {
+            let practice = &session.video.practice;
+            if !practice.settings.count_seek || practice.settings.count_in == 0 {
+                return None;
+            }
+            let view = session.video.player.as_ref()?.host.view(now);
+            if practice.seek_count.is_none()
+                && !matches!(
+                    view.status,
+                    super::bridge::Status::Playback(PlaybackState::Playing)
+                )
+            {
+                return None;
+            }
+            let project = &session.document.as_ref()?.project;
+            let recording = session.video.selected_recording(&project.recordings)?;
+            let order = session.playback.sync_order()?;
+            let timeline = session.playback.timeline();
+            let map = ReferenceMap::new(
+                &SyncScore::new(&project.song, order),
+                timeline,
+                recording,
+                view.duration,
+            )
+            .ok()?;
+            let authored = map.authored_at(target as f64 / 1000.0)?;
+            timeline.position(order.resolve(timeline, authored).1)
+        })();
+        if !session.video.practice_seek(target, position, now) {
+            self.notice =
+                "YouTube is unable to seek now. Wait for the current operation to finish.".into();
+        }
     }
 
     pub(in crate::ui) fn recording_projection(&mut self, now: Instant) -> Projection {

@@ -274,6 +274,18 @@ impl Transport {
         !self.external && self.anchor_time.is_some_and(|start| start > now)
     }
 
+    pub fn preview_delay(&self, now: Instant) -> Duration {
+        self.anchor_time
+            .map_or(Duration::ZERO, |start| start.saturating_duration_since(now))
+    }
+
+    pub fn hold_preview(&mut self, now: Instant, duration: Duration) {
+        if !self.external && self.state == State::Playing {
+            self.anchor_seconds = self.playback_seconds(now);
+            self.anchor_time = Some(now + duration);
+        }
+    }
+
     pub fn play(&mut self, now: Instant) {
         let end = self.map.end();
         if self.state == State::Playing || end <= 0.0 {

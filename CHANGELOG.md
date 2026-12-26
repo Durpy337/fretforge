@@ -2,6 +2,34 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.2-D.3.1 — Header and Practice interaction corrections
+
+- Prevented the FretForge menu from treating its opening input or a cached unfocused flag as dismissal.
+- Added a per-project **After seeking during playback** count-in option for tablature and committed timeline seeks. Synth counts on the audio clock, Silent uses a visual count, and YouTube waits for a confirmed paused cue before starting its visual count.
+
+### Milestone 008-D.2-D.3 — Integrated Windows title bar
+
+- Integrated the Windows caption into the application header and kept minimize, maximize/restore and guarded Close accessible in Practice Focus view.
+- Preserved native window moving, edge resizing, the system menu and saved window bounds. Added a system-decorations fallback and the native maximize hit target for Snap Layouts.
+- Minimizing parks the confirmed YouTube cue for explicit player restoration.
+
+### Milestone 008-D.2-D.2.1 — Practice visual corrections
+
+- Corrected the trainer progress arrow and added effective tuning and string count to the tuning selector while preserving track names.
+- Made the floating fretboard open at its content height and added mirrored fret inlays and open-note diamonds.
+- Distinguished loop ranges with lavender shading and larger A/B hit targets. Fret numbers now paint above the playback cursor.
+
+### Milestone 008-D.2-D.2 — Practice tools and interaction refinement
+
+- Added authored and mapped loop durations, occurrence-aware A/B handles and a transport range based on the active loop. Trainer progress remains visible with the popover closed.
+- Refined metronome, count-in, sections, bookmarks and fretboard controls. Added search and current-section badges.
+- Added timed automatic resumption, a top-row wrapped follow mode, and reduced-motion support for viewport scrolling in Practice and Focus.
+
+### Milestone 008-D.2-D.1 — Compact Practice toolbar
+
+- Replaced the permanent title and settings rows with one toolbar for track, tuning, mute and solo, practice tools, Sync, layout, zoom and Focus view.
+- Kept loop and training, clicks, bookmarks and display preferences in anchored popovers. Added a floating fretboard and access to authored tempo from Practice Options and the transport.
+
 ### Milestone 008-D.2-C — Bottom playback transport and application menu sizing
 
 - Moved shared playback into one fixed bottom row with source, repeat-aware navigation, an interactive timeline, loop indicators, speed, volume and status.

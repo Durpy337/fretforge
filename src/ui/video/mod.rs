@@ -8,7 +8,7 @@ mod dock;
 mod editor;
 mod practice;
 mod quick;
-mod sync;
+pub(super) mod sync;
 #[cfg(all(windows, feature = "webview2"))]
 mod trace;
 #[cfg(all(windows, feature = "webview2"))]

@@ -1,11 +1,15 @@
 //! Practice workspace and the native tablature viewer.
+mod follow;
 mod fretboard;
 mod layout;
+pub(super) mod loop_view;
 mod paint;
 pub(super) mod practice_controls;
+pub(super) mod practice_ui;
 mod score;
 mod symbols;
 mod sync_preview;
+mod toolbar;
 pub(super) mod tuning;
 mod viewport;
 
@@ -24,7 +28,7 @@ use self::{
     symbols::{Mark, Symbol, paint_mark},
     viewport::Viewport,
 };
-use super::{FretForge, audio_ui::mix_buttons, preferences::Workspace, projects::Transition};
+use super::{FretForge, preferences::Workspace, projects::Transition};
 pub(super) use sync_preview::{PreviewAction, SyncPreview};
 #[cfg(any(test, all(windows, feature = "webview2")))]
 pub(super) use viewport::ScrubPhase;
@@ -43,6 +47,10 @@ pub(super) struct Display {
     thickness: f32,
     highlight_measure: bool,
     auto_follow: bool,
+    auto_resume: bool,
+    resume_delay: f32,
+    wrapped_top: bool,
+    smooth_scroll: bool,
     follow_region: f32,
     smooth_horizontal_follow: bool,
     horizontal_anchor: f32,
@@ -76,6 +84,10 @@ impl Default for Display {
             thickness: 2.4,
             highlight_measure: true,
             auto_follow: true,
+            auto_resume: true,
+            resume_delay: 3.0,
+            wrapped_top: true,
+            smooth_scroll: true,
             follow_region: 0.42,
             smooth_horizontal_follow: true,
             horizontal_anchor: 0.25,
@@ -93,6 +105,7 @@ pub(super) struct Practice {
     focus: bool,
     selecting_loop: bool,
     fretboard: fretboard::Fretboard,
+    show_fretboard: bool,
     tuning: tuning::Panel,
 }
 
@@ -101,24 +114,26 @@ impl FretForge {
         ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
         ui.spacing_mut().slider_width = 70.0;
         let now = Instant::now();
-        if !self.session.practice.focus && self.session.document.is_some() {
-            self.tempo_editor(ui);
-            self.reference_controls(ui);
-        }
         let recording_active = self.session.source == super::PlaybackSource::YouTube;
-        if recording_active && !self.session.practice.focus() {
-            if !self.session.video.assisted.active() {
-                self.quick_practice_controls(ui, now);
-            }
-            self.assisted_practice_controls(ui, now);
-        }
         let recording = recording_active.then(|| self.recording_projection(now));
-        let Some(document) = &mut self.session.document else {
+        if self.session.document.is_none() {
             ui.heading("Practice");
             ui.label("Open a song to view its tablature and try silent playback.");
             if ui.button("Open Original Demo").clicked() {
                 self.open_demo = true;
             }
+            return;
+        }
+        if let Some(scale) = self.session.practice.viewport.wheel_zoom(ui) {
+            let display = &mut self.preferences.tablature;
+            display.zoom = zoom(display.zoom * scale);
+        }
+        let navigation = self.practice_toolbar(ui, recording.as_ref(), now);
+        if recording_active && !self.session.practice.focus && self.session.video.assisted.active()
+        {
+            self.assisted_practice_controls(ui, now);
+        }
+        let Some(document) = &mut self.session.document else {
             return;
         };
         let song = &mut document.project.song;
@@ -128,280 +143,60 @@ impl FretForge {
         let personal = &mut self.session.personal;
         let old_revision = viewer.tuning.revision;
         let mut derived = None;
-        if let Some(scale) = viewer.viewport.wheel_zoom(ui) {
-            display.zoom = zoom(display.zoom * scale);
-        }
         display.zoom = zoom(display.zoom);
         display.thickness = finite_range(display.thickness, 2.4, 1.0, 6.0);
         display.follow_region = finite_range(display.follow_region, 0.42, 0.25, 0.65);
         display.horizontal_anchor = finite_range(display.horizontal_anchor, 0.25, 0.10, 0.50);
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&song.title).size(26.0).strong());
-            if !song.artist.is_empty() {
-                ui.label(&song.artist);
-            }
-            if ui
-                .button(if viewer.focus {
-                    "Exit focus view"
-                } else {
-                    "Focus view"
-                })
-                .on_hover_text("Hide or restore navigation and practice panels (Escape)")
-                .clicked()
-            {
-                viewer.focus = !viewer.focus;
-                viewer.selecting_loop = false;
-            }
-        });
-        if !viewer.focus {
-            let old_track = viewer.track;
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_label("Track")
-                    .selected_text(
-                        song.tracks
-                            .get(viewer.track)
-                            .map_or("No tracks", |track| &track.name),
-                    )
-                    .show_ui(ui, |ui| {
-                        for (index, track) in song.tracks.iter().enumerate() {
-                            if ui
-                                .selectable_value(&mut viewer.track, index, &track.name)
-                                .clicked()
-                            {
-                                ui.close();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Select the track shown in tablature.");
-                if let Some(track) = song.tracks.get(viewer.track) {
-                    viewer.tuning.toolbar(
-                        ui,
-                        track,
-                        &document.project.arrangements,
-                        &mut personal.arrangements,
-                        self.preferences.practice_instrument.as_ref(),
+        if !viewer.focus
+            && let Some(track) = song.tracks.get(viewer.track)
+        {
+            let active = tuning::selected(
+                &document.project.arrangements,
+                &personal.arrangements,
+                track.id,
+            );
+            if let Some(action) = viewer.tuning.show(ui, song, track, active) {
+                let track_id = track.id;
+                self.preferences.practice_instrument = Some(action.settings);
+                if action.result.is_pitch_preserving() {
+                    let id = action.result.arrangement.id;
+                    document
+                        .project
+                        .arrangements
+                        .push(action.result.arrangement);
+                    personal.arrangements.insert(track_id, id);
+                    super::projects::Document::record_edit(
+                        &mut document.changes,
+                        &mut document.revision,
                     );
-                }
-                if let Some(track) = song.tracks.get_mut(viewer.track) {
-                    let before = super::projects::TrackSettings::read(track);
-                    mix_buttons(ui, track);
-                    if document
-                        .changes
-                        .record_track(&mut document.revision, track, before)
-                    {
+                    if action.clean_guitar_sound {
+                        let track = &mut song.tracks[viewer.track];
+                        track.instrument.preset = Some("gm:0:27".into());
                         playback.mix_track(viewer.track, track);
                     }
-                }
-                display_menu(
-                    ui,
-                    display,
-                    &mut viewer.viewport,
-                    song.tracks
-                        .get(viewer.track)
-                        .is_some_and(|track| track.performance.is_some()),
-                );
-            });
-            if old_track != viewer.track {
-                viewer.viewport.selected = viewer.viewport.selected.map(|(tick, _)| (tick, None));
-                viewer
-                    .viewport
-                    .resume_on_navigation(display.auto_follow, true);
-            }
-            if let Some(track) = song.tracks.get(viewer.track) {
-                let active = tuning::selected(
-                    &document.project.arrangements,
-                    &personal.arrangements,
-                    track.id,
-                );
-                if let Some(action) = viewer.tuning.show(ui, song, track, active) {
-                    let track_id = track.id;
-                    self.preferences.practice_instrument = Some(action.settings);
-                    if action.result.is_pitch_preserving() {
-                        let id = action.result.arrangement.id;
-                        document
-                            .project
-                            .arrangements
-                            .push(action.result.arrangement);
-                        personal.arrangements.insert(track_id, id);
-                        super::projects::Document::record_edit(
-                            &mut document.changes,
-                            &mut document.revision,
-                        );
-                        if action.clean_guitar_sound {
-                            let track = &mut song.tracks[viewer.track];
-                            track.instrument.preset = Some("gm:0:27".into());
-                            playback.mix_track(viewer.track, track);
-                        }
-                        self.notice = "Arrangement applied.".into();
-                    } else {
-                        derived = Some((action.result, track_id, action.clean_guitar_sound));
-                    }
+                    self.notice = "Arrangement applied.".into();
+                } else {
+                    derived = Some((action.result, track_id, action.clean_guitar_sound));
                 }
             }
-        }
-        ui.separator();
-
-        if let Some(recording) = &recording {
-            recording.show(ui);
-        }
-        if playback.pending_setup() {
-            ui.label("Preparing synthesized playback…");
-        }
-        if !playback.status().is_empty() {
-            ui.label(playback.status());
-        }
-        if let Some(error) = playback.repeat_error() {
-            ui.label(error);
-        }
-        let pos = (!recording_active)
-            .then(|| playback.position(now))
-            .flatten();
-        if !viewer.focus {
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_label("Layout")
-                    .selected_text(if display.mode == Mode::Wrapped {
-                        "Multiline"
-                    } else {
-                        "Horizontal"
-                    })
-                    .show_ui(ui, |ui| {
-                        for (mode, label) in [
-                            (Mode::Wrapped, "Multiline"),
-                            (Mode::Horizontal, "Horizontal"),
-                        ] {
-                            if ui
-                                .selectable_value(&mut display.mode, mode, label)
-                                .clicked()
-                            {
-                                ui.close();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Wrap measures to fit or show them in a single scrolling row.");
-                ui.add(
-                    egui::Slider::new(&mut display.zoom, 0.60..=2.0)
-                        .text("Zoom")
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-                )
-                .on_hover_text("Change notation size. Ctrl+wheel also zooms over the score.");
-                if ui.button("Reset Zoom").clicked() {
-                    display.zoom = 1.0;
-                }
-                if ui.button("Notation Guide").clicked() {
-                    viewer.guide = true;
-                }
-                if display.auto_follow
-                    && viewer.viewport.suspended
-                    && ui.button("Resume Following").clicked()
-                {
-                    viewer.viewport.suspended = false;
-                    viewer.viewport.reveal = true;
-                }
-            });
         }
         let mut recording_seek = None;
-        if !viewer.focus {
-            let controls_height = (ui.available_height() * 0.48).clamp(85.0, 300.0);
-            egui::ScrollArea::vertical()
-                .id_salt("practice_settings")
-                .max_height(controls_height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if recording_active {
-                        if let Some(order) = playback.sync_order() {
-                            let selecting = &mut viewer.selecting_loop;
-                            ui.add_enabled_ui(!self.session.video.assisted.active(), |ui| {
-                                self.session.video.practice.show(
-                                    ui,
-                                    &fretforge::recording::sync::SyncScore::new(song, order),
-                                    playback.timeline(),
-                                    recording.as_ref().and_then(|cue| cue.expanded),
-                                    viewer.viewport.selected.map(|(tick, _)| tick),
-                                    selecting,
-                                );
-                            });
-                        }
-                        ui.collapsing("Metronome and count-in settings", |ui| {
-                            ui.label("Audible clicks are available in Synthesized playback.");
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("Visual count-in before Play from A or Start trainer");
-                                let count = &mut self.session.video.practice.settings.count_in;
-                                for (value, label) in [
-                                    (0, "Off"),
-                                    (1, "1 measure"),
-                                    (2, "2 measures"),
-                                    (4, "4 measures"),
-                                ] {
-                                    ui.selectable_value(count, value, label);
-                                }
-                            });
-                        });
-                    } else {
-                        let (_, tick) = playback.occurrence(now);
-                        let previous_loop = (playback.bounds, playback.enabled);
-                        practice_controls::loop_panel(
-                            ui,
-                            playback,
-                            song,
-                            tick.round() as _,
-                            viewer.viewport.selected.map(|s| s.0),
-                            &mut viewer.selecting_loop,
-                            now,
-                        );
-                        if previous_loop != (playback.bounds, playback.enabled) {
-                            viewer.viewport.suspended = false;
-                            viewer.viewport.reveal = true;
-                        }
-                        practice_controls::click_panel(ui, playback);
-                    }
-                    let position = recording.as_ref().map_or(
-                        practice_controls::NavigationPosition::Score(viewer.viewport.selected),
-                        |video| practice_controls::NavigationPosition::Recording(video.position),
-                    );
-                    if let Some(navigation) = practice_controls::navigation(
-                        ui,
-                        personal,
-                        song,
-                        viewer.track,
-                        position,
-                        playback,
-                        now,
-                    ) {
-                        let target_track = song
-                            .tracks
-                            .iter()
-                            .position(|candidate| Some(candidate.id) == navigation.track);
-                        if recording_active {
-                            recording_seek = Some((navigation.tick, target_track, true));
-                        } else {
-                            if let Some(index) = target_track {
-                                viewer.track = index;
-                            }
-                            viewer.viewport.suspended = false;
-                            viewer.viewport.reveal = true;
-                            viewer.viewport.selected = None;
-                        }
-                    }
-                    if let (Some(track), Some(pos)) = (song.tracks.get(viewer.track), pos) {
-                        let active = tuning::selected(
-                            &document.project.arrangements,
-                            &personal.arrangements,
-                            track.id,
-                        );
-                        let (track, revision) = viewer.tuning.displayed(track, active);
-                        viewer.fretboard.show(
-                            ui,
-                            self.session.generation.wrapping_add(revision),
-                            track,
-                            playback.timeline(),
-                            pos,
-                            playback.next_written_measure(now),
-                        );
-                    }
-                });
+        if let Some(navigation) = navigation {
+            let target_track = song
+                .tracks
+                .iter()
+                .position(|candidate| Some(candidate.id) == navigation.track);
+            if recording_active {
+                recording_seek = Some((navigation.tick, target_track, true));
+            } else {
+                if let Some(index) = target_track {
+                    viewer.track = index;
+                }
+                viewer.viewport.suspended = false;
+                viewer.viewport.reveal = true;
+                viewer.viewport.selected = None;
+            }
         }
 
         let (cursor, playing, discontinuity) = recording.as_ref().map_or_else(
@@ -422,7 +217,32 @@ impl FretForge {
                 &personal.arrangements,
                 track.id,
             );
+            let capo = viewer.tuning.visual(track, active).map_or(0, |a| a.capo);
             let (track, revision) = viewer.tuning.displayed(track, active);
+            if viewer.show_fretboard && !viewer.focus {
+                viewer
+                    .fretboard
+                    .window(
+                        ui,
+                        cursor.is_some() && !recording_active && track.instrument.tuning.is_some(),
+                    )
+                    .id(ui.make_persistent_id("practice_fretboard"))
+                    .open(&mut viewer.show_fretboard)
+                    .show(ui.ctx(), |ui| {
+                        if let Some(position) = cursor.filter(|_| !recording_active) {
+                            viewer.fretboard.show(
+                                ui,
+                                self.session.generation.wrapping_add(revision),
+                                track,
+                                capo,
+                                playback.timeline(),
+                                (position, playback.next_written_measure(now)),
+                            );
+                        } else {
+                            ui.label("The fretboard follows Synth or Silent playback.");
+                        }
+                    });
+            }
             if revision != old_revision && display.auto_follow {
                 viewer.viewport.reveal = true;
             }
@@ -445,20 +265,26 @@ impl FretForge {
                         ui.label("Pitch and rhythm");
                     }
                 }
-                let range = (playback.enabled && !recording_active)
-                    .then(|| playback.bounds.0.zip(playback.bounds.1))
-                    .flatten();
                 viewer.viewport.select_sync =
                     recording_active && self.session.video.assisted.active();
-                viewer.viewport.loop_range = if recording_active {
+                viewer.viewport.loop_view = if recording_active {
                     playback.sync_order().and_then(|order| {
                         self.session
                             .video
                             .practice
-                            .painted_range(order, recording.as_ref().and_then(|cue| cue.expanded))
+                            .loop_view(order, recording.as_ref().and_then(|cue| cue.expanded))
                     })
+                } else if playback.bounds != (None, None) {
+                    let appearance = if playback.enabled && playback.countdown == Some(0) {
+                        loop_view::Appearance::Suspended
+                    } else if playback.enabled {
+                        loop_view::Appearance::Enabled
+                    } else {
+                        loop_view::Appearance::Selected
+                    };
+                    Some(loop_view::LoopView::written(playback.bounds, appearance))
                 } else {
-                    range
+                    None
                 };
                 viewer.viewport.select_loop = viewer.selecting_loop && !viewer.viewport.select_sync;
                 viewer.viewport.sync_selection = viewer
@@ -491,7 +317,7 @@ impl FretForge {
                                     "This measure is skipped in the expanded playback order."
                                         .into();
                             } else {
-                                playback.seek(sounding.0, now);
+                                playback.practice_seek(sounding.0, now);
                                 viewer
                                     .viewport
                                     .resume_on_navigation(display.auto_follow, true);
@@ -532,6 +358,26 @@ impl FretForge {
                                     viewer.selecting_loop = false;
                                 }
                                 viewer.viewport.suspended = false;
+                            }
+                        }
+                        viewport::Interaction::MoveBoundary(edge, tick) => {
+                            if recording_active {
+                                if let Some(order) = playback.sync_order() {
+                                    self.session.video.practice.move_boundary(
+                                        order,
+                                        playback.timeline(),
+                                        edge,
+                                        tick,
+                                    );
+                                }
+                            } else if let Some(bounds) = loop_view::move_boundary(
+                                playback.bounds,
+                                edge,
+                                tick,
+                                playback.timeline().end(),
+                            ) && bounds != playback.bounds
+                            {
+                                playback.move_loop_boundary(bounds, now);
                             }
                         }
                         viewport::Interaction::Range(a, b) => {
@@ -600,7 +446,7 @@ impl FretForge {
             }
         }
         if let Some((tick, track, from_navigation)) = recording_seek
-            && self.seek_recording_from_score(tick, now)
+            && self.seek_recording_from_score(tick, !from_navigation, now)
         {
             if let Some(track) = track {
                 self.session.practice.track = track;
@@ -615,67 +461,100 @@ impl FretForge {
     }
 }
 
-fn display_menu(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport, midi: bool) {
-    ui.menu_button("Display", |ui| {
-        ui.label("Technique markings");
-        ui.selectable_value(&mut display.techniques, Techniques::Full, "Full");
-        ui.selectable_value(
-            &mut display.techniques,
-            Techniques::Simplified,
-            "Simplified",
-        );
-        ui.selectable_value(&mut display.techniques, Techniques::Hidden, "Hidden");
-        ui.separator();
-        ui.checkbox(&mut display.rhythm, "Rhythm notation");
-        if midi {
-            ui.checkbox(&mut display.readable_midi, "Readable MIDI rhythm")
+fn display_settings(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport, midi: bool) {
+    ui.label("Technique markings");
+    ui.selectable_value(&mut display.techniques, Techniques::Full, "Full");
+    ui.selectable_value(
+        &mut display.techniques,
+        Techniques::Simplified,
+        "Simplified",
+    );
+    ui.selectable_value(&mut display.techniques, Techniques::Hidden, "Hidden");
+    ui.separator();
+    ui.checkbox(&mut display.rhythm, "Rhythm notation");
+    if midi {
+        ui.checkbox(&mut display.readable_midi, "Readable MIDI rhythm")
                 .on_hover_text("Group close MIDI attacks visually and mark estimated durations with ≈. Turn off for exact tick labels. Playback timing stays unchanged.");
-        }
-        ui.checkbox(&mut display.changes_only, "Tempo and meter at changes")
-            .on_hover_text("Hide repeated tempo and meter labels. Wrapped systems retain their starting context.");
-        ui.checkbox(&mut display.source_effects, "Unmapped source effects")
-            .on_hover_text("Show FX indicators for source effects retained in the score.");
-        ui.checkbox(&mut display.high_contrast, "High-contrast notation");
-        ui.checkbox(&mut display.highlight_measure, "Highlight current measure");
-        if ui
-            .checkbox(&mut display.auto_follow, "Automatic scrolling")
-            .changed()
-        {
-            viewport.suspended = false;
-            viewport.reveal = display.auto_follow;
-        }
+    }
+    ui.checkbox(&mut display.changes_only, "Tempo and meter at changes")
+        .on_hover_text(
+            "Hide repeated tempo and meter labels. Wrapped systems retain their starting context.",
+        );
+    ui.checkbox(&mut display.source_effects, "Unmapped source effects")
+        .on_hover_text("Show FX indicators for source effects retained in the score.");
+    ui.checkbox(&mut display.high_contrast, "High-contrast notation");
+    ui.checkbox(&mut display.highlight_measure, "Highlight current measure");
+    if ui
+        .checkbox(&mut display.auto_follow, "Automatically follow playhead")
+        .changed()
+    {
+        viewport.suspended = false;
+        viewport.reveal = display.auto_follow;
+    }
+    ui.add_enabled_ui(display.auto_follow, |ui| {
         ui.checkbox(
-            &mut display.smooth_horizontal_follow,
-            "Continuous horizontal follow",
-        )
-        .on_hover_text(
-            "Keep the playhead at its anchor. Turn off to scroll after it leaves a visible region.",
+            &mut display.auto_resume,
+            "Automatically resume after manual scrolling",
         );
-        ui.add(
-            egui::Slider::new(&mut display.horizontal_anchor, 0.10..=0.50)
-                .text("Horizontal playhead anchor")
-                .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-        )
-        .on_hover_text(
-            "Position measured across the score area, starting after the fixed string labels.",
+        ui.add_enabled(
+            display.auto_resume,
+            egui::Slider::new(&mut display.resume_delay, 0.5..=15.0)
+                .text("Resume delay")
+                .suffix(" s"),
         );
-        if ui.button("Reset horizontal following").clicked() {
-            display.smooth_horizontal_follow = true;
-            display.horizontal_anchor = 0.25;
-        }
-        ui.horizontal(|ui| {
-            ui.label("Cursor color");
-            let color = display.cursor_color(ui);
-            let mut rgb = [color.r(), color.g(), color.b()];
-            if ui.color_edit_button_srgb(&mut rgb).changed() {
-                display.cursor = rgb;
-            }
-            if ui.button("Use theme color").clicked() {
-                display.cursor = Display::THEME_CURSOR;
-            }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Wrapped follow position");
+            ui.selectable_value(&mut display.wrapped_top, true, "Top row");
+            ui.selectable_value(&mut display.wrapped_top, false, "Keep in view");
         });
-        ui.add(egui::Slider::new(&mut display.thickness, 1.0..=6.0).text("Cursor thickness"));
+        ui.checkbox(&mut display.smooth_scroll, "Smooth scrolling");
     });
+    ui.checkbox(
+        &mut display.smooth_horizontal_follow,
+        "Continuous horizontal follow",
+    )
+    .on_hover_text(
+        "Keep the playhead at its anchor. Turn off to scroll after it leaves a visible region.",
+    );
+    ui.add(
+        egui::Slider::new(&mut display.horizontal_anchor, 0.10..=0.50)
+            .text("Horizontal playhead anchor")
+            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+    )
+    .on_hover_text(
+        "Position measured across the score area, starting after the fixed string labels.",
+    );
+    if ui.button("Reset horizontal following").clicked() {
+        display.smooth_horizontal_follow = true;
+        display.horizontal_anchor = 0.25;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Cursor color");
+        let color = display.cursor_color(ui);
+        let (sample, _) = ui.allocate_exact_size(vec2(24.0, 16.0), Sense::hover());
+        ui.painter().rect_filled(sample, 4, color);
+        if ui.button("Use theme color").clicked() {
+            display.cursor = Display::THEME_CURSOR;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let color = display.cursor_color(ui);
+        let mut rgb = [color.r(), color.g(), color.b()];
+        let mut changed = false;
+        for (component, label) in rgb.iter_mut().zip(["Red", "Green", "Blue"]) {
+            changed |= ui
+                .add(
+                    egui::DragValue::new(component)
+                        .range(0..=255)
+                        .prefix(format!("{label} ")),
+                )
+                .changed();
+        }
+        if changed {
+            display.cursor = rgb;
+        }
+    });
+    ui.add(egui::Slider::new(&mut display.thickness, 1.0..=6.0).text("Cursor thickness"));
 }
 
 fn finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -787,6 +666,8 @@ mod session_tests {
             .set_bounds((Some(960), Some(2880)), true, now);
         app.session.playback.set_speed(0.75, now);
         app.session.playback.options.count_measures = 4;
+        app.session.playback.options.count_seek = false;
+        app.session.video.practice.settings.count_seek = false;
         let ga = app.session.document.as_mut().unwrap();
         ga.project.song.tracks[0].mixer.volume = 40;
         let mut recording = Recording::youtube("Reference A".into(), "M7lc1UVf-VE").unwrap();
@@ -838,6 +719,8 @@ mod session_tests {
                 app.session.playback.options.count_measures == 4,
                 target == a
             );
+            assert_eq!(app.session.playback.options.count_seek, target == b);
+            assert_eq!(app.session.video.practice.settings.count_seek, target == b);
             assert_eq!(
                 app.session.playback.bounds,
                 if target == a {

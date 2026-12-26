@@ -40,6 +40,7 @@ pub struct Options {
     pub count_start: bool,
     pub count_resume: bool,
     pub count_loop: bool,
+    pub count_seek: bool,
     pub rest_seconds: f64,
 }
 
@@ -54,6 +55,7 @@ impl Default for Options {
             count_start: true,
             count_resume: false,
             count_loop: false,
+            count_seek: true,
             rest_seconds: 0.0,
         }
     }
@@ -194,7 +196,7 @@ pub fn pulse_grid(meter: Meter, subdivisions: bool) -> (f64, u8) {
     (stride, meter.beats / group)
 }
 
-pub(super) fn count_parameters(position: Position, speed: f64) -> (f64, u8) {
+pub fn count_parameters(position: Position, speed: f64) -> (f64, u8) {
     let (group, beats) = pulse_grid(position.meter, false);
     let quarters =
         group * f64::from(position.meter.beat_ticks().unwrap_or(0)) / f64::from(TICKS_PER_QUARTER);

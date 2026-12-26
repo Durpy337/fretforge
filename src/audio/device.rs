@@ -526,7 +526,9 @@ impl Callback {
                             break;
                         };
                         match command {
-                            Command::Play { seconds, .. } | Command::Seek { seconds, .. } => {
+                            Command::Play { seconds, .. }
+                            | Command::Seek { seconds, .. }
+                            | Command::SeekWithCountIn { seconds, .. } => {
                                 self.floor = seconds;
                                 clock_changed = true;
                             }

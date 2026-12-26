@@ -213,13 +213,24 @@ fn position_fields(ui: &mut Ui, song: &Song, timeline: &Timeline, tick: Tick) ->
 
 impl FretForge {
     pub(super) fn tempo_editor(&mut self, ui: &mut Ui) {
+        if ui.button("Tempo editor…").clicked() {
+            self.open_tempo_editor();
+        }
+    }
+
+    pub(super) fn open_tempo_editor(&mut self) {
+        if self.session.tempo_editor.is_none()
+            && let Some(document) = &self.session.document
+        {
+            self.session.tempo_editor = Editor::new(&document.project.song);
+        }
+    }
+
+    pub(super) fn show_tempo_editor(&mut self, ui: &Ui) {
         let Some(document) = &self.session.document else {
             return;
         };
         let song = &document.project.song;
-        if ui.button("Tempo editor…").clicked() && self.session.tempo_editor.is_none() {
-            self.session.tempo_editor = Editor::new(song);
-        }
         let Some(editor) = &mut self.session.tempo_editor else {
             return;
         };

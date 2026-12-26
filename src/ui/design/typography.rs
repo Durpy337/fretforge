@@ -131,6 +131,7 @@ mod tests {
                     "‘ ’ “ ” ♯ ♭ ¼ ½ ¾",
                     "𝅝 𝅗𝅥 ♩ ♪ 𝄽",
                     "← → ± × ≤ ≥",
+                    "0/3 → 100% · F♯ Standard · 8 str",
                 ] {
                     assert!(
                         fonts.has_glyphs(&Type::Body.font(), text),

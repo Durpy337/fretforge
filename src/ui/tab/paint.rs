@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::{
     layout::{GRACE_SCALE, Hit, Layout, System, Techniques},
+    loop_view::{Appearance, LoopView, edge_x},
     score::TabScore,
     symbols::{Mark, Symbol, paint_mark},
 };
@@ -17,7 +18,7 @@ pub(super) struct Overlay<'a> {
     pub selected: Option<(Tick, Option<Uuid>)>,
     pub sync_selection: Option<Tick>,
     pub anchors: &'a [(usize, Tick)],
-    pub loop_range: Option<(Tick, Tick)>,
+    pub loop_view: Option<LoopView>,
     pub cursor: Color32,
     pub thickness: f32,
     pub highlight_measure: bool,
@@ -101,7 +102,10 @@ impl Scene<'_> {
         let m = layout.metrics;
         let font = FontId::proportional(m.text_font);
         let active = overlay.position.map(|pos| layout.measure_at(pos.tick));
-        for system in &layout.systems[layout.visible_systems(self.bounds)] {
+        let cursor = overlay.position.and_then(|pos| layout.point_at(pos.tick));
+        let mut painted_cursor = None;
+        for system_index in layout.visible_systems(self.bounds) {
+            let system = &layout.systems[system_index];
             let staff_top = system.top + system.staff;
             let staff_bottom = staff_top + layout.staff_height;
             painter.rect_filled(
@@ -111,33 +115,6 @@ impl Scene<'_> {
             );
 
             let visible = layout.visible_measures(system, self.bounds);
-            if let Some((a, b)) = overlay.loop_range {
-                for index in visible.clone() {
-                    let spec = &self.score.measures[index];
-                    let geom = &layout.measures[index];
-                    let start = a.max(spec.start);
-                    let end = b.min(spec.end);
-                    if start < end {
-                        let x = |tick| {
-                            if tick == spec.start {
-                                geom.x
-                            } else if tick == spec.end {
-                                geom.x + geom.width
-                            } else {
-                                geom.x_at(tick as f64, spec.start, spec.end, 6.0 * m.unit)
-                            }
-                        };
-                        let color = crate::ui::design::Palette::of(ui).marker;
-                        painter.line_segment(
-                            [
-                                self.at(x(start), staff_bottom + 8.0 * m.unit),
-                                self.at(x(end), staff_bottom + 8.0 * m.unit),
-                            ],
-                            Stroke::new(3.0_f32, color),
-                        );
-                    }
-                }
-            }
             let mut beat_range = None;
             if let (Some(active), Some(pos)) = (active, overlay.position)
                 && visible.contains(&active)
@@ -177,6 +154,41 @@ impl Scene<'_> {
                 );
             }
 
+            if let Some(view) = overlay.loop_view
+                && let Some((a, b)) = view.range
+            {
+                let theme = crate::ui::design::Palette::of(ui);
+                let left_clip = self.bounds.left()
+                    + if layout.options.mode == super::layout::Mode::Horizontal {
+                        layout.gutter
+                    } else {
+                        0.0
+                    };
+                for index in visible.clone() {
+                    let spec = &self.score.measures[index];
+                    let (start, end) = (a.max(spec.start), b.min(spec.end));
+                    if start >= end {
+                        continue;
+                    }
+                    let left = edge_x(layout, index, start).max(left_clip);
+                    let right = edge_x(layout, index, end).min(self.bounds.right());
+                    if left < right {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                self.at(left, staff_top - 8.0 * m.unit),
+                                self.at(right, staff_bottom + 8.0 * m.unit),
+                            ),
+                            1,
+                            view.appearance.shade(theme),
+                        );
+                        painter.hline(
+                            self.at(left, 0.0).x..=self.at(right, 0.0).x,
+                            self.at(0.0, system.top + system.height - 8.0).y,
+                            Stroke::new(1.5_f32, view.appearance.line_color(theme)),
+                        );
+                    }
+                }
+            }
             let line = Stroke::new(
                 if overlay.high_contrast { 1.4 } else { 1.0_f32 },
                 palette.staff,
@@ -212,6 +224,33 @@ impl Scene<'_> {
                         palette.secondary,
                     );
                 }
+            }
+
+            if let Some((index, p)) = cursor
+                && index == system_index
+                && p.x >= left
+                && p.x <= right
+            {
+                let head = self.at(p.x, p.y - 10.0 * m.unit);
+                let bottom = self.at(p.x, p.y + layout.staff_height + 10.0 * m.unit);
+                painter.line_segment(
+                    [head, bottom],
+                    Stroke::new(overlay.thickness + 2.0, palette.background),
+                );
+                painter.line_segment(
+                    [head, bottom],
+                    Stroke::new(overlay.thickness, overlay.cursor),
+                );
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        head,
+                        head + vec2(-5.0, -7.0) * m.unit,
+                        head + vec2(5.0, -7.0) * m.unit,
+                    ],
+                    overlay.cursor,
+                    Stroke::NONE,
+                ));
+                painted_cursor = Some(head);
             }
 
             if !visible.is_empty() {
@@ -275,6 +314,34 @@ impl Scene<'_> {
                 }
             }
         }
+        if let Some(view) = overlay.loop_view {
+            let theme = crate::ui::design::Palette::of(ui);
+            for handle in view.handles(layout, self.bounds) {
+                let anchor = self.at(handle.anchor.x, handle.anchor.y);
+                let center = self.at(handle.center.x, handle.center.y);
+                let color = theme.accent;
+                painter.line_segment(
+                    [anchor - vec2(0.0, 7.0), anchor + vec2(0.0, 7.0)],
+                    Stroke::new(1.7_f32, color),
+                );
+                painter.line_segment([anchor, center], Stroke::new(1.4_f32, color));
+                let rect = Rect::from_center_size(center, vec2(21.0, 17.0));
+                let fill = if view.appearance == Appearance::Enabled {
+                    theme.selected
+                } else {
+                    palette.background
+                };
+                painter.rect_filled(rect, 4, fill);
+                painter.rect_stroke(rect, 4, Stroke::new(1.2_f32, color), StrokeKind::Inside);
+                painter.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    handle.edge.label(),
+                    FontId::proportional(12.0),
+                    color,
+                );
+            }
+        }
         if let Some((_, p)) = overlay
             .sync_selection
             .and_then(|tick| layout.point_at(tick as f64))
@@ -303,41 +370,7 @@ impl Scene<'_> {
                 ));
             }
         }
-        if let Some((index, p)) = overlay.position.and_then(|pos| layout.point_at(pos.tick)) {
-            let system = &layout.systems[index];
-            let left = if layout.options.mode == super::layout::Mode::Horizontal {
-                self.bounds.left() + layout.gutter
-            } else {
-                self.bounds.left()
-            };
-            if p.x >= left
-                && p.x <= self.bounds.right()
-                && system.top + system.height >= self.bounds.top()
-                && system.top <= self.bounds.bottom()
-            {
-                let head = self.at(p.x, p.y - 10.0 * m.unit);
-                let bottom = self.at(p.x, p.y + layout.staff_height + 10.0 * m.unit);
-                painter.line_segment(
-                    [head, bottom],
-                    Stroke::new(overlay.thickness + 2.0, palette.background),
-                );
-                painter.line_segment(
-                    [head, bottom],
-                    Stroke::new(overlay.thickness, overlay.cursor),
-                );
-                painter.add(Shape::convex_polygon(
-                    vec![
-                        head,
-                        head + vec2(-5.0, -7.0) * m.unit,
-                        head + vec2(5.0, -7.0) * m.unit,
-                    ],
-                    overlay.cursor,
-                    Stroke::NONE,
-                ));
-                return Some(head);
-            }
-        }
-        None
+        painted_cursor
     }
 
     fn paint_measure(
@@ -410,17 +443,49 @@ impl Scene<'_> {
             }
         }
         let heading_top = system.top + system.ending_space;
-        painter.text(
-            self.at(left + 8.0 * m.unit, heading_top + 12.0 * m.unit),
-            Align2::LEFT_CENTER,
-            if self.layout.options.changes_only && !data.meter_changed && !system_start {
-                &data.heading_short
-            } else {
-                &data.heading
-            },
-            font.clone(),
-            palette.ink,
-        );
+        let heading = if self.layout.options.changes_only && !data.meter_changed && !system_start {
+            &data.heading_short
+        } else {
+            &data.heading
+        };
+        let heading_at = self.at(left + 8.0 * m.unit, heading_top + 12.0 * m.unit);
+        let mut badged = false;
+        if let Some(section) = data.section.as_deref().filter(|s| !s.trim().is_empty())
+            && let Some((prefix, suffix)) = heading.split_once(&format!("   {section}"))
+        {
+            let lead = painter.layout_no_wrap(prefix.into(), font.clone(), palette.ink);
+            let name = painter.layout_no_wrap(section.into(), font.clone(), palette.accent);
+            let tail = painter.layout_no_wrap(suffix.into(), font.clone(), palette.ink);
+            let width = lead.size().x + name.size().x + tail.size().x + 15.0 * m.unit;
+            if heading_at.x + width <= self.at(right - 6.0 * m.unit, 0.0).x {
+                let banner = Rect::from_min_size(
+                    heading_at + vec2(lead.size().x + 4.0 * m.unit, -name.size().y / 2.0 - 1.0),
+                    vec2(name.size().x + 8.0 * m.unit, name.size().y + 2.0),
+                );
+                painter.galley(
+                    heading_at - vec2(0.0, lead.size().y / 2.0),
+                    lead,
+                    palette.ink,
+                );
+                painter.rect_filled(banner, 4, palette.accent.gamma_multiply(0.16));
+                painter.galley(banner.min + vec2(4.0 * m.unit, 1.0), name, palette.accent);
+                painter.galley(
+                    eframe::egui::pos2(banner.right(), heading_at.y - tail.size().y / 2.0),
+                    tail,
+                    palette.ink,
+                );
+                badged = true;
+            }
+        }
+        if !badged {
+            painter.text(
+                heading_at,
+                Align2::LEFT_CENTER,
+                heading,
+                font.clone(),
+                palette.ink,
+            );
+        }
 
         let is_active = beat.is_some();
         if overlay.hovered == Some(Hit::Measure(index)) {

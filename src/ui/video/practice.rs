@@ -1,6 +1,14 @@
 //! Native controls for a repeat-aware recording loop. The runner owns no player.
 use std::time::Duration;
 
+use crate::ui::{
+    design::{self, Type},
+    tab::{
+        loop_view::{Appearance, Boundary, LoopView, move_boundary},
+        practice_ui,
+    },
+};
+
 use eframe::egui::{self, Ui};
 use fretforge::{
     audio::repeats::PlaybackMap,
@@ -15,7 +23,7 @@ use fretforge::{
 #[cfg(all(windows, feature = "webview2"))]
 use fretforge::recording::{
     Milliseconds, Recording,
-    practice::{Action, Frame},
+    practice::{Action, Frame, SeekCountIn},
     reference::ReferenceMap,
 };
 #[cfg(all(windows, feature = "webview2"))]
@@ -32,6 +40,10 @@ pub(in crate::ui) struct Panel {
     key: Option<Key>,
     message: &'static str,
     cancel_pending: bool,
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) seek_count: Option<SeekCountIn>,
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) seek_warning: Option<&'static str>,
 }
 
 #[cfg(all(windows, feature = "webview2"))]
@@ -54,16 +66,55 @@ impl Panel {
         #[cfg(all(windows, feature = "webview2"))]
         {
             self.key = None;
+            self.seek_count = None;
+            self.seek_warning = None;
         }
+    }
+
+    pub(in crate::ui) fn training_feedback(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<(String, String)> {
+        let run = self.run.as_ref()?;
+        let (rate, done, reps) = run.progress()?;
+        let target = progression(self.settings.trainer, &self.rates)
+            .last()
+            .copied()
+            .unwrap_or(rate);
+        let target = f32::from(target) / 10.0;
+        let compact = run.countdown(now).map_or_else(
+            || format!("{done}/{reps} → {target:.0}%"),
+            |left| format!("Rest · {left:.1} s"),
+        );
+        let details = format!(
+            "Training · {:.1}% · {done}/{reps} confirmed reps · target {target:.1}% · {} total
+{}",
+            f32::from(rate) / 10.0,
+            run.total,
+            run.status,
+        );
+        Some((compact, details))
     }
 
     pub fn active(&self) -> bool {
         self.run.is_some()
     }
 
-    pub(in crate::ui) fn transport_range(&self) -> Option<(u64, u64, bool)> {
+    pub(in crate::ui) fn transport_range(&self) -> Option<(u64, u64, Appearance)> {
         let range = self.media.as_ref()?.as_ref().ok()?;
-        Some((range.a, range.b, self.active()))
+        Some((range.a, range.b, self.appearance()))
+    }
+
+    fn appearance(&self) -> Appearance {
+        if self.run.as_ref().is_some_and(|run| run.paused())
+            || self.media.as_ref().is_some_and(Result::is_err)
+        {
+            Appearance::Suspended
+        } else if self.active() {
+            Appearance::Enabled
+        } else {
+            Appearance::Selected
+        }
     }
 
     pub fn set_bounds(&mut self, order: &PlaybackMap, bounds: (Option<Tick>, Option<Tick>)) {
@@ -128,34 +179,78 @@ impl Panel {
         is_b: bool,
     ) {
         let near = order.seconds_at_expanded(timeline, current);
-        let mut bounds = self.checked_bounds(order);
-        let minimum = if is_b { bounds.0 } else { None };
-        if let Some(tick) = order.seek_occurrence(timeline, tick, near, |tick| {
-            minimum.is_none_or(|a| a < tick)
-        }) {
-            if is_b {
-                bounds.1 = Some(tick);
-            } else {
-                bounds.0 = Some(tick);
-            }
-            self.set_bounds(order, bounds);
+        let bounds = self.checked_bounds(order);
+        let edge = if is_b { Boundary::B } else { Boundary::A };
+        let limit = order.expanded_end_tick();
+        if let Some(next) = order
+            .seek_occurrence(timeline, tick, near, |point| {
+                move_boundary(bounds, edge, point, limit).is_some()
+            })
+            .and_then(|point| move_boundary(bounds, edge, point, limit))
+        {
+            self.set_bounds(order, next);
         } else {
             self.message = "No playable occurrence matches this boundary.";
         }
     }
 
-    pub fn painted_range(
-        &self,
+    pub fn move_boundary(
+        &mut self,
         order: &PlaybackMap,
-        expanded: Option<Tick>,
-    ) -> Option<(Tick, Tick)> {
-        let (a, b) = self
-            .checked_bounds(order)
-            .0
-            .zip(self.checked_bounds(order).1)?;
-        if a >= b || b > order.expanded_end_tick() {
+        timeline: &Timeline,
+        edge: Boundary,
+        written: Tick,
+    ) {
+        let edges = self.checked_bounds(order);
+        let original = if edge == Boundary::A {
+            edges.0
+        } else {
+            edges.1
+        };
+        let Some(original) = original else { return };
+        let near = order.seconds_at_expanded(timeline, original);
+        let limit = order.expanded_end_tick();
+        if let Some(tick) = order.seek_occurrence(timeline, written, near, |tick| {
+            move_boundary(edges, edge, tick, limit).is_some()
+        }) {
+            if let Some(edges) = move_boundary(edges, edge, tick, limit) {
+                self.set_bounds(order, edges);
+            }
+        } else {
+            self.message = "No playable repeat occurrence fits the moved boundary.";
+        }
+    }
+
+    pub fn loop_view(&self, order: &PlaybackMap, expanded: Option<Tick>) -> Option<LoopView> {
+        let edges = self.checked_bounds(order);
+        let appearance = self.appearance();
+        if edges == (None, None) {
             return None;
         }
+        let bars = order.occurrences();
+        let written_edge = |tick: Tick, exclusive: bool| {
+            let point = tick.saturating_sub(Tick::from(exclusive));
+            let index = bars
+                .partition_point(|occ| occ.expanded_start <= point)
+                .checked_sub(1)?;
+            let occ = bars.get(index)?;
+            Some(occ.written_start + (tick - occ.expanded_start).min(occ.length))
+        };
+        let start_only = || LoopView {
+            range: None,
+            edges: (
+                edges.0.and_then(|a| written_edge(a, false)),
+                edges.1.and_then(|b| written_edge(b, true)),
+            ),
+            appearance,
+        };
+        let Some((a, b)) = edges
+            .0
+            .zip(edges.1)
+            .filter(|(a, b)| a < b && *b <= order.expanded_end_tick())
+        else {
+            return Some(start_only());
+        };
         let bars = order.occurrences();
         let index = |tick| {
             bars.partition_point(|occurrence| occurrence.expanded_start <= tick)
@@ -177,10 +272,18 @@ impl Panel {
             .unwrap_or(current);
         let start = bars[begin];
         let finish = bars[end];
-        Some((
+        let range = (
             start.written_start + a.saturating_sub(start.expanded_start),
             finish.written_start + (b - finish.expanded_start).min(finish.length),
-        ))
+        );
+        Some(LoopView {
+            range: Some(range),
+            edges: (
+                (begin == first).then_some(range.0),
+                (end == last).then_some(range.1),
+            ),
+            appearance,
+        })
     }
 
     fn count_in(&self, order: &PlaybackMap, timeline: &Timeline, rate: u16) -> Duration {
@@ -218,118 +321,230 @@ impl Panel {
         if end == 0 {
             return;
         }
+        let bounds = self.checked_bounds(order);
+        let authored = bounds.0.zip(bounds.1).filter(|(a, b)| a < b).map(|(a, b)| {
+            order.seconds_at_expanded(timeline, b) - order.seconds_at_expanded(timeline, a)
+        });
+        let mapped = self
+            .media
+            .as_ref()
+            .and_then(|range| range.as_ref().ok())
+            .map(|range| (range.b - range.a) as f64 / 1000.0);
+        practice_ui::loop_summary(
+            ui,
+            &practice_ui::boundary_label(timeline, Some(order), bounds.0, false),
+            &practice_ui::boundary_label(timeline, Some(order), bounds.1, true),
+            authored,
+            mapped,
+            f64::from(self.rate.unwrap_or(1000)) / 1000.0,
+        );
+        if authored.is_some() && mapped.is_none() {
+            ui.small("Recording duration requires synchronization coverage.");
+        }
         let near = point.unwrap_or(0);
         let (_, written, _) = order.resolve(timeline, order.seconds_at_expanded(timeline, near));
         let picked = tab_selection.unwrap_or(written.floor() as Tick);
-        ui.collapsing("A–B loop and training", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.toggle_value(selecting, "Select on tab")
-                    .on_hover_text("Drag across the tablature or click A and B. Turn off to seek normally.");
-                if ui.button("Set A").clicked() { self.set_written_boundary(order, timeline, picked, near, false); }
-                if ui.button("Set B").clicked() { self.set_written_boundary(order, timeline, picked, near, true); }
-                if ui.button("Loop measure").clicked()
-                    && let Some(p) = timeline.position(picked as f64)
-                {
-                    self.pick_range(order, timeline, timeline.starts()[p.measure], timeline.starts()[p.measure + 1], near);
-                }
-                ui.menu_button("Loop section", |ui| {
-                    let mut sections = song.measures.iter().enumerate()
-                        .filter_map(|(i, measure)| Some((i, measure.section.as_deref()?))).peekable();
-                    while let Some((i, name)) = sections.next() {
-                        if ui.button(format!("{name} · M{}", i + 1)).clicked() {
-                            let last = sections.peek().map_or(timeline.end(), |(j, _)| timeline.starts()[*j]);
-                            self.pick_range(order, timeline, timeline.starts()[i], last, near);
-                            ui.close();
-                        }
-                    }
-                });
-                if ui.button("Loop song").clicked() { self.set_bounds(order, (Some(0), Some(end))); }
-                if ui.button("Clear").clicked() { self.set_bounds(order, (None, None)); }
-            });
-            let mut bounds = self.checked_bounds(order);
-            ui.horizontal_wrapped(|ui| {
-                boundary_control(ui, order, timeline, "A", &mut bounds.0, 0..=end.saturating_sub(1));
-                boundary_control(ui, order, timeline, "B (exclusive)", &mut bounds.1, 1..=end);
-            });
-            if bounds != self.checked_bounds(order) { self.set_bounds(order, bounds); }
-            if self.settings.structure.is_some() && self.settings.structure != Some(order.structure()) {
-                ui.small("The repeat structure changed. Select the loop boundaries again.");
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .toggle_value(selecting, "Select on tab")
+                .on_hover_text(
+                    "Drag across the tablature or click A and B. Turn off to seek normally.",
+                )
+                .changed()
+                && *selecting
+            {
+                ui.close();
             }
-            let valid = self.media.as_ref().and_then(|m| m.as_ref().ok()).zip(self.rate)
-                .is_some_and(|(range, rate)| range.check_rate(rate).is_ok());
-            if let Some(Err(error)) = &self.media {
-                ui.small(error);
-            } else if !valid && bounds.0.zip(bounds.1).is_some() {
-                if let Some((range, rate)) = self.media.as_ref().and_then(|m| m.as_ref().ok()).zip(self.rate) {
-                    if let Err(error) = range.check_rate(rate) { ui.small(error); }
-                } else {
-                    ui.small("Load a visible player and wait for confirmed synchronization coverage.");
+            if ui.button("Set A").clicked() {
+                self.set_written_boundary(order, timeline, picked, near, false);
+            }
+            if ui.button("Set B").clicked() {
+                self.set_written_boundary(order, timeline, picked, near, true);
+            }
+            if ui.button("Loop measure").clicked()
+                && let Some(p) = timeline.position(picked as f64)
+            {
+                self.pick_range(
+                    order,
+                    timeline,
+                    timeline.starts()[p.measure],
+                    timeline.starts()[p.measure + 1],
+                    near,
+                );
+            }
+
+            if ui.button("Loop song").clicked() {
+                self.set_bounds(order, (Some(0), Some(end)));
+            }
+            if ui.button("Clear").clicked() {
+                self.set_bounds(order, (None, None));
+            }
+        });
+        ui.collapsing("Loop section", |ui| {
+            let mut sections = song
+                .measures
+                .iter()
+                .enumerate()
+                .filter_map(|(i, measure)| Some((i, measure.section.as_deref()?)))
+                .peekable();
+            while let Some((i, name)) = sections.next() {
+                if ui.button(format!("{name} · M{}", i + 1)).clicked() {
+                    let last = sections
+                        .peek()
+                        .map_or(timeline.end(), |(j, _)| timeline.starts()[*j]);
+                    self.pick_range(order, timeline, timeline.starts()[i], last, near);
+                    ui.close();
                 }
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(valid || self.active(), egui::Button::new(if self.active() { "Turn loop off" } else { "Activate loop" })).clicked() {
-                    self.toggle();
+        });
+        let mut bounds = self.checked_bounds(order);
+        ui.collapsing("Advanced · expanded ticks and passes", |ui| {
+            boundary_control(
+                ui,
+                order,
+                timeline,
+                "A",
+                &mut bounds.0,
+                0..=end.saturating_sub(1),
+            );
+            boundary_control(ui, order, timeline, "B (exclusive)", &mut bounds.1, 1..=end);
+        });
+        if bounds != self.checked_bounds(order) && bounds.0.zip(bounds.1).is_none_or(|(a, b)| a < b)
+        {
+            self.set_bounds(order, bounds);
+        }
+        if self.settings.structure.is_some() && self.settings.structure != Some(order.structure()) {
+            ui.small("The repeat structure changed. Select the loop boundaries again.");
+        }
+        let valid = self
+            .media
+            .as_ref()
+            .and_then(|m| m.as_ref().ok())
+            .zip(self.rate)
+            .is_some_and(|(range, rate)| range.check_rate(rate).is_ok());
+        if let Some(Err(error)) = &self.media {
+            ui.small(error);
+        } else if !valid && bounds.0.zip(bounds.1).is_some() {
+            if let Some((range, rate)) = self
+                .media
+                .as_ref()
+                .and_then(|m| m.as_ref().ok())
+                .zip(self.rate)
+            {
+                if let Err(error) = range.check_rate(rate) {
+                    ui.small(error);
                 }
-                let can_start = self.run.as_ref().is_some_and(|run| !run.busy());
-                if ui.add_enabled(valid && can_start, egui::Button::new("Play from A")).clicked() {
-                    let count = self.count_in(order, timeline, self.rate.unwrap_or(1000));
-                    if let Some(run) = &mut self.run { run.start(count); }
+            } else {
+                ui.small("Load a visible player and wait for confirmed synchronization coverage.");
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            let mut active = self.active();
+            if ui
+                .add_enabled_ui(valid || active, |ui| {
+                    design::switch(
+                        ui,
+                        &mut active,
+                        "Enable A–B loop",
+                        "Repeat from A up to the exclusive B boundary.",
+                    )
+                })
+                .inner
+                .changed()
+            {
+                self.toggle();
+            }
+            let can_start = self.run.as_ref().is_some_and(|run| !run.busy());
+            if ui
+                .add_enabled(valid && can_start, egui::Button::new("Play from A"))
+                .clicked()
+            {
+                self.cancel_seek_count();
+                let count = self.count_in(order, timeline, self.rate.unwrap_or(1000));
+                if let Some(run) = &mut self.run {
+                    run.start(count);
                 }
-                let rest = ui.add(egui::DragValue::new(&mut self.settings.rest_seconds).range(0.0..=30.0)
-                    .speed(0.1).prefix("Loop rest ").suffix(" s"));
-                if rest.changed() { self.clear_run(); }
-            });
-            let setup = &mut self.settings.trainer;
-            let before = *setup;
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::DragValue::new(&mut setup.start_percent).range(25..=200).prefix("Start ").suffix("%"));
-                ui.add(egui::DragValue::new(&mut setup.target_percent).range(setup.start_percent..=200).prefix("Target ").suffix("%"));
-                ui.add(egui::DragValue::new(&mut setup.increment).range(1..=175).prefix("Step ").suffix("%"));
-                ui.add(egui::DragValue::new(&mut setup.repetitions).range(1..=100).prefix("Reps per stage "));
-                ui.checkbox(&mut setup.stop_at_target, "Stop after target repetitions");
-            });
-            let config = *setup;
-            if config != before && let Some(run) = &mut self.run && run.progress().is_some() {
-                self.cancel_pending |= run.busy();
-                run.cancel_training();
             }
-            let plan = progression(config, &self.rates);
-            let fastest = plan.last().copied();
-            if !plan.is_empty() {
-                let rates = plan.iter().map(|&rate| format!("{:.1}%", f32::from(rate) / 10.0)).collect::<Vec<_>>().join(" → ");
-                ui.small(format!("Supported progression · {rates}"));
+            let rest = ui.add(
+                egui::DragValue::new(&mut self.settings.rest_seconds)
+                    .range(0.0..=30.0)
+                    .speed(0.1)
+                    .prefix("Rest between repetitions ")
+                    .suffix(" s"),
+            );
+            if rest.changed() {
+                self.clear_run();
             }
-            let ready = self.media.as_ref().and_then(|m| m.as_ref().ok()).zip(fastest)
-                .filter(|(range, rate)| range.check_rate(*rate).is_ok());
-            if ui.add_enabled(ready.is_some() && self.run.as_ref().is_none_or(|run| !run.busy()), egui::Button::new("Start trainer"))
+        });
+        ui.separator();
+        ui.label(Type::Section.text("Progressive speed training"));
+        let setup = &mut self.settings.trainer;
+        let before = *setup;
+        practice_ui::trainer_fields(ui, setup);
+        let config = *setup;
+        if config != before
+            && let Some(run) = &mut self.run
+            && run.progress().is_some()
+        {
+            self.cancel_pending |= run.busy();
+            run.cancel_training();
+        }
+        let plan = progression(config, &self.rates);
+        let fastest = plan.last().copied();
+        if !plan.is_empty() {
+            let rates = plan
+                .iter()
+                .map(|&rate| format!("{:.1}%", f32::from(rate) / 10.0))
+                .collect::<Vec<_>>()
+                .join(" → ");
+            ui.small(format!("Supported progression · {rates}"));
+        }
+        let ready = self
+            .media
+            .as_ref()
+            .and_then(|m| m.as_ref().ok())
+            .zip(fastest)
+            .filter(|(range, rate)| range.check_rate(*rate).is_ok());
+        if ui.add_enabled(ready.is_some() && self.run.as_ref().is_none_or(|run| !run.busy()), egui::Button::new("Start trainer"))
                 .on_disabled_hover_text("Wait for supported rates and select a loop of at least 1.5 seconds at the fastest training speed.")
                 .clicked()
                 && let Some((&range, _)) = ready
             {
+                self.cancel_seek_count();
                 let count = self.count_in(order, timeline, plan[0]);
                 let mut run = Run::new(range, self.settings.rest_seconds);
                 run.train(config, plan, count);
                 self.clear_run();
                 self.run = Some(run);
             }
-            if let Some(run) = &mut self.run {
-                ui.label(run.status);
-                if let Some((rate, completed, reps)) = run.progress() {
-                    ui.label(format!("Training · {:.1}% stage · {completed}/{reps} repetitions · {} total", f32::from(rate) / 10.0, run.total));
-                    if ui.button("Cancel trainer").clicked() {
-                        self.cancel_pending |= run.busy();
-                        run.cancel_training();
-                    }
-                } else {
-                    ui.small(format!("{} completed loop passes", run.total));
+        if let Some(run) = &mut self.run {
+            ui.label(run.status);
+            if let Some((rate, completed, reps)) = run.progress() {
+                ui.label(format!(
+                    "Training · {:.1}% stage · {completed}/{reps} repetitions · {} total",
+                    f32::from(rate) / 10.0,
+                    run.total
+                ));
+                if ui.button("Stop training").clicked() {
+                    self.cancel_pending |= run.busy();
+                    run.cancel_training();
                 }
-                if let Some(remaining) = run.countdown(std::time::Instant::now()) {
-                    ui.strong(format!("Resume in {:.1} s", remaining));
-                }
-            } else if !self.message.is_empty() {
-                ui.small(self.message);
+            } else {
+                ui.small(format!("{} completed loop passes", run.total));
             }
-        });
+            if let Some(remaining) = run.countdown(std::time::Instant::now()) {
+                ui.strong(format!("Resume in {:.1} s", remaining));
+            }
+        } else if !self.message.is_empty() {
+            ui.small(self.message);
+        }
+    }
+
+    fn cancel_seek_count(&mut self) {
+        #[cfg(all(windows, feature = "webview2"))]
+        if self.seek_count.take().is_some() {
+            self.cancel_pending = true;
+        }
     }
 }
 
@@ -341,19 +556,7 @@ fn boundary_control(
     tick: &mut Option<Tick>,
     limits: std::ops::RangeInclusive<Tick>,
 ) {
-    let mut value = tick.unwrap_or(*limits.start());
-    let label = ui.label(label);
-    if ui
-        .add(
-            egui::DragValue::new(&mut value)
-                .range(limits)
-                .suffix(" expanded tick"),
-        )
-        .labelled_by(label.id)
-        .changed()
-    {
-        *tick = Some(value);
-    }
+    practice_ui::advanced_tick(ui, label, tick, limits);
     if let Some(value) = tick {
         let value = *value;
         let end = order.expanded_end_tick();
@@ -388,8 +591,6 @@ fn boundary_control(
                 }
             }
         }
-    } else {
-        ui.small("Unset");
     }
 }
 
@@ -440,6 +641,47 @@ impl super::super::FretForge {
         }
         if !matches!(view.status, Status::Playback(_)) {
             practice.interrupt();
+            return;
+        }
+        let send = |action| match action {
+            Action::Pause => player.host.try_send(Command::Pause, now),
+            Action::Seek(time) => player.host.seek_practice(time, now),
+            Action::Play => player.host.try_send(Command::Play, now),
+            Action::Rate(rate) => player.host.try_send(Command::Rate(rate), now),
+        };
+        if let Some(mut count) = practice.seek_count.take() {
+            let counting = count.remaining(now).is_some();
+            match count.update(Frame {
+                now,
+                observation: view.observation,
+                pending: view.pending,
+                failed: view.warning.is_some(),
+            }) {
+                Ok(action) => {
+                    if !action.is_none_or(send) {
+                        practice.seek_warning = Some(
+                            "YouTube could not complete the seek count-in. Press Play to continue.",
+                        );
+                    } else if action == Some(Action::Play) {
+                        player
+                            .host
+                            .trace_event(|| serde_json::json!({ "kind": "seek_count_in_resume" }));
+                    } else {
+                        if !counting && count.remaining(now).is_some() {
+                            player.host.trace_event(|| {
+                                serde_json::json!({
+                                    "kind": "seek_count_in_start",
+                                    "position_ms": view.observation.map(|sample| sample.position.0),
+                                    "rate_milli": view.observation.map(|sample| sample.rate_milli),
+                                })
+                            });
+                        }
+                        practice.seek_count = Some(count);
+                        context.request_repaint_after(Duration::from_millis(60));
+                    }
+                }
+                Err(reason) => practice.seek_warning = Some(reason),
+            }
             return;
         }
         practice.rates.clone_from(&view.rates);
@@ -493,13 +735,7 @@ impl super::super::FretForge {
             failed: view.warning.is_some(),
         };
         if let Some(action) = run.update(frame) {
-            let delivered = match action {
-                Action::Pause => player.host.try_send(Command::Pause, now),
-                Action::Seek(time) => player.host.seek_practice(time, now),
-                Action::Play => player.host.try_send(Command::Play, now),
-                Action::Rate(rate) => player.host.try_send(Command::Rate(rate), now),
-            };
-            if !delivered {
+            if !send(action) {
                 run.suspend(
                     "YouTube could not receive the practice command. Use Play from A to retry.",
                 );

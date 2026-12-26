@@ -93,7 +93,7 @@ Use **A–B loop and training** to set A and B from the selection or cursor, ent
 
 The trainer works with an enabled synthesized loop. Start or restart initializes the selected speed, target, increment and repetitions. The shared Pause and Play controls suspend and resume. A seek into the middle or a pause mid-pass invalidates that pass for training. Playback of a fresh full pass counts at B. Stop returns to the beginning and preserves the trainer's completed stages. Manual speed changes, changing loop boundaries or toggling the loop cancel training. Editing the trainer's stage settings takes effect on restart. The loop's rest setting applies to the next wrap. At the target, the trainer either continues with that speed or pauses at B after the configured repetitions.
 
-Metronome and count-in settings are in an expandable Practice panel. Compound meters such as 6/8 use dotted-quarter pulses, with optional denominator subdivisions. Simple meters use denominator beats and optional half-beat subdivisions. Count-in can precede starting, resuming, and loop repetitions. It holds the playhead at the destination while generating the selected number of measures at the destination meter and tempo.
+Metronome and count-in settings open from the Practice toolbar. Compound meters such as 6/8 use dotted-quarter pulses, with optional denominator subdivisions. Simple meters use denominator beats and optional half-beat subdivisions. Count-in can precede starting, resuming, and loop repetitions. The separate seek option defaults on when a duration is configured and holds the resolved position after a manual score or timeline seek during playback. Synth generates clicks at the destination tempo and meter scaled by playback speed. Silent practice shows a visual seek count. YouTube can show a visual count after a paused cue is confirmed within synchronization coverage. Seeking while paused preserves the paused state.
 
 Practice bookmarks are local and keyed by project UUID. A point bookmark can refer to a selected note UUID or a written tick. A range bookmark captures the active loop. Bookmarks also store a name, notes, speed, and optional track. Note UUIDs follow moved notes and become unavailable when those notes are removed. Numeric positions are validated against score length. Edits that leave a tick in range can change the music at that location. Last track, written position and compatible repeat occurrence, speed, loop, layout, zoom, metronome and count-in settings restore without starting audio. Shared section markers remain directly available from the score.
 
@@ -106,7 +106,7 @@ The optional fretboard uses the displayed instrument's string order, tuning, and
 | Ctrl+Left / Ctrl+Right | Previous or next measure occurrence |
 | L | Toggle looping |
 | A / B | Set the respective boundary at the current written position |
-| M / C | Toggle metronome or count-in in synthesized mode |
+| M / C | Toggle the synthesized metronome or the current source’s count-in duration |
 | Escape | Close the notation guide or exit Focus view |
 
 Practice shortcuts yield to text and numeric editors and project dialogs.
@@ -135,7 +135,7 @@ Export MIDI writes a new type 1 file using the expanded score at its authored te
 
 ## Practice instrument and tuning controls
 
-Practice shows the current instrument, effective open pitches, fret count and active arrangement. A melodic MIDI track offers Convert to Guitar Tab, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
+Practice uses one toolbar for the displayed track, effective tuning, authored mute and solo, practice tools, recording synchronization and view settings. The project tab identifies the song. Tuning details are available on hover and in the tuning menu. A melodic MIDI track offers Convert to Guitar Tab, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
 
 ## Unified Import Song
 

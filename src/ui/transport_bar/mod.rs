@@ -38,6 +38,8 @@ pub(in crate::ui) struct RecordingView {
     pub play_ready: bool,
     pub stop_ready: bool,
     pub available: bool,
+    pub seek_ready: bool,
+    pub countdown: Option<u16>,
     pub indicator: Option<&'static str>,
     pub status: &'static str,
     pub warning: Option<&'static str>,
@@ -121,8 +123,8 @@ impl FretForge {
         } else {
             video.and_then(|v| v.rate)
         };
-        let ready = video.is_some_and(|v| v.available) && !reference;
-        let seek_ready = duration > 0.0 && (local || ready);
+        let seek_ready =
+            duration > 0.0 && (local || !reference && video.is_some_and(|v| v.seek_ready));
         let player_action = self.transport_player_action();
         let diameter = if compact { 38.0 } else { 44.0 };
 
@@ -315,24 +317,20 @@ impl FretForge {
     }
 
     fn transport_loop(&self, local: bool, reference: bool) -> Option<LoopRange> {
+        use crate::ui::tab::loop_view::Appearance;
         if local {
             let playback = &self.session.playback;
-            let timeline = playback.timeline();
-            let time = |tick: Tick| {
-                playback.sync_order().map_or_else(
-                    || timeline.seconds_at(tick as f64),
-                    |order| order.seconds_at_expanded(timeline, tick),
-                )
-            };
-            playback
-                .bounds
-                .0
-                .zip(playback.bounds.1)
-                .map(|(a, b)| LoopRange {
-                    a: time(a),
-                    b: time(b),
-                    enabled: playback.enabled,
-                })
+            playback.loop_region().map(|range| LoopRange {
+                a: range.start,
+                b: range.end,
+                appearance: if playback.enabled && playback.countdown == Some(0) {
+                    Appearance::Suspended
+                } else if playback.enabled {
+                    Appearance::Enabled
+                } else {
+                    Appearance::Selected
+                },
+            })
         } else if reference {
             None
         } else {
@@ -340,23 +338,21 @@ impl FretForge {
                 .video
                 .practice
                 .transport_range()
-                .map(|(a, b, enabled)| LoopRange {
+                .map(|(a, b, appearance)| LoopRange {
                     a: a as f64 / 1000.0,
                     b: b as f64 / 1000.0,
-                    enabled,
+                    appearance,
                 })
         }
     }
 
     fn transport_seek(&mut self, seconds: f64, now: Instant) {
         if self.session.source != PlaybackSource::YouTube {
-            self.session.playback.seek_seconds(seconds, now);
+            self.session.playback.practice_seek_seconds(seconds, now);
             self.reveal_transport_seek();
         } else {
             #[cfg(all(windows, feature = "webview2"))]
-            self.session
-                .video
-                .transport_command(RecordingAction::Seek(seconds), now);
+            self.seek_recording_timeline(seconds, now);
         }
     }
 

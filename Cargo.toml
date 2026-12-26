@@ -24,9 +24,9 @@ scraper = { version = "0.29", default-features = false }
 
 [features]
 default = ["webview2"]
-webview2 = ["dep:raw-window-handle", "dep:webview2-com", "dep:windows"]
+webview2 = ["dep:webview2-com", "windows/Win32_System_Com", "windows/Win32_Storage_Packaging_Appx"]
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = { version = "0.6.2", optional = true }
+raw-window-handle = "0.6.2"
 webview2-com = { version = "0.39.1", optional = true }
-windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_Storage_Packaging_Appx", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

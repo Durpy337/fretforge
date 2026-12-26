@@ -6,14 +6,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use fretforge::{
     audio::{
         bank::{BankSet, Library, Preset},
         device::{Output, Settings},
-        practice::{LoopRange, Options, Trainer},
+        practice::{LoopRange, Options, Trainer, count_parameters},
         sequence::Sequence,
         synth::{Command, TrackMix},
     },
@@ -43,6 +43,7 @@ pub(super) struct Audition {
     pub training_total: u32,
     pub training_target: u16,
     pub countdown: Option<u16>,
+    preview_seek_count: Option<(f64, u16)>,
     played: bool,
     parked: bool,
 }
@@ -147,6 +148,7 @@ impl Audition {
         self.training_progress = [0; 4];
         self.training_total = 0;
         self.countdown = None;
+        self.preview_seek_count = None;
         self.played = false;
     }
 
@@ -159,6 +161,7 @@ impl Audition {
         self.job = None;
         self.pending.clear();
         self.countdown = None;
+        self.preview_seek_count = None;
         self.transport = Transport::new(song);
         self.transport.set_speed(speed, now);
         if !was_stopped {
@@ -204,6 +207,10 @@ impl Audition {
         self.update(now);
         self.settings.silent = silent;
         if silent {
+            if self.countdown.take().is_some() {
+                self.transport.pause(now);
+                self.preview_seek_count = None;
+            }
             self.cancel_training();
             let revision = self.next_revision();
             self.send(Command::Pause { revision });
@@ -216,6 +223,10 @@ impl Audition {
     fn enable_synth(&mut self, now: Instant) {
         self.send(Command::Practice(self.options));
         self.send(Command::Loop(self.region.filter(|_| self.enabled)));
+        if self.preview_seek_count.take().is_some() {
+            self.transport.pause(now);
+            self.countdown = None;
+        }
         self.transport.set_external(true, now);
         if self.transport.state() == State::Playing {
             let seconds = self.transport.playback_seconds(now);
@@ -296,7 +307,16 @@ impl Audition {
                 self.transport
                     .wrap_preview(region, self.options.rest_seconds, now);
             }
-            self.countdown = self.transport.preview_waiting(now).then_some(0);
+            self.countdown = if self.transport.preview_waiting(now) {
+                Some(self.preview_seek_count.map_or(0, |(period, pulses)| {
+                    ((self.transport.preview_delay(now).as_secs_f64() * self.speed() / period)
+                        .ceil() as u16)
+                        .min(pulses)
+                }))
+            } else {
+                self.preview_seek_count = None;
+                None
+            };
         }
         self.transport.update(now)
     }
@@ -412,6 +432,7 @@ impl Audition {
         self.update(now);
         self.transport.pause(now);
         self.countdown = None;
+        self.preview_seek_count = None;
         if self.synthesized() {
             let revision = self.next_revision();
             self.send(Command::Pause { revision });
@@ -422,6 +443,7 @@ impl Audition {
         self.transport.stop();
         self.played = false;
         self.countdown = None;
+        self.preview_seek_count = None;
         if self.synthesized() {
             let revision = self.next_revision();
             self.send(Command::Stop { revision });
@@ -431,27 +453,75 @@ impl Audition {
     pub fn seek(&mut self, tick: Tick, now: Instant) {
         self.update(now);
         self.transport.seek(tick, now);
-        self.send_seek(now);
+        self.send_seek(false, now);
     }
 
     pub fn seek_seconds(&mut self, seconds: f64, now: Instant) {
         self.transport.seek_seconds(seconds, now);
-        self.send_seek(now);
+        self.send_seek(false, now);
     }
 
-    fn send_seek(&mut self, now: Instant) {
+    pub fn practice_seek(&mut self, tick: Tick, now: Instant) {
+        self.update(now);
+        self.transport.seek(tick, now);
+        self.send_seek(true, now);
+    }
+
+    pub fn practice_seek_seconds(&mut self, seconds: f64, now: Instant) {
+        self.update(now);
+        self.transport.seek_seconds(seconds, now);
+        self.send_seek(true, now);
+    }
+
+    fn send_seek(&mut self, manual: bool, now: Instant) {
         self.countdown = None;
+        self.preview_seek_count = None;
+        let seconds = self.transport.playback_seconds(now);
+        let wait = if manual
+            && self.options.count_seek
+            && self.options.count_length() > 0
+            && self.state() == State::Playing
+            && seconds < self.transport.end_seconds()
+        {
+            let (_, written, _) = self.transport.expanded_position(now);
+            self.timeline().position(written).map(|position| {
+                let (period, beats) = count_parameters(position, 1.0);
+                (
+                    period,
+                    u16::from(beats) * u16::from(self.options.count_length()),
+                )
+            })
+        } else {
+            None
+        };
+        self.countdown = wait.map(|(_, pulses)| pulses);
         if self.synthesized() {
-            let seconds = self.transport.playback_seconds(now);
             let revision = self.next_revision();
-            self.send(Command::Seek { seconds, revision });
+            self.send(if wait.is_some() {
+                Command::SeekWithCountIn { seconds, revision }
+            } else {
+                Command::Seek { seconds, revision }
+            });
+        } else if let Some((period, pulses)) = wait {
+            self.preview_seek_count = Some((period, pulses));
+            self.transport.hold_preview(
+                now,
+                Duration::from_secs_f64(period * f64::from(pulses) / self.speed()),
+            );
         }
     }
 
     pub fn set_speed(&mut self, speed: f64, now: Instant) {
         self.update(now);
         self.cancel_training();
+        let remaining = self
+            .preview_seek_count
+            .map(|_| self.transport.preview_delay(now).as_secs_f64() * self.speed());
         self.transport.set_speed(speed, now);
+        if let Some(remaining) = remaining {
+            self.transport
+                .hold_preview(now, Duration::from_secs_f64(remaining / self.speed()));
+        }
         if self.synthesized() {
             self.send(Command::Speed(self.speed()));
         }
@@ -534,6 +604,23 @@ impl Audition {
         enabled: bool,
         now: Instant,
     ) {
+        self.set_bounds_near(bounds, enabled, self.progress(now).0, now);
+    }
+
+    pub fn move_loop_boundary(&mut self, bounds: (Option<Tick>, Option<Tick>), now: Instant) {
+        let near = self
+            .region
+            .map_or_else(|| self.progress(now).0, |range| range.start);
+        self.set_bounds_near(bounds, self.enabled, near, now);
+    }
+
+    fn set_bounds_near(
+        &mut self,
+        bounds: (Option<Tick>, Option<Tick>),
+        enabled: bool,
+        near: f64,
+        now: Instant,
+    ) {
         self.bounds = bounds;
         self.region = bounds.0.zip(bounds.1).and_then(|(a, b)| {
             if a == 0 && b == self.timeline().end() {
@@ -545,7 +632,7 @@ impl Audition {
             } else {
                 self.transport
                     .order()
-                    .practice_range(self.timeline(), a, b, self.progress(now).0)
+                    .practice_range(self.timeline(), a, b, near)
             }
         });
         self.enabled = enabled && self.region.is_some();
@@ -566,6 +653,10 @@ impl Audition {
         }
         self.cancel_training();
         self.apply_loop(now);
+    }
+
+    pub fn loop_region(&self) -> Option<LoopRange> {
+        self.region
     }
 
     pub fn loop_valid(&self) -> bool {
@@ -792,6 +883,98 @@ pub(super) fn track_mix(track: &Track, default_guitar: u8) -> TrackMix {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn repeat_audition() -> Audition {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        Audition {
+            transport: Transport::new(&project.song),
+            options: Options {
+                count_measures: 1,
+                ..Default::default()
+            },
+            ..Audition::default()
+        }
+    }
+
+    #[test]
+    fn visual_seek_count_in_holds_the_second_occurrence_at_the_effective_speed() {
+        let mut player = repeat_audition();
+        let now = Instant::now();
+        let order = player.transport.order();
+        let measure = order
+            .occurrences()
+            .iter()
+            .find(|entry| order.occurrences_for_measure(entry.measure).len() > 1)
+            .unwrap()
+            .measure;
+        let passes = order.occurrences_for_measure(measure);
+        let pass = *passes.get(1).expect("repeated first measure");
+        let second = order.occurrences()[pass];
+        let target = second.written_start + 120;
+        let position = player.timeline().position(target as f64).unwrap();
+        let (period, beats) = count_parameters(position, 2.0);
+        player.seek_seconds(second.seconds, now);
+        player.set_speed(2.0, now);
+        player.play(now);
+        player.practice_seek(target, now);
+        let cue = player.progress(now).0;
+        let wait = Duration::from_secs_f64(f64::from(beats) * period);
+        assert_eq!(player.occurrence(now).0, pass);
+        assert_eq!(player.countdown, Some(u16::from(beats)));
+        player.update(now + wait - Duration::from_millis(20));
+        assert_eq!(
+            player.progress(now + wait - Duration::from_millis(20)).0,
+            cue
+        );
+        player.update(now + wait + Duration::from_millis(20));
+        assert!(player.progress(now + wait + Duration::from_millis(20)).0 > cue);
+        assert_eq!(player.countdown, None);
+    }
+
+    #[test]
+    fn a_new_seek_replaces_the_count_and_pause_and_stop_cancel_continuation() {
+        let mut player = repeat_audition();
+        let start = Instant::now();
+        player.play(start);
+        player.practice_seek_seconds(1.0, start);
+        let next = start + Duration::from_millis(900);
+        player.practice_seek_seconds(3.0, next);
+        assert_eq!(player.countdown, Some(4));
+        let almost = next + Duration::from_secs(2);
+        player.update(almost);
+        assert_eq!(player.progress(almost).0, 3.0);
+        player.pause(almost);
+        let later = almost + Duration::from_secs(10);
+        player.update(later);
+        assert_eq!(player.state(), State::Paused);
+        assert_eq!(player.countdown, None);
+        assert_eq!(player.progress(later).0, 3.0);
+        player.play(later);
+        player.practice_seek_seconds(5.0, later);
+        assert!(player.countdown.is_some());
+        player.stop();
+        player.update(later + Duration::from_secs(12));
+        assert_eq!(player.state(), State::Stopped);
+        assert_eq!(player.countdown, None);
+    }
+
+    #[test]
+    fn paused_and_disabled_seeks_do_not_begin_a_count_in() {
+        let mut player = repeat_audition();
+        let now = Instant::now();
+        player.pause(now);
+        player.practice_seek(480, now);
+        assert_eq!(player.state(), State::Paused);
+        assert_eq!(player.countdown, None);
+        player.play(now);
+        player.options.count_seek = false;
+        player.practice_seek_seconds(3.0, now);
+        assert_eq!(player.countdown, None);
+        assert!(player.progress(now + Duration::from_millis(100)).0 > 3.0);
+    }
 
     #[test]
     fn failed_setup_leaves_silent_transport_running() {

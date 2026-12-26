@@ -7,7 +7,7 @@ use crate::ui::design::{Palette, tooltips};
 pub(super) struct LoopRange {
     pub a: f64,
     pub b: f64,
-    pub enabled: bool,
+    pub appearance: crate::ui::tab::loop_view::Appearance,
 }
 
 pub(super) fn show(
@@ -63,11 +63,7 @@ pub(super) fn show(
             ui.painter().rect_filled(rail(x_at(value)), 2, p.accent);
         }
         if let Some(bounds) = bounds.filter(|b| b.a < b.b && end > 0.0) {
-            let ink = if bounds.enabled {
-                p.playback
-            } else {
-                p.secondary
-            };
+            let ink = bounds.appearance.line_color(p);
             let [a, b] = [x_at(bounds.a), x_at(bounds.b)];
             ui.painter().line_segment(
                 [pos2(a, y + 7.0), pos2(b, y + 7.0)],

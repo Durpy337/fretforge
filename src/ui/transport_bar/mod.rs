@@ -405,35 +405,42 @@ fn chip(ui: &mut Ui, label: &str, caption: &str, icon: Option<Icon>, width: f32)
         width - left - right - 4.0,
         egui::TextStyle::Body,
     );
-    design::chrome_button(ui, label, vec2(width, SMALL), None, |r, _| {
-        let inner = r.rect.shrink(2.0);
-        paint.rect_filled(
-            inner,
-            spacing::CONTROL_RADIUS,
-            if r.hovered() { p.selected } else { p.raised },
-        );
-        if let Some(icon) = icon {
-            icon.paint(
-                &paint,
-                inner.left_center() + vec2(13.0, 0.0),
-                spacing::ICON_SMALL,
-                p.secondary,
+    design::chrome(
+        ui,
+        label,
+        vec2(width, SMALL),
+        None,
+        design::Chrome::Filled,
+        |r, _| {
+            let inner = r.rect.shrink(2.0);
+            paint.rect_filled(
+                inner,
+                spacing::CONTROL_RADIUS,
+                if r.hovered() { p.selected } else { p.raised },
             );
-        }
-        if chevron {
-            Icon::Expand.paint(
-                &paint,
-                inner.right_center() - vec2(9.0, 0.0),
-                13.0,
-                p.secondary,
+            if let Some(icon) = icon {
+                icon.paint(
+                    &paint,
+                    inner.left_center() + vec2(13.0, 0.0),
+                    spacing::ICON_SMALL,
+                    p.secondary,
+                );
+            }
+            if chevron {
+                Icon::Expand.paint(
+                    &paint,
+                    inner.right_center() - vec2(9.0, 0.0),
+                    13.0,
+                    p.secondary,
+                );
+            }
+            paint.galley(
+                inner.left_center() + vec2(left, -galley.size().y / 2.0),
+                galley,
+                p.text,
             );
-        }
-        paint.galley(
-            inner.left_center() + vec2(left, -galley.size().y / 2.0),
-            galley,
-            p.text,
-        );
-    })
+        },
+    )
 }
 
 fn play_button(ui: &mut Ui, diameter: f32, playing: bool, action: Option<&str>) -> Response {

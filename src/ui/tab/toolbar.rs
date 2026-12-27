@@ -425,10 +425,7 @@ impl FretForge {
                 (Mode::Wrapped, "Wrapped tablature"),
                 (Mode::Horizontal, "Horizontal tablature"),
             ] {
-                if ui
-                    .selectable_value(&mut display.mode, mode, label)
-                    .clicked()
-                {
+                if crate::ui::design::option(ui, &mut display.mode, mode, label).clicked() {
                     ui.close();
                 }
             }
@@ -555,7 +552,14 @@ fn toolbar_button(
             egui::TextStyle::Button,
         )
     });
-    design::chrome_button(ui, label, vec2(width, HIT), selected, |r, ink| {
+    let kind = if surface {
+        design::Chrome::Filled
+    } else if icon.is_some() {
+        design::Chrome::Icon
+    } else {
+        design::Chrome::Text
+    };
+    design::chrome(ui, label, vec2(width, HIT), selected, kind, |r, ink| {
         let rect = r.rect;
         if surface && selected != Some(true) && !r.hovered() && !r.is_pointer_button_down_on() {
             paint.rect_filled(rect.shrink(2.0), spacing::CONTROL_RADIUS, idle_fill);

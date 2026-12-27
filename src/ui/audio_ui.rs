@@ -189,9 +189,14 @@ impl FretForge {
             };
             let previous = draft.device.clone();
             design::combo(ui, "Output device", selected, |ui| {
-                ui.selectable_value(&mut draft.device, None, "System default");
+                crate::ui::design::option(ui, &mut draft.device, None, "System default");
                 for device in &panel.devices {
-                    ui.selectable_value(&mut draft.device, Some(device.id.clone()), &device.name);
+                    crate::ui::design::option(
+                        ui,
+                        &mut draft.device,
+                        Some(device.id.clone()),
+                        &device.name,
+                    );
                 }
             })
             .on_hover_text(selected);
@@ -211,9 +216,14 @@ impl FretForge {
                 .rate
                 .map_or_else(|| "Device default".into(), |rate| format!("{rate} Hz"));
             design::combo(ui, "Sample rate", rate, |ui| {
-                ui.selectable_value(&mut draft.rate, None, "Device default");
+                crate::ui::design::option(ui, &mut draft.rate, None, "Device default");
                 for &rate in &panel.rates {
-                    ui.selectable_value(&mut draft.rate, Some(rate), format!("{rate} Hz"));
+                    crate::ui::design::option(
+                        ui,
+                        &mut draft.rate,
+                        Some(rate),
+                        format!("{rate} Hz"),
+                    );
                 }
             });
             let buffer = draft.buffer.map_or_else(
@@ -221,9 +231,10 @@ impl FretForge {
                 |frames| format!("{frames} frames"),
             );
             design::combo(ui, "Requested buffer", buffer, |ui| {
-                ui.selectable_value(&mut draft.buffer, None, "Device default");
+                crate::ui::design::option(ui, &mut draft.buffer, None, "Device default");
                 for frames in [64, 128, 256, 512, 1024, 2048] {
-                    ui.selectable_value(
+                    crate::ui::design::option(
+                        ui,
                         &mut draft.buffer,
                         Some(frames),
                         format!("{frames} frames"),
@@ -258,9 +269,9 @@ impl FretForge {
             ui.collapsing("FretForge Recorded GM 1.0", |ui| {
                 ui.label(format!("{:.1} MiB · General MIDI instruments, variations and drum kits · MIT / CC0", bank::RECORDED.len() as f64 / 1048576.0));
                 ui.label("FluidR3 GM with FreePats recorded electric guitars, classical guitar, and electric bass.");
-                ui.hyperlink_to("FluidR3 source and license", "https://github.com/pianobooster/fluid-soundfont");
-                ui.hyperlink_to("Full-size FreePats clean guitar", "https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html");
-                ui.hyperlink_to("Full-size FreePats distorted guitar", "https://freepats.zenvoid.org/ElectricGuitar/distorted-electric-guitar.html");
+                crate::ui::design::flat(ui.hyperlink_to("FluidR3 source and license", "https://github.com/pianobooster/fluid-soundfont"));
+                crate::ui::design::flat(ui.hyperlink_to("Full-size FreePats clean guitar", "https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html"));
+                crate::ui::design::flat(ui.hyperlink_to("Full-size FreePats distorted guitar", "https://freepats.zenvoid.org/ElectricGuitar/distorted-electric-guitar.html"));
             });
             ui.collapsing("FretForge Compact GM 1.0", |ui| {
                 ui.label(format!(
@@ -321,8 +332,7 @@ impl FretForge {
             design::combo(ui, "Default library", selected.label(), |ui| {
                 for library in Library::ALL {
                     if (library != Library::Custom || draft.bank.is_some())
-                        && ui
-                            .selectable_value(&mut selected, library, library.label())
+                        && crate::ui::design::option(ui, &mut selected, library, library.label())
                             .clicked()
                     {
                         ui.close();
@@ -338,8 +348,7 @@ impl FretForge {
                 .map_or("Other GM preset", |(name, _)| *name);
             design::combo(ui, "Default guitar", guitar, |ui| {
                 for (name, program) in GUITARS {
-                    if ui
-                        .selectable_value(&mut draft.default_guitar, *program, *name)
+                    if crate::ui::design::option(ui, &mut draft.default_guitar, *program, *name)
                         .clicked()
                     {
                         ui.close();
@@ -409,7 +418,7 @@ impl FretForge {
                 .map_or("Clean electric", |(name, _)| name);
             design::combo(ui, "Audition preset", name, |ui| {
                 for (name, value) in sounds() {
-                    if ui.selectable_value(&mut program, value, name).clicked() {
+                    if crate::ui::design::option(ui, &mut program, value, name).clicked() {
                         ui.close();
                     }
                 }
@@ -419,21 +428,25 @@ impl FretForge {
                 .preview_library
                 .map_or("Default library", Library::label);
             design::combo(ui, "Audition library", library, |ui| {
-                if ui
-                    .selectable_value(&mut panel.preview_library, None, "Default library")
-                    .clicked()
+                if crate::ui::design::option(
+                    ui,
+                    &mut panel.preview_library,
+                    None,
+                    "Default library",
+                )
+                .clicked()
                 {
                     ui.close();
                 }
                 for library in Library::ALL {
                     if (library != Library::Custom || draft.bank.is_some())
-                        && ui
-                            .selectable_value(
-                                &mut panel.preview_library,
-                                Some(library),
-                                library.label(),
-                            )
-                            .clicked()
+                        && crate::ui::design::option(
+                            ui,
+                            &mut panel.preview_library,
+                            Some(library),
+                            library.label(),
+                        )
+                        .clicked()
                     {
                         ui.close();
                     }
@@ -612,8 +625,7 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) {
                         ("Standard percussion", 128, 0),
                     ])
                 {
-                    if ui
-                        .selectable_value(&mut preset, Preset { bank, program }, label)
+                    if crate::ui::design::option(ui, &mut preset, Preset { bank, program }, label)
                         .clicked()
                     {
                         explicit = true;
@@ -648,8 +660,7 @@ fn library_row(ui: &mut Ui, track: &mut Track, settings: &Settings) {
             .map_or("Unavailable library", Library::label),
     };
     design::combo(ui, "Library", label, |ui| {
-        if ui
-            .selectable_value(&mut track.instrument.library, None, "Default library")
+        if crate::ui::design::option(ui, &mut track.instrument.library, None, "Default library")
             .clicked()
         {
             ui.close();
@@ -657,9 +668,13 @@ fn library_row(ui: &mut Ui, track: &mut Track, settings: &Settings) {
         for library in Library::ALL {
             if let Some(key) = settings.library_key(library)
                 && (library != Library::Custom || settings.bank.is_some())
-                && ui
-                    .selectable_value(&mut track.instrument.library, Some(key), library.label())
-                    .clicked()
+                && crate::ui::design::option(
+                    ui,
+                    &mut track.instrument.library,
+                    Some(key),
+                    library.label(),
+                )
+                .clicked()
             {
                 ui.close();
             }

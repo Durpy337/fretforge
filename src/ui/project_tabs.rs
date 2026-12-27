@@ -299,6 +299,7 @@ impl Tabs {
                                 let item = ui.add(
                                     egui::Button::selectable(active == Some(id), label).truncate(),
                                 );
+                                design::no_sweep(&item);
                                 item.widget_info(|| {
                                     WidgetInfo::selected(
                                         WidgetType::SelectableLabel,

@@ -105,23 +105,37 @@ fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
 #[derive(Clone, Copy)]
 enum Edge {
     Hidden,
-    Radius(f32),
+    Shown { radius: f32, inset: f32 },
 }
 
 fn edge_id(id: Id) -> Id {
     id.with("edge_sweep")
 }
 
-/// Leaves a control without the glint, for rows and other shapes with no visible edge.
+/// Leaves a control without the glint. It belongs to icon buttons and buttons with a background, so
+/// text rows, list options, links, check boxes and switches opt out.
 pub(crate) fn no_sweep(response: &Response) {
     if response.hovered() {
         set_edge(response, Edge::Hidden);
     }
 }
 
+/// The same as [`no_sweep`] for a control that is used where it is created.
+pub(crate) fn flat(response: Response) -> Response {
+    no_sweep(&response);
+    response
+}
+
 pub(crate) fn sweep_radius(response: &Response, radius: f32) {
     if response.hovered() {
-        set_edge(response, Edge::Radius(radius));
+        set_edge(response, Edge::Shown { radius, inset: 0.0 });
+    }
+}
+
+/// For a background drawn `inset` points inside its clickable area.
+pub(crate) fn sweep_inset(response: &Response, radius: f32, inset: f32) {
+    if response.hovered() {
+        set_edge(response, Edge::Shown { radius, inset });
     }
 }
 
@@ -164,10 +178,10 @@ pub(crate) fn edge_sweep(ctx: &Context) {
     if CollapsingState::load(ctx, widget.id).is_some() {
         return;
     }
-    let radius = match edge {
+    let (radius, inset) = match edge {
         Some(Edge::Hidden) => return,
-        Some(Edge::Radius(radius)) => radius,
-        None => f32::from(spacing::CONTROL_RADIUS),
+        Some(Edge::Shown { radius, inset }) => (radius, inset),
+        None => (f32::from(spacing::CONTROL_RADIUS), 0.0),
     };
     let now = ctx.input(|input| input.time);
     let sweep = ctx.data_mut(|data| {
@@ -190,7 +204,7 @@ pub(crate) fn edge_sweep(ctx: &Context) {
         .layer_painter(widget.layer_id)
         .with_clip_rect(widget.interact_rect.expand(1.5));
     let glint = style.visuals.strong_text_color();
-    paint_glint(&paint, widget.rect, radius, progress, glint);
+    paint_glint(&paint, widget.rect.shrink(inset), radius, progress, glint);
     ctx.request_repaint();
 }
 
@@ -312,5 +326,51 @@ mod tests {
         let (glints, delay) = frame(4.0);
         assert_eq!(glints, 0);
         assert!(delay.is_some_and(|delay| !delay.is_zero()));
+    }
+
+    #[test]
+    fn only_icons_and_filled_buttons_get_the_glint() {
+        use crate::ui::design::{Chrome, chrome, list_row, option};
+        let glints = |kind: usize| {
+            let ctx = Context::default();
+            crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
+            let mut count = 0;
+            for time in [0.0, 0.001, 0.002, 0.15] {
+                let mut input = eframe::egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                };
+                input
+                    .events
+                    .push(eframe::egui::Event::PointerMoved(pos2(20.0, 18.0)));
+                let output = ctx.run(input, |ctx| {
+                    eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                        let size = vec2(120.0, 32.0);
+                        let _ = match kind {
+                            0 => chrome(ui, "Icon", size, None, Chrome::Icon, |_, _| {}),
+                            1 => chrome(ui, "Filled", size, None, Chrome::Filled, |_, _| {}),
+                            2 => chrome(ui, "Logo", size, None, Chrome::Text, |_, _| {}),
+                            3 => option(ui, &mut 0, 1, "Another choice"),
+                            4 => list_row(ui, false, "Row", "", "Row"),
+                            _ => crate::ui::design::flat(ui.checkbox(&mut false, "Check box")),
+                        };
+                    });
+                    edge_sweep(ctx);
+                });
+                count = output
+                    .shapes
+                    .iter()
+                    .filter(
+                        |clipped| matches!(&clipped.shape, Shape::Mesh(mesh) if !mesh.is_empty()),
+                    )
+                    .count();
+            }
+            count
+        };
+        assert!(glints(0) > 0);
+        assert!(glints(1) > 0);
+        for flat in 2..6 {
+            assert_eq!(glints(flat), 0, "control {flat}");
+        }
     }
 }

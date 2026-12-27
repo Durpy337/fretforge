@@ -119,10 +119,10 @@ impl Preferences {
             let response = ComboBox::from_id_salt("catalog_provider")
                 .selected_text(website)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.provider, None, "All websites");
+                    crate::ui::design::option(ui, &mut self.provider, None, "All websites");
                     for id in coordinator.available() {
                         let source = id.capability();
-                        ui.selectable_value(&mut self.provider, Some(source.key.into()), source.name);
+                        crate::ui::design::option(ui, &mut self.provider, Some(source.key.into()), source.name);
                     }
                 })
                 .response.on_hover_text("Catalog provider");
@@ -132,9 +132,9 @@ impl Preferences {
             let response = ComboBox::from_id_salt("catalog_instrument")
                 .selected_text(instrument)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.instrument, None, "Any instrument");
+                    crate::ui::design::option(ui, &mut self.instrument, None, "Any instrument");
                     for instrument in instruments {
-                        ui.selectable_value(&mut self.instrument, Some(instrument), instrument_label(instrument));
+                        crate::ui::design::option(ui, &mut self.instrument, Some(instrument), instrument_label(instrument));
                     }
                 })
                 .response.on_hover_text("Instrument filter");
@@ -142,8 +142,8 @@ impl Preferences {
             let tuning = self.tuning.label();
             let response = ComboBox::from_id_salt("catalog_tuning").selected_text(&tuning)
                 .width(185.0).height(310.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.tuning, TuningFilter::Any, "Any tuning");
-                ui.selectable_value(&mut self.tuning, TuningFilter::Custom, "Custom tuning");
+                crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Any, "Any tuning");
+                crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Custom, "Custom tuning");
                 for profile in PROFILES {
                     if self.strings.is_some_and(|count| profile.tuning(false).open_strings().len() != count) {
                         continue;
@@ -151,7 +151,7 @@ impl Preferences {
                     ui.separator();
                     ui.strong(profile.label());
                     for (index, preset) in arrangement::presets(profile).iter().enumerate() {
-                        ui.selectable_value(&mut self.tuning, TuningFilter::Preset(profile, index), preset.name)
+                        crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Preset(profile, index), preset.name)
                             .on_hover_text(pitches(preset.tuning(profile).open_strings()));
                     }
                 }
@@ -161,10 +161,10 @@ impl Preferences {
             let response = ComboBox::from_id_salt("catalog_strings")
                 .selected_text(&strings)
                 .height(270.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.strings, None, "Any strings");
+                    crate::ui::design::option(ui, &mut self.strings, None, "Any strings");
                     let common_counts = [4, 5, 6, 7, 8];
                     for strings in common_counts.into_iter().chain((1..=128).filter(|count| !common_counts.contains(count))) {
-                        ui.selectable_value(&mut self.strings, Some(strings), format!("{strings} strings"));
+                        crate::ui::design::option(ui, &mut self.strings, Some(strings), format!("{strings} strings"));
                     }
                 })
                 .response.on_hover_text("String count filter");
@@ -173,9 +173,9 @@ impl Preferences {
             let response = ComboBox::from_id_salt("catalog_difficulty")
                 .selected_text(difficulty)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.difficulty, None, "Any difficulty");
+                    crate::ui::design::option(ui, &mut self.difficulty, None, "Any difficulty");
                     for difficulty in [catalog::Difficulty::Easy, catalog::Difficulty::Intermediate, catalog::Difficulty::Hard] {
-                        ui.selectable_value(&mut self.difficulty, Some(difficulty), difficulty_label(difficulty));
+                        crate::ui::design::option(ui, &mut self.difficulty, Some(difficulty), difficulty_label(difficulty));
                     }
                 })
                 .response.on_hover_text("Track difficulty filter");
@@ -184,8 +184,8 @@ impl Preferences {
             let response = ComboBox::from_id_salt("catalog_order")
                 .selected_text(format!("Provider order · {order}"))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.order, Order::Popularity, "Popularity");
-                    ui.selectable_value(&mut self.order, Order::LatestRevision, "Latest revision");
+                    crate::ui::design::option(ui, &mut self.order, Order::Popularity, "Popularity");
+                    crate::ui::design::option(ui, &mut self.order, Order::LatestRevision, "Latest revision");
                 })
                 .response.on_hover_text("Order for providers that support this option. GuitarProTabs.org uses its published order. Click a table heading to sort loaded results.");
             name_combo(&response, "Provider order", order);

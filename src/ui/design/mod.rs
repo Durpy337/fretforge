@@ -24,9 +24,10 @@ use eframe::egui::{self, Context, Margin, Stroke, Visuals, vec2};
 
 use super::preferences::Theme;
 pub(crate) use controls::{
-    Action, Mark, action, action_sized, button_row, card, choices, chrome_button, color_button,
-    combo, consume_keyboard_activation, dirty_dot, fact, field_row, group, list_row, outlined,
-    page, search, section, share, swatch, switch_row, tab_surface, text_field, tile, wide_button,
+    Action, Chrome, Mark, action, action_sized, button_row, card, choices, chrome, chrome_button,
+    color_button, combo, consume_keyboard_activation, dirty_dot, fact, field_row, group, list_row,
+    option, outlined, page, search, section, share, swatch, switch_row, tab_surface, text_field,
+    tile, wide_button,
 };
 #[cfg(debug_assertions)]
 pub(crate) use controls::{
@@ -37,7 +38,8 @@ pub(crate) use look::{Gradients, Look, Preset};
 pub(crate) use palette::Palette;
 pub(crate) use slider::{Unit, slider};
 pub(crate) use surface::{
-    edge_sweep, gradient, no_sweep, paint_canvas, paint_dock, paint_header, sweep_radius,
+    edge_sweep, flat, gradient, no_sweep, paint_canvas, paint_dock, paint_header, sweep_inset,
+    sweep_radius,
 };
 pub(crate) use typography::Type;
 

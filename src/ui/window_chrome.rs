@@ -115,11 +115,12 @@ fn caption_button(
     palette: Palette,
 ) -> egui::Response {
     let painter = ui.painter().clone();
-    let response = design::chrome_button(
+    let response = design::chrome(
         ui,
         label,
         vec2(BUTTON_WIDTH, BUTTON_HEIGHT),
         None,
+        design::Chrome::Row,
         |response, color| {
             let rect = response.rect;
             let ink = if matches!(icon, Icon::Close) && response.hovered() && response.enabled() {

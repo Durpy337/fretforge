@@ -52,7 +52,7 @@ impl Settings {
             .selected_text(before.label())
             .show_ui(ui, |ui| {
                 for profile in InstrumentPreset::ALL {
-                    ui.selectable_value(&mut self.profile, profile, profile.label());
+                    crate::ui::design::option(ui, &mut self.profile, profile, profile.label());
                 }
             });
         if before != self.profile {
@@ -70,7 +70,9 @@ impl Settings {
                 )
                 .show_ui(ui, |ui| {
                     for (i, tuning) in tuning_presets.iter().enumerate() {
-                        if ui.selectable_label(false, tuning.name).clicked() {
+                        if crate::ui::design::flat(ui.selectable_label(false, tuning.name))
+                            .clicked()
+                        {
                             preset = Some(i);
                         }
                     }
@@ -319,9 +321,9 @@ impl Panel {
         let mut choice = old;
         if arrangements.iter().any(|a| a.track_id == track.id) {
             ui.collapsing("Arrangement", |ui| {
-                ui.selectable_value(&mut choice, None, "Original");
+                crate::ui::design::option(ui, &mut choice, None, "Original");
                 for a in arrangements.iter().filter(|a| a.track_id == track.id) {
-                    ui.selectable_value(&mut choice, Some(a.id), &a.title);
+                    crate::ui::design::option(ui, &mut choice, Some(a.id), &a.title);
                 }
             });
             if choice != old {
@@ -501,17 +503,17 @@ impl Dialog {
         let label = ui.label("Arrangement name");
         ui.text_edit_singleline(&mut self.title)
             .labelled_by(label.id);
-        ui.radio_value(
+        crate::ui::design::flat(ui.radio_value(
             &mut self.mode,
             Mode::PreservePitch,
             "Preserve original pitch",
-        );
+        ));
         ui.add_enabled_ui(has_frets, |ui| {
-            ui.radio_value(
+            crate::ui::design::flat(ui.radio_value(
                 &mut self.mode,
                 Mode::PreserveFrets,
                 "Preserve original fret positions",
-            );
+            ));
         })
         .response
         .on_hover_text(
@@ -523,12 +525,11 @@ impl Dialog {
             0
         };
         ui.horizontal(|ui| {
-            if ui
-                .radio(
-                    matches!(self.mode, Mode::Transpose(_)),
-                    "Transpose and rearrange",
-                )
-                .clicked()
+            if crate::ui::design::flat(ui.radio(
+                matches!(self.mode, Mode::Transpose(_)),
+                "Transpose and rearrange",
+            ))
+            .clicked()
             {
                 self.mode = Mode::Transpose(semitones);
             }
@@ -541,10 +542,10 @@ impl Dialog {
                 self.mode = Mode::Transpose(semitones);
             }
         });
-        ui.checkbox(
+        crate::ui::design::flat(ui.checkbox(
             &mut self.clean_guitar_sound,
             "Use clean guitar SoundFont preset",
-        )
+        ))
         .on_hover_text("Changes the playback instrument independently of the fretboard.");
         if self.mode != Mode::PreservePitch {
             ui.label("Opens a separate unsaved score. Changed pitches may differ from attached recordings.");

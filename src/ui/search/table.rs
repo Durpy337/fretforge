@@ -100,7 +100,9 @@ impl TablePrefs {
     pub fn controls(&mut self, ui: &mut Ui) -> bool {
         ui.menu_button("Columns", |ui| {
             for column in Column::ALL.into_iter().skip(1) {
-                ui.checkbox(&mut self.visible[column as usize], column.label());
+                crate::ui::design::flat(
+                    ui.checkbox(&mut self.visible[column as usize], column.label()),
+                );
             }
             if self.sort.is_some() && ui.button("Use provider order").clicked() {
                 self.sort = None;
@@ -350,6 +352,7 @@ impl Search {
                                             .wrap_mode(TextWrapMode::Truncate),
                                         )
                                         .on_hover_text(format!("{text}\n{hint}"));
+                                    crate::ui::design::no_sweep(&response);
                                     if response.clicked() {
                                         self.selected = Some(row_index);
                                     }

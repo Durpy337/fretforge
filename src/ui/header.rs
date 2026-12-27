@@ -122,11 +122,12 @@ impl FretForge {
                     let paint = ui.painter().clone();
                     let p = Palette::of(ui);
                     ui.add_enabled_ui(available, |ui| {
-                        let brand = design::chrome_button(
+                        let brand = design::chrome(
                             ui,
                             "FretForge application menu",
                             vec2(BRAND, BUTTON),
                             None,
+                            design::Chrome::Text,
                             |r, _| {
                                 let mid = r.rect.left_center();
                                 design::brand(
@@ -377,6 +378,7 @@ impl FretForge {
             if response.gained_focus() {
                 response.scroll_to_me(None);
             }
+            design::no_sweep(&response);
             design::tooltips::show(&response, path.display().to_string());
             if response.clicked() {
                 self.open_recent = Some(path.clone());
@@ -489,11 +491,12 @@ fn menu_row(
 ) -> egui::Response {
     let paint = ui.painter().clone();
     let muted = Palette::of(ui).secondary;
-    let response = design::chrome_button(
+    let response = design::chrome(
         ui,
         label,
         vec2(ui.available_width(), MENU_ROW),
         None,
+        design::Chrome::Row,
         |r, color| {
             let center = r.rect.left_center() + vec2(13.0, 0.0);
             icon.paint(&paint, center, spacing::ICON_SMALL, color);

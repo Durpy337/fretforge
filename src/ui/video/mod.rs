@@ -654,7 +654,8 @@ impl Panel {
                 selected.map_or("Associated video · None".into(), |r| r.title.clone()),
                 |ui| {
                     for (rec, id) in recordings.iter().filter_map(|r| Some((r, video_id(r)?))) {
-                        ui.selectable_value(
+                        crate::ui::design::option(
+                            ui,
                             &mut selection,
                             Some(rec.id),
                             format!("{} · {id}", rec.title),
@@ -817,7 +818,7 @@ impl Panel {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if self.missing_runtime {
-            ui.hyperlink_to("Get the WebView2 Runtime", RUNTIME_HELP);
+            crate::ui::design::flat(ui.hyperlink_to("Get the WebView2 Runtime", RUNTIME_HELP));
         }
     }
 

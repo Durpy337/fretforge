@@ -817,9 +817,9 @@ fn bookmark_entry(
                 .find(|t| Some(t.id) == bookmark.track)
                 .map_or("Current track", |t| &t.name);
             ui.collapsing(format!("Track · {track_label}"), |ui| {
-                ui.selectable_value(&mut bookmark.track, None, "Current track");
+                crate::ui::design::option(ui, &mut bookmark.track, None, "Current track");
                 for track in &song.tracks {
-                    ui.selectable_value(&mut bookmark.track, Some(track.id), &track.name);
+                    crate::ui::design::option(ui, &mut bookmark.track, Some(track.id), &track.name);
                 }
             });
             let mut speed = bookmark.speed * 100.0;

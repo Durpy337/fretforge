@@ -749,7 +749,7 @@ impl Dialog {
                         Availability::OpenProject => format!("{} (Open Project)", source.name),
                         Availability::Planned => format!("{} (planned)", source.name),
                     };
-                    ui.selectable_value(&mut self.source, source.id, label);
+                    crate::ui::design::option(ui, &mut self.source, source.id, label);
                 }
             });
         if previous != self.source {
@@ -1087,12 +1087,11 @@ impl Dialog {
             for (i, (track, info)) in song.tracks.iter().zip(&preview.tracks).enumerate() {
                 ui.push_id(track.id, |ui| {
                     let mut included = self.selected.contains(&track.id);
-                    if ui
-                        .checkbox(
-                            &mut included,
-                            format!("{} · {}", track.name, track.instrument.name),
-                        )
-                        .changed()
+                    if crate::ui::design::flat(ui.checkbox(
+                        &mut included,
+                        format!("{} · {}", track.name, track.instrument.name),
+                    ))
+                    .changed()
                     {
                         if included {
                             self.selected.insert(track.id);
@@ -1161,10 +1160,11 @@ impl Dialog {
             ComboBox::from_label("Guitar arrangement")
                 .selected_text(label)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.guitar, None, "Keep original view");
+                    crate::ui::design::option(ui, &mut self.guitar, None, "Keep original view");
                     for (track, info) in song.tracks.iter().zip(&preview.tracks) {
                         if info.can_arrange && self.selected.contains(&info.id) {
-                            ui.selectable_value(
+                            crate::ui::design::option(
+                                ui,
                                 &mut self.guitar,
                                 Some(info.id),
                                 format!("Arrange {}", track.name),

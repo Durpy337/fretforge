@@ -69,7 +69,7 @@ impl InstrumentConfiguration {
         let old = self.preset;
         design::combo(ui, "Primary instrument", old.label(), |ui| {
             for preset in InstrumentPreset::ALL {
-                ui.selectable_value(&mut self.preset, preset, preset.label());
+                crate::ui::design::option(ui, &mut self.preset, preset, preset.label());
             }
         });
         if self.preset != old {
@@ -83,7 +83,7 @@ impl InstrumentConfiguration {
                 TuningPreset::Drop,
                 TuningPreset::Custom,
             ] {
-                ui.selectable_value(&mut self.tuning_preset, preset, preset.label());
+                crate::ui::design::option(ui, &mut self.tuning_preset, preset, preset.label());
             }
         });
         if self.tuning_preset != old && self.tuning_preset != TuningPreset::Custom {
@@ -256,7 +256,8 @@ impl NewSong {
                 .width(64.0)
                 .show_ui(ui, |ui| {
                     for denominator in [1, 2, 4, 8, 16, 32, 64, 128] {
-                        ui.selectable_value(
+                        crate::ui::design::option(
+                            ui,
                             &mut self.meter.denominator,
                             denominator,
                             denominator.to_string(),

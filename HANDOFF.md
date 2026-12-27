@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep. `5d0de92` before it holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
+- Branch `ui-modernization`. The latest local commit holds the Edge Sweep scope and button outlines. `ba83d8d` before it holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
@@ -16,11 +16,11 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Next step
 
-Noted by the user on 2026-12-27 and not started. Do these in order, after a summary and approval.
+Steps 1 and 2 are done and in the latest local commit. Step 3 is next. Tests pass: 354 default and 340 offline.
 
-1. **Edge Sweep scope:** keep it only for icon buttons and buttons with backgrounds. Remove it from other buttons, including the FretForge logo.
-2. **Outlines:** give filled buttons that have no outline, such as the Home row in the expanded sidebar, a 1 px outline like **Set A** in the loop menu (neutral border). On hover they should look like **Set B** (accent border). Provide side-by-side screenshots of the options so the user can compare and choose.
-3. **Guitar sound (after 1 and 2):** redesign the synth for a more realistic guitar while keeping desktop processing light. Research whether https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html is feasible, including its license, size and format. Consider a built-in amp for an overdriven tone, and a clean tone that sounds like an acoustic guitar.
+1. **Edge Sweep scope (done):** it runs only on icon buttons and buttons with backgrounds. The logo, text buttons, list options, links, check boxes and switches opt out.
+2. **Outlines (done):** the user chose version 2. Backgrounds of sidebar, toolbar, playback bar and selected segment buttons have a 1 px neutral outline, accented on hover. The test build is `target/ui-menus/FretForge-008-D.3-outlines.exe`.
+3. **Guitar sound (next milestone):** the user chose the FreePats **FSBS Electric Guitar Direct** bank (raw signal, CC0, SF2 60 MiB, 208 MiB unpacked, https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html) played through a built-in amp and speaker effect, for clean and overdriven tones. The bundled bank already uses the small Clean #1 from that page. Start with short audio clips of current and new sounds, and compare real acoustic recordings for the acoustic tone. Trim the samples to limit app size, measure processing cost, and ask before downloading.
 
 Also outstanding: measure render times again against the baseline below. The user postponed this.
 

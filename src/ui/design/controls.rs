@@ -95,6 +95,9 @@ pub(crate) fn action_sized(
             );
             ui.painter().set(below, fill);
         }
+        if matches!(kind, Action::Ghost) {
+            super::no_sweep(&response);
+        }
         response
     })
     .inner
@@ -203,6 +206,7 @@ pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, label: &str, help: &str) -
             focus(ui, rect);
         }
     }
+    super::no_sweep(&response);
     tooltips::show(&response, help);
     response
 }
@@ -614,13 +618,20 @@ pub(crate) fn choices<T: Copy + PartialEq>(
             _ if response.hovered() => (p.raised, p.text),
             _ => (Color32::TRANSPARENT, p.text),
         };
-        super::sweep_radius(&response, f32::from(spacing::SMALL_RADIUS));
+        if selected {
+            super::sweep_radius(&response, f32::from(spacing::SMALL_RADIUS));
+        } else {
+            super::no_sweep(&response);
+        }
         if selected && response.enabled() {
             let radius = f32::from(spacing::SMALL_RADIUS);
             ui.painter()
                 .add(super::gradient(slot, radius, p.primary, p.primary_end));
         } else {
             ui.painter().rect_filled(slot, spacing::SMALL_RADIUS, fill);
+        }
+        if selected && response.enabled() {
+            button_edge(ui, slot, spacing::SMALL_RADIUS, response.hovered());
         }
         ui.painter().text(
             slot.center(),
@@ -654,7 +665,7 @@ pub(crate) fn list_row(
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::Button, response.enabled(), selected, label)
     });
-    super::sweep_radius(&response, f32::from(spacing::SMALL_RADIUS));
+    super::no_sweep(&response);
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             p.selected
@@ -712,11 +723,21 @@ fn focus(ui: &Ui, rect: Rect) {
     );
 }
 
+/// One text choice in a list. It has no background until it is chosen, so it has no glint.
+pub(crate) fn option<T: PartialEq>(
+    ui: &mut Ui,
+    value: &mut T,
+    choice: T,
+    label: impl Into<WidgetText>,
+) -> Response {
+    super::flat(ui.selectable_value(value, choice, label.into()))
+}
+
 pub(crate) fn segments<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, choices: &[(T, &str)]) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = spacing::XS;
         for &(option, label) in choices {
-            ui.selectable_value(value, option, label);
+            self::option(ui, value, option, label);
         }
     });
 }
@@ -745,7 +766,7 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
         ] {
             state.corner_radius = 3.into();
         }
-        ui.checkbox(checked, label)
+        super::flat(ui.checkbox(checked, label))
     })
     .inner
 }
@@ -881,12 +902,48 @@ pub(crate) fn tab_surface(
     }
 }
 
+/// How a shell control looks at rest, which decides its outline and whether it gets the glint.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Chrome {
+    /// An icon, with a background only while selected or under the pointer.
+    Icon,
+    /// A background that is always there, drawn a little inside the clickable area.
+    Filled,
+    /// An icon row in a menu, or a window control. Never outlined.
+    Row,
+    /// Text or a logo without a background. No outline and no glint.
+    Text,
+}
+
+/// The outline of a button with a background: neutral at rest and accented under the pointer.
+fn button_edge(ui: &Ui, rect: Rect, radius: u8, hovered: bool) {
+    let p = Palette::of(ui);
+    let color = if hovered { p.accent } else { p.outline };
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(spacing::BORDER, color),
+        StrokeKind::Inside,
+    );
+}
+
 /// A flat shell control with a native focus target and a custom foreground.
 pub(crate) fn chrome_button(
     ui: &mut Ui,
     label: &str,
     size: eframe::egui::Vec2,
     selected: Option<bool>,
+    paint: impl FnOnce(&Response, Color32),
+) -> Response {
+    chrome(ui, label, size, selected, Chrome::Icon, paint)
+}
+
+pub(crate) fn chrome(
+    ui: &mut Ui,
+    label: &str,
+    size: eframe::egui::Vec2,
+    selected: Option<bool>,
+    kind: Chrome,
     paint: impl FnOnce(&Response, Color32),
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -900,7 +957,16 @@ pub(crate) fn chrome_button(
         None => WidgetInfo::labeled(WidgetType::Button, response.enabled(), label),
     });
     consume_keyboard_activation(&response);
-    super::sweep_radius(&response, f32::from(spacing::NAV_RADIUS));
+    let (radius, inset) = if kind == Chrome::Filled {
+        (spacing::CONTROL_RADIUS, 2.0)
+    } else {
+        (spacing::NAV_RADIUS, 0.0)
+    };
+    if kind == Chrome::Text {
+        super::no_sweep(&response);
+    } else {
+        super::sweep_inset(&response, f32::from(radius), inset);
+    }
     if ui.is_rect_visible(rect) {
         let p = Palette::of(ui);
         let active = selected == Some(true);
@@ -911,10 +977,14 @@ pub(crate) fn chrome_button(
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, spacing::NAV_RADIUS, fill);
-        if response.has_focus() {
-            focus(ui, rect.shrink(1.0));
-        }
+        ui.painter().rect_filled(rect.shrink(inset), radius, fill);
+        // The foreground may paint its own background, so the outline goes over it afterwards.
+        let hovered = response.hovered() || response.is_pointer_button_down_on();
+        let outlined = match kind {
+            Chrome::Icon => active || hovered,
+            Chrome::Filled => true,
+            Chrome::Row | Chrome::Text => false,
+        };
         paint(
             &response,
             if active {
@@ -925,6 +995,12 @@ pub(crate) fn chrome_button(
                 p.secondary
             },
         );
+        if outlined {
+            button_edge(ui, rect.shrink(inset), radius, hovered);
+        }
+        if response.has_focus() {
+            focus(ui, rect.shrink(1.0));
+        }
     }
     response
 }

@@ -7,6 +7,8 @@ use eframe::egui::{
 use fretforge::{music::Tick, transport::Position};
 use uuid::Uuid;
 
+use crate::ui::design::Type;
+
 use super::{
     layout::{GRACE_SCALE, Hit, Layout, System, Techniques},
     loop_view::{Appearance, LoopView, edge_x},
@@ -50,14 +52,12 @@ struct Palette {
     measure: Color32,
     beat: Color32,
     playback: Color32,
-    /// Light falling on the top edge of a fret number, and the shade under it.
-    light: Color32,
-    shade: Color32,
-    raised: Color32,
+    graphite: Color32,
+    graphite_edge: Color32,
 }
 
 fn chip_radius(rect: Rect) -> f32 {
-    (rect.height() * 0.32).min(6.0)
+    rect.height() * 0.4
 }
 
 impl Palette {
@@ -81,36 +81,37 @@ impl Palette {
             measure: p.measure,
             beat: p.playback_tint,
             playback: p.playback,
-            light: if ui.visuals().dark_mode {
-                p.outline
+            graphite: if ui.visuals().dark_mode {
+                Color32::from_rgb(0x2F, 0x31, 0x38)
             } else {
-                Color32::WHITE
+                Color32::from_rgb(0xEC, 0xED, 0xF0)
             },
-            shade: if ui.visuals().dark_mode {
-                Color32::BLACK
+            graphite_edge: if ui.visuals().dark_mode {
+                Color32::from_rgb(0x6B, 0x6E, 0x79)
             } else {
-                p.outline
+                Color32::from_rgb(0x8E, 0x92, 0x9E)
             },
-            raised: p.raised,
         }
     }
 
-    /// A softly raised key behind a fret number.
-    fn bevel(&self, painter: &Painter, rect: Rect, fill: Color32) {
-        let radius = chip_radius(rect);
-        let face = if fill == self.background {
-            fill.lerp_to_gamma(self.raised, 0.8)
-        } else {
-            fill
-        };
-        painter.rect_filled(rect, radius, face.lerp_to_gamma(self.shade, 0.45));
-        let mut lit = rect;
-        lit.max.y -= 1.5;
-        painter.rect_filled(lit, radius, face.lerp_to_gamma(self.light, 0.45));
-        let mut top = lit.shrink(1.0);
-        top.max.y += 0.5;
-        painter.rect_filled(top, radius - 1.0, face);
+    /// The capsule behind a fret number. It stays neutral in every color theme.
+    fn capsule(&self, painter: &Painter, rect: Rect, glow: f32) {
+        painter.rect(
+            rect,
+            chip_radius(rect),
+            self.graphite.lerp_to_gamma(self.beat, glow),
+            Stroke::new(1.0_f32, self.graphite_edge),
+            StrokeKind::Inside,
+        );
     }
+}
+
+/// Centers the digits themselves, not the line of text that holds them.
+fn centered_fret(painter: &Painter, rect: Rect, label: &str, size: f32, color: Color32) {
+    let font = FontId::new(size, Type::Section.font().family);
+    let galley = painter.layout_no_wrap(label.to_owned(), font, color);
+    let corner = rect.center() - galley.mesh_bounds.center().to_vec2();
+    painter.galley(corner, galley, color);
 }
 
 impl Scene<'_> {
@@ -661,11 +662,10 @@ impl Scene<'_> {
                     palette.background
                 };
                 let glow = overlay.glow.get(&note.id).copied().unwrap_or(0.0);
-                let fill = bg.lerp_to_gamma(palette.beat, glow);
                 if full && note.harmonic {
-                    painter.rect_filled(rect, 3, fill);
+                    painter.rect_filled(rect, 3, bg.lerp_to_gamma(palette.beat, glow));
                 } else {
-                    palette.bevel(painter, rect, fill);
+                    palette.capsule(painter, rect, glow);
                 }
                 if glow > 0.0 {
                     painter.rect_stroke(
@@ -694,15 +694,15 @@ impl Scene<'_> {
                         palette.ink,
                     );
                 } else {
-                    painter.text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
+                    centered_fret(
+                        painter,
+                        rect,
                         label,
-                        FontId::proportional(if g.grace {
+                        if g.grace {
                             m.fret_font * GRACE_SCALE
                         } else {
                             m.fret_font
-                        }),
+                        },
                         if note.row.is_some() {
                             palette.ink
                         } else {

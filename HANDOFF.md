@@ -4,20 +4,25 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo). `ec96ddb` before it holds 008-D.3-A, B and B2. Both are untagged and nothing has been pushed.
+- Branch `ui-modernization`. The latest local commit holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep. `5d0de92` before it holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-themes.exe`
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-themes-offline.exe` (browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-capsules.exe`
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-capsules-offline.exe` (browser disabled)
 
 ## Next step
 
-1. Measure render times again against the baseline below. The user postponed this.
-2. Give the user a summary of the next milestone before starting it.
+Noted by the user on 2026-12-27 and not started. Do these in order, after a summary and approval.
+
+1. **Edge Sweep scope:** keep it only for icon buttons and buttons with backgrounds. Remove it from other buttons, including the FretForge logo.
+2. **Outlines:** give filled buttons that have no outline, such as the Home row in the expanded sidebar, a 1 px outline like **Set A** in the loop menu (neutral border). On hover they should look like **Set B** (accent border). Provide side-by-side screenshots of the options so the user can compare and choose.
+3. **Guitar sound (after 1 and 2):** redesign the synth for a more realistic guitar while keeping desktop processing light. Research whether https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html is feasible, including its license, size and format. Consider a built-in amp for an overdriven tone, and a clean tone that sounds like an acoustic guitar.
+
+Also outstanding: measure render times again against the baseline below. The user postponed this.
 
 A semi-stripped Android version is planned after all major milestones, so effects must stay cheap.
 

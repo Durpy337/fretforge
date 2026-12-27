@@ -173,4 +173,5 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Playback, recording, success, warning and error colors never follow the theme.
 - `src/ui/design/surface.rs` paints gradients as a few triangles. The header, transport, page corners, cards, primary buttons and selected segments use them.
 - Edge Sweep is drawn once per frame for the hovered control, so buttons need no extra code. It covers enabled controls that only sense clicks and are up to 64 px tall. Use `sweep_radius` for a different corner radius and `no_sweep` for a shape without an edge. It lasts 450 ms and then requests no frames.
+- Fret numbers use the chosen Graphite Capsule style: one width for one and two digits, the same height, and digits centered by their ink. Capsules stay neutral in every theme. Only a sounding note tints them.
 - The startup logo (`src/ui/splash.rs`) measures distance from the logo outline, so the glow follows its shape. It runs in a separate click-through window on Windows only and never delays loading.

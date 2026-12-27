@@ -96,7 +96,8 @@ fn orientation_open_and_multidigit_chords_for_guitar_bass_and_custom() -> TestRe
             glyphs[0].rect.center().y,
             (count - 1) as f32 * layout.metrics.gap
         );
-        assert!(glyphs[1].rect.width() > glyphs[0].rect.width());
+        // One and two digits share a size.
+        assert!((glyphs[1].rect.size() - glyphs[0].rect.size()).length() < 0.01);
         assert_eq!(glyphs[0].rect.center().x, glyphs[1].rect.center().x);
         assert_eq!(score.measures[0].columns[0].events[0].notes[0].label, "0");
     }

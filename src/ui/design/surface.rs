@@ -196,8 +196,8 @@ pub(crate) fn edge_sweep(ctx: &Context) {
 
 fn paint_glint(paint: &Painter, rect: Rect, radius: f32, progress: f32, color: Color32) {
     /// Share of the outline that is lit at once.
-    const TAIL: f32 = 0.22;
-    const PIECES: usize = 18;
+    const TAIL: f32 = 0.45;
+    const PIECES: usize = 36;
     let points = outline(rect.shrink(0.5), radius);
     let mut lengths = vec![0.0];
     for index in 0..points.len() {
@@ -220,6 +220,8 @@ fn paint_glint(paint: &Painter, rect: Rect, radius: f32, progress: f32, color: C
     // Ease out, and fade away over the last stretch.
     let eased = 1.0 - (1.0 - progress).powi(2);
     let fade = ((1.0 - progress) / 0.3).min(1.0);
+    // About two physical pixels wide at any display scale.
+    let pixel = 1.0 / paint.pixels_per_point();
     // One ribbon with soft sides, so neighboring pieces leave no seams.
     let mut mesh = Mesh::default();
     let mut rows = 0;
@@ -233,10 +235,10 @@ fn paint_glint(paint: &Painter, rect: Rect, radius: f32, progress: f32, color: C
         let side = along.normalized().rot90();
         let lit = color.gamma_multiply(strength * fade);
         for (offset, shade) in [
-            (-1.5, Color32::TRANSPARENT),
-            (-0.6, lit),
-            (0.6, lit),
-            (1.5, Color32::TRANSPARENT),
+            (-1.4 * pixel, Color32::TRANSPARENT),
+            (-0.6 * pixel, lit),
+            (0.6 * pixel, lit),
+            (1.4 * pixel, Color32::TRANSPARENT),
         ] {
             mesh.colored_vertex(at(share) + side * offset, shade);
         }

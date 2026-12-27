@@ -513,12 +513,12 @@ fn engrave(
                 } else {
                     m.fret_font
                 };
-                let w = width(text, font)
-                    + if stylized && note.harmonic {
-                        13.0 * m.unit
-                    } else {
-                        7.0 * m.unit
-                    };
+                let w = if stylized && note.harmonic {
+                    width(text, font) + 13.0 * m.unit
+                } else {
+                    // One and two digits share a width, so every fret number looks the same.
+                    width(text, font).max(width("00", font)) + 7.0 * m.unit
+                };
                 let y = note.row.map_or_else(
                     || {
                         unresolved += 1;
@@ -528,7 +528,7 @@ fn engrave(
                 );
                 let rect = Rect::from_center_size(
                     pos2(0.0, y),
-                    vec2(w, m.gap * if grace { 0.65 } else { 0.85 }),
+                    vec2(w, m.gap * if grace { 0.65 } else { 0.9 }),
                 );
                 if !grace {
                     half = half.max(rect.width() * 0.5);

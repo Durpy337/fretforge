@@ -902,6 +902,7 @@ mod interaction_tests {
                 ..Display::default()
             };
             let context = egui::Context::default();
+            crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
             let output = context.run(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780.0, 520.0))),
@@ -1031,7 +1032,7 @@ mod interaction_tests {
             assert!(rings.len() >= chord);
             assert!(rings.iter().all(|&color| color == palette.playback));
             assert_eq!(active.len(), 1);
-            assert!(!tinted.is_empty());
+            // Capsules stay neutral. Only the measure behind them is tinted.
             assert!(tinted.iter().all(|rect| active[0].contains(rect.center())));
             // A count-in holds the position without sounding it.
             viewport.waiting = true;
@@ -1136,6 +1137,7 @@ mod interaction_tests {
                 false
             ));
             let context = egui::Context::default();
+            crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
             let display = Display {
                 mode,
                 ..Display::default()
@@ -1268,6 +1270,7 @@ mod interaction_tests {
                     .interpret(0, song, &song.tracks[0], &timeline, false)
             );
             let context = egui::Context::default();
+            crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
             let display = Display {
                 mode,
                 ..Display::default()
@@ -1324,6 +1327,7 @@ mod interaction_tests {
                 .interpret(0, song, &song.tracks[0], &timeline, false)
         );
         let context = egui::Context::default();
+        crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
         let display = Display {
             zoom: 2.0,
             smooth_scroll: false,
@@ -1383,6 +1387,7 @@ mod interaction_tests {
             .cache
             .interpret(0, song, &song.tracks[0], &timeline, false);
         let context = egui::Context::default();
+        crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
         let mut display = Display {
             smooth_scroll: false,
             ..Display::default()
@@ -1460,6 +1465,7 @@ mod interaction_tests {
                 super::super::loop_view::Appearance::Enabled,
             ));
             let context = egui::Context::default();
+            crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
             let display = Display {
                 mode,
                 ..Display::default()
@@ -1535,6 +1541,7 @@ mod interaction_tests {
         );
         viewport.select_loop = true;
         let context = egui::Context::default();
+        crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
         let display = Display {
             mode,
             ..Display::default()

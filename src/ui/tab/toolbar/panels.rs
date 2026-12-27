@@ -6,11 +6,7 @@ use fretforge::recording::sync::SyncScore;
 
 use super::super::{display_settings, practice_controls};
 use super::{FretForge, PracticeTool};
-use crate::ui::{
-    PlaybackSource,
-    preferences::Workspace,
-    video::{self, sync::Projection},
-};
+use crate::ui::video::sync::Projection;
 
 impl FretForge {
     pub(super) fn practice_options(
@@ -161,60 +157,5 @@ impl FretForge {
             }
         }
         None
-    }
-
-    pub(super) fn practice_sync(
-        &mut self,
-        ui: &mut Ui,
-        recording: Option<&Projection>,
-        now: Instant,
-    ) {
-        if ui
-            .button("Open Sync Editor")
-            .on_hover_text("Manage recording associations or edit Advanced Sync markers.")
-            .clicked()
-        {
-            self.preferences.workspace = Workspace::SyncEditor;
-            ui.close();
-        }
-        if let Some(recording) = recording {
-            recording.show(ui);
-        }
-        self.session.video.status_ui(ui);
-        let has_association = self
-            .project()
-            .is_some_and(|doc| doc.recordings.iter().any(|r| video::video_id(r).is_some()));
-        let video = &self.session.video;
-        if !has_association {
-            ui.small("Associate a recording in Sync Editor.");
-        } else if self.reference.active() {
-            if ui.button("Return to recording").clicked() {
-                self.return_from_reference();
-                ui.close();
-            }
-        } else if video.is_hidden() {
-            if ui.button("Show player").clicked() {
-                self.session.video.show_player();
-                ui.close();
-            }
-        } else if self.session.source != PlaybackSource::YouTube || !video.wants_video() {
-            let label = if video.has_parked_recording() {
-                "Restore player"
-            } else {
-                "Load YouTube player"
-            };
-            if ui.button(label).clicked() {
-                self.request_selected_video();
-                ui.close();
-            }
-        }
-        if recording.is_some() && !self.session.video.assisted.active() {
-            self.quick_practice_controls(ui, now);
-            self.assisted_practice_controls(ui, now);
-            if self.session.video.assisted.active() {
-                ui.close();
-            }
-        }
-        self.reference_controls(ui);
     }
 }

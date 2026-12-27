@@ -133,7 +133,7 @@ impl DisplayMap {
             let Some(map) = &quick_map else {
                 self.cursor = None;
                 let message = if settings.quick.transform(score, timeline).is_none() {
-                    "Quick Sync · Review the timing correction in Sync Editor."
+                    "Quick Sync · Review the timing correction in Practice Sync."
                 } else {
                     "Quick Sync · The score and video do not overlap at this offset."
                 };
@@ -161,12 +161,12 @@ impl DisplayMap {
             let coverage = match map.coverage() {
                 Coverage::None => {
                     return Projection::inactive(
-                        "No synchronization markers. Add them in Sync Editor.",
+                        "No synchronization markers. Add them in Practice Sync.",
                     );
                 }
                 Coverage::Insufficient => {
                     return Projection::inactive(
-                        "Incomplete synchronization. Add a second marker in Sync Editor.",
+                        "Incomplete synchronization. Add a second marker in Practice Sync.",
                     );
                 }
                 Coverage::Partial => "Partial synchronization",

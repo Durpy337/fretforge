@@ -10,5 +10,6 @@
 - Follow [IMPORT_FIDELITY.md](IMPORT_FIDELITY.md) when adding or changing a score adapter. Verify encoded fixtures and musical events as well as successful parsing.
 - Preserve existing functionality and update ROADMAP.md and CHANGELOG.md after meaningful changes.
 - Update HANDOFF.md after each substantial implementation stage, including unfinished stages. Record completed work, verification results, known blockers, and the next concrete step.
+- Keep HANDOFF.md short (under 10 KB). Move finished milestones verbatim to [HANDOFF_ARCHIVE.md](HANDOFF_ARCHIVE.md) and read the archive only by targeted search.
 - Run `cargo fmt`, `cargo check`, `cargo clippy`, and `cargo test` after implementation.
 - Get permission before committing or pushing changes.

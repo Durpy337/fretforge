@@ -2,6 +2,24 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.2-E.3 — Integrated Advanced Sync and marker management
+
+- Moved Advanced Sync and its marker editor into the Practice recording dock. Precise timestamps, editing and removal confirmations work with the player unloaded or WebView2 disabled.
+- Added selection, Alt-click seeking, and throttled recording-playhead scrubbing to the full Practice score while editing.
+- Added a paused video parking action for compact editing. Consolidated recording associations, tempo access and diagnostics in Practice, and migrated the former Sync Editor workspace preference.
+
+### Milestone 008-D.2-E.2 — Quick and Assisted Sync
+
+- Added a scrollable synchronization panel to the Practice recording dock with Quick, Assisted and Advanced task tabs.
+- Brought signed millisecond offset entry, nudges, start and score-position alignment, and optional two-point drift correction into Practice.
+- Integrated Assisted selection, repeat occurrence, preview, apply, cancel and undo. Advanced still opens the full Sync Editor.
+
+### Milestone 008-D.2-E.1 — Resizable Recording Dock
+
+- Moved the Practice player beside the score with a resizable right-hand dock and a stacked layout for narrower workspaces.
+- Added a recording-focused view, a shortcut to Sync Editor, and panel controls for resizing, keyboard focus and hiding at a confirmed paused cue.
+- Kept the same native player and synchronization mapping during layout changes. The preferred width is a local setting, and loading or restoring YouTube still requires an explicit action.
+
 ### Milestone 008-D.2-D.3.1 — Header and Practice interaction corrections
 
 - Prevented the FretForge menu from treating its opening input or a cached unfocused flag as dismissal.

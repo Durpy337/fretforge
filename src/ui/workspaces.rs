@@ -71,7 +71,6 @@ impl FretForge {
                 });
             }
             Workspace::Mixer => self.mix_workspace(ui),
-            Workspace::SyncEditor => self.video_workspace(ui),
             Workspace::Settings => {
                 self.settings(ui);
                 self.audio_settings(ui);

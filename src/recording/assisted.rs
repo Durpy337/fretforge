@@ -81,7 +81,7 @@ impl Correction {
                 }))
         {
             let (origin, scale) = old.quick.transform(score, timeline).ok_or_else(|| {
-                invalid("Review the previous Quick Sync drift correction in Sync Editor before continuing.")
+                invalid("Review the previous Quick Sync drift correction in Practice Sync before continuing.")
             })?;
             for point in [drift.first, drift.second] {
                 let tick = score.resolve(point)?.expanded_tick;
@@ -90,7 +90,7 @@ impl Correction {
                     .round();
                 if ms < 0.0 {
                     return Err(invalid(
-                        "A previous Quick Sync point falls before the recording. Review it in Sync Editor.",
+                        "A previous Quick Sync point falls before the recording. Review it in Practice Sync.",
                     ));
                 }
                 let time = Milliseconds(ms as u64);
@@ -99,7 +99,7 @@ impl Correction {
                 } else if let Some(saved) = existing(tick) {
                     if saved.timestamp.0.abs_diff(time.0) > 1 {
                         return Err(invalid(
-                            "A saved marker disagrees with a Quick Sync point. Review that point in Sync Editor first.",
+                            "A saved marker disagrees with a Quick Sync point. Review that point in Practice Sync first.",
                         ));
                     }
                 } else {

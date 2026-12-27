@@ -17,6 +17,14 @@ const HIT: f32 = 32.0;
 const GAP: f32 = 4.0;
 const LAYOUT_WIDTH: f32 = 40.0;
 
+pub(super) fn height(ctx: &egui::Context) -> f32 {
+    if super::super::header::compact(ctx) {
+        44.0
+    } else {
+        54.0
+    }
+}
+
 #[derive(Clone, Copy)]
 enum PracticeTool {
     Loop,
@@ -48,10 +56,12 @@ impl FretForge {
         ui: &mut Ui,
         recording: Option<&Projection>,
         now: Instant,
+        popup_bounds: Rect,
+        dock_open: bool,
     ) -> Option<practice_controls::Navigation> {
         let compact = super::super::header::compact(ui.ctx());
-        let height = if compact { 44.0 } else { 54.0 };
-        let bounds = ui.max_rect();
+        let height = height(ui.ctx());
+        let bounds = popup_bounds;
         let width = ui.available_width();
         let overflow = width < 680.0;
         let sync_label = width >= 755.0;
@@ -162,9 +172,15 @@ impl FretForge {
                     Some(recording.is_some() || self.session.video.assisted.active()),
                 );
                 tooltips::show(&sync, "Sync · recording, alignment and Reference Synth");
-                popup(&sync, bounds, 350.0, "Synchronization", |ui| {
-                    self.practice_sync(ui, recording, now);
-                });
+                if sync.clicked() {
+                    if dock_open && !self.reference.active() {
+                        self.session
+                            .video
+                            .toggle_practice_sync(&mut self.preferences.video_dock, ui.ctx());
+                    } else {
+                        self.open_practice_sync(ui.ctx());
+                    }
+                }
                 self.practice_view_controls(ui, bounds);
                 self.practice_focus(ui);
                 let options = icon_control(ui, "Practice options", Icon::More, None);

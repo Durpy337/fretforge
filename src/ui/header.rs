@@ -255,7 +255,12 @@ impl FretForge {
             ),
             anchor.bottom() + 6.0,
         );
-        let column = Rect::from_min_max(min, pos2(min.x + MENU_WIDTH + 18.0, screen.bottom()));
+        let column = self.session.video.clear_menu_column(
+            ctx,
+            Rect::from_min_max(min, pos2(min.x + MENU_WIDTH + 18.0, screen.bottom())),
+            screen,
+        );
+        let min = column.min;
         let bottom = self
             .session
             .video
@@ -396,6 +401,7 @@ impl FretForge {
 
     fn help_menu(&mut self, ui: &mut Ui, first: bool) {
         if menu_row(ui, "Notation Guide", Icon::Library, None, first).clicked() {
+            self.session.video.exit_recording_focus(ui.ctx());
             self.session.practice.open_guide();
             self.header.menu = None;
         }

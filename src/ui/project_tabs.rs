@@ -10,6 +10,7 @@ use super::{
     preferences::Theme,
     projects::{Action, Document},
     sessions::SessionId,
+    video,
 };
 
 #[derive(Default)]
@@ -46,6 +47,7 @@ impl FretForge {
                     self.session.id,
                     self.preferences.theme,
                     height,
+                    &self.session.video,
                 )
             })
             .inner;
@@ -135,6 +137,7 @@ impl Tabs {
         active: Option<SessionId>,
         theme: Theme,
         height: f32,
+        video: &video::Panel,
     ) -> (Option<TabCommand>, f32) {
         let docs: Vec<_> = docs.collect();
         let names = tab_names(&docs);
@@ -190,7 +193,7 @@ impl Tabs {
                                     vec2(width, height),
                                     active == Some(id),
                                     theme,
-                                    (index, docs.len(), names[&id]),
+                                    (index, names[&id]),
                                 );
                                 strip = strip.union(rect);
                                 centers.push(rect.center().x);
@@ -203,6 +206,17 @@ impl Tabs {
                                 released |= self.dragging == Some(id)
                                     && response.drag_stopped_by(PointerButton::Primary);
                                 if let Some(action) = action {
+                                    command = Some(action);
+                                }
+                                if let Some(action) = tab_context(
+                                    &response,
+                                    video,
+                                    id,
+                                    doc,
+                                    index,
+                                    docs.len(),
+                                    names[&id],
+                                ) {
                                     command = Some(action);
                                 }
                             }
@@ -272,9 +286,11 @@ impl Tabs {
                         Icon::More.paint(&paint, r.rect.center(), spacing::ICON, ink);
                     });
                 design::tooltips::show(&list, label);
-                egui::Popup::menu(&list).show(|ui| {
+                let (popup, height) =
+                    below_header(egui::Popup::menu(&list), &list, video, 340.0, 360.0);
+                popup.show(|ui| {
                     egui::ScrollArea::vertical()
-                        .max_height(360.0)
+                        .max_height(height)
                         .show(ui, |ui| {
                             ui.set_max_width(340.0);
                             for (index, &(id, doc)) in docs.iter().enumerate() {
@@ -409,9 +425,9 @@ fn show_tab(
     size: egui::Vec2,
     active: bool,
     theme: Theme,
-    position: (usize, usize, TabName<'_>),
+    position: (usize, TabName<'_>),
 ) -> (Rect, egui::Response, Option<TabCommand>) {
-    let (index, count, name) = position;
+    let (index, name) = position;
     let (_, rect) = ui.allocate_space(size);
     let close_rect = Rect::from_min_max(pos2(rect.right() - 30.0, rect.top()), rect.right_bottom());
     let body = Rect::from_min_max(rect.min, pos2(close_rect.left(), rect.bottom()));
@@ -524,7 +540,7 @@ fn show_tab(
             );
         }
     }
-    let mut command = if close
+    let command = if close
         .as_ref()
         .is_some_and(|close| close.clicked() || close.clicked_by(PointerButton::Middle))
         || (ui.clip_rect().intersect(body).width() >= 48.0
@@ -539,41 +555,100 @@ fn show_tab(
     if let Some(close) = close {
         design::tooltips::show(&close, "Close project tab (Ctrl+W closes the active tab)");
     }
-    response.context_menu(|ui| {
-        ui.add(egui::Label::new(RichText::new(name.full()).strong()).truncate())
-            .on_hover_text(name.full());
-        ui.separator();
-        for (label, enabled, action) in [
-            ("Save", true, TabCommand::Save(id, false)),
-            ("Save As", true, TabCommand::Save(id, true)),
-            ("Close", true, TabCommand::Close(id)),
-            ("Close Other Tabs", count > 1, TabCommand::CloseOthers(id)),
-            (
-                "Close Tabs to the Right",
-                index + 1 < count,
-                TabCommand::CloseRight(id),
-            ),
-            ("Close All Tabs", true, TabCommand::CloseAll),
-            (
-                "Copy File Path",
-                doc.path.is_some(),
-                TabCommand::CopyPath(id),
-            ),
-            #[cfg(windows)]
-            (
-                "Show in File Explorer",
-                doc.path.is_some(),
-                TabCommand::RevealFile(id),
-            ),
-        ] {
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                command = Some(action);
-                ui.close();
-            }
-        }
-    });
     design::tooltips::show(&response, details(doc, index, name));
     (rect, response, command)
+}
+
+fn tab_context(
+    response: &egui::Response,
+    video: &video::Panel,
+    id: SessionId,
+    doc: &Document,
+    index: usize,
+    count: usize,
+    name: TabName<'_>,
+) -> Option<TabCommand> {
+    let (popup, height) = below_header(
+        egui::Popup::context_menu(response),
+        response,
+        video,
+        210.0,
+        330.0,
+    );
+    let mut command = None;
+    popup.show(|ui| {
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .show(ui, |ui| {
+                ui.set_max_width(210.0);
+                ui.add(egui::Label::new(RichText::new(name.full()).strong()).truncate())
+                    .on_hover_text(name.full());
+                ui.separator();
+                for (label, enabled, action) in [
+                    ("Save", true, TabCommand::Save(id, false)),
+                    ("Save As", true, TabCommand::Save(id, true)),
+                    ("Close", true, TabCommand::Close(id)),
+                    ("Close Other Tabs", count > 1, TabCommand::CloseOthers(id)),
+                    (
+                        "Close Tabs to the Right",
+                        index + 1 < count,
+                        TabCommand::CloseRight(id),
+                    ),
+                    ("Close All Tabs", true, TabCommand::CloseAll),
+                    (
+                        "Copy File Path",
+                        doc.path.is_some(),
+                        TabCommand::CopyPath(id),
+                    ),
+                    #[cfg(windows)]
+                    (
+                        "Show in File Explorer",
+                        doc.path.is_some(),
+                        TabCommand::RevealFile(id),
+                    ),
+                ] {
+                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                        command = Some(action);
+                        ui.close();
+                    }
+                }
+            });
+    });
+    command
+}
+
+fn below_header<'a>(
+    popup: egui::Popup<'a>,
+    response: &'a egui::Response,
+    video: &video::Panel,
+    width: f32,
+    height: f32,
+) -> (egui::Popup<'a>, f32) {
+    let ctx = &response.ctx;
+    let screen = ctx.content_rect();
+    let x = response.rect.left().clamp(
+        screen.left(),
+        (screen.right() - width - 16.0).max(screen.left()),
+    );
+    let rect = Rect::from_min_size(
+        pos2(x, response.rect.bottom()),
+        vec2(width + 16.0, height + 16.0),
+    );
+    if video.overlapping_dock_top(ctx, rect).is_none() {
+        return (popup, height);
+    }
+    let column = video.clear_menu_column(ctx, rect, screen);
+    let bottom = video
+        .overlapping_dock_top(ctx, column)
+        .unwrap_or(screen.bottom());
+    (
+        popup
+            .anchor(Rect::from_min_size(column.min, egui::Vec2::ZERO))
+            .align(egui::RectAlign::BOTTOM_START)
+            .align_alternatives(&[])
+            .width(width),
+        height.min((bottom - column.top() - 16.0).max(24.0)),
+    )
 }
 
 #[cfg(test)]
@@ -672,7 +747,6 @@ mod tests {
                                 Theme::Dark,
                                 (
                                     0,
-                                    1,
                                     TabName {
                                         base: title(doc),
                                         suffix: None,

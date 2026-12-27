@@ -190,6 +190,13 @@ impl FretForge {
             }
             return;
         }
+        if self.preferences.workspace == crate::ui::Workspace::Practice
+            && self.session.video.recording_focused()
+            && consume(Key::Escape, Modifiers::NONE)
+        {
+            self.session.video.exit_recording_focus(ctx);
+            return;
+        }
         if self.session.practice.focus && consume(Key::Escape, Modifiers::NONE) {
             self.session.practice.focus = false;
             self.session

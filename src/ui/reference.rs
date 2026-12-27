@@ -16,9 +16,7 @@ use fretforge::{
         sequence::Sequence,
         synth::{Command, TrackMix},
     },
-    recording::{
-        Milliseconds, Recording, quick::SyncMode, reference::ReferenceMap, sync::SyncScore,
-    },
+    recording::{Milliseconds, Recording, reference::ReferenceMap, sync::SyncScore},
 };
 use serde::{Deserialize, Serialize};
 
@@ -285,7 +283,7 @@ impl FretForge {
         };
         let for_worker = capture.recording.clone();
         let song = project.song.clone();
-        self.reference.track = self.reference_track(Some(recording)).unwrap_or(0);
+        self.reference.track = self.reference_track().unwrap_or(0);
         let mut settings = self.preferences.audio.clone();
         settings.master = 0;
         settings.normalize();
@@ -363,7 +361,7 @@ impl FretForge {
         }) {
             self.reference.cancel();
         }
-        if let Some(track) = self.reference_track(recording) {
+        if let Some(track) = self.reference_track() {
             self.reference.track = track;
         }
         let now = Instant::now();
@@ -469,17 +467,9 @@ impl FretForge {
         }
     }
 
-    fn reference_track(&self, recording: Option<&Recording>) -> Option<usize> {
-        match self.preferences.workspace {
-            Workspace::Practice => Some(self.session.practice.selected_track()),
-            Workspace::SyncEditor
-                if recording.is_some_and(|r| r.sync_settings().mode == SyncMode::Advanced) =>
-            {
-                Some(self.session.video.preview_track())
-            }
-            Workspace::SyncEditor => Some(self.session.practice.selected_track()),
-            _ => None,
-        }
+    fn reference_track(&self) -> Option<usize> {
+        (self.preferences.workspace == Workspace::Practice)
+            .then(|| self.session.practice.selected_track())
     }
 }
 

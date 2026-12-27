@@ -6,16 +6,16 @@ pub enum Workspace {
     Home,
     Library,
     Community,
+    #[serde(alias = "SyncEditor")]
     Practice,
     Composer,
     Arrange,
     Mixer,
-    SyncEditor,
     Settings,
 }
 
 impl Workspace {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Home,
         Self::Library,
         Self::Community,
@@ -23,7 +23,6 @@ impl Workspace {
         Self::Composer,
         Self::Arrange,
         Self::Mixer,
-        Self::SyncEditor,
         Self::Settings,
     ];
 
@@ -36,7 +35,6 @@ impl Workspace {
             Self::Composer => "Composer",
             Self::Arrange => "Arrange",
             Self::Mixer => "Mixer",
-            Self::SyncEditor => "Sync Editor",
             Self::Settings => "Settings",
         }
     }
@@ -51,7 +49,6 @@ impl Workspace {
             Self::Composer => Icon::Composer,
             Self::Arrange => Icon::Arrange,
             Self::Mixer => Icon::Mixer,
-            Self::SyncEditor => Icon::Sync,
             Self::Settings => Icon::Settings,
         }
     }
@@ -118,5 +115,23 @@ mod tests {
         assert!(!previous.sidebar_collapsed);
         let older: Preferences = serde_json::from_str(r#"{"theme":"Light"}"#).unwrap();
         assert!(older.sidebar_collapsed);
+    }
+
+    #[test]
+    fn legacy_sync_editor_workspace_migrates_to_practice() {
+        let legacy: Preferences =
+            serde_json::from_str(r#"{"workspace":"SyncEditor","sidebar_collapsed":false}"#)
+                .unwrap();
+        assert!(legacy.workspace == Workspace::Practice);
+        assert!(!legacy.sidebar_collapsed);
+        assert!(
+            !Workspace::ALL
+                .iter()
+                .any(|workspace| workspace.label() == "Sync Editor")
+        );
+        assert_eq!(
+            serde_json::to_value(&legacy).unwrap()["workspace"],
+            "Practice"
+        );
     }
 }

@@ -21,7 +21,7 @@ type ScoreKey = (u64, Uuid, bool);
 type Selection = (Tick, Option<Uuid>);
 
 pub(super) enum Interaction {
-    Seek { sounding: Selection, written: Tick },
+    Seek { sounding: Selection },
     SelectSync(Tick),
     Anchor { measure: usize, tick: Tick },
     Boundary(Tick),
@@ -193,6 +193,7 @@ impl Viewport {
             self.preview_drag = None;
         }
         let recording_position = self.preview_playback.and_then(|playback| playback.position);
+        let reveal_marker = self.preview_playback.is_some() && self.reveal && pos.is_some();
         let (follow_pos, playing, discontinuity) = match self.preview_playback {
             Some(playback) if recording_position.is_some() && !self.reveal => {
                 (recording_position, playback.playing, playback.jump)
@@ -225,10 +226,11 @@ impl Viewport {
             font_measurement,
             pixels_per_point: ui.ctx().pixels_per_point(),
         };
-        // Keep the current wrap while the rail slides. The viewport still clips and hit
+        // Keep the current wrap while the rail or dock moves. The viewport still clips and hit
         // tests the painted score. The settled width rebuilds the wrap once.
         if display.mode == Mode::Wrapped
-            && crate::ui::navigation::width_changing(ui.ctx())
+            && (crate::ui::navigation::width_changing(ui.ctx())
+                || crate::ui::video::dock_width_changing(ui.ctx()))
             && let Some(layout) = &self.cache.layout
         {
             let cached = Options {
@@ -344,7 +346,7 @@ impl Viewport {
             desired = Some(self.offset);
         }
         if let Some(pos) = follow_pos
-            && display.auto_follow
+            && (display.auto_follow || reveal_marker)
             && !self.suspended
             && !manual
             && !gesture
@@ -546,10 +548,21 @@ impl Viewport {
             let _painted = scene.paint(
                 ui,
                 &Overlay {
-                    position: pos,
+                    position: pos.filter(|_| self.preview_playback.is_none()),
                     hovered,
                     selected: self.selected,
-                    sync_selection: self.sync_selection,
+                    sync_selection: self.sync_selection.map(|tick| {
+                        let palette = crate::ui::design::Palette::of(ui);
+                        (
+                            tick,
+                            if self.preview_playback.is_some() {
+                                palette.sync
+                            } else {
+                                palette.marker
+                            },
+                        )
+                    }),
+                    recording_position: recording_position.map(|pos| pos.tick),
                     anchors: &self.anchors,
                     loop_view: visual,
                     cursor: display.cursor_color(ui),
@@ -565,13 +578,6 @@ impl Viewport {
                 bottom.y = bottom.y.min(clip.bottom());
                 (top.y < bottom.y && clip.x_range().contains(top.x)).then_some([top, bottom])
             });
-            if let Some(line) = recording_line {
-                let palette = crate::ui::design::Palette::of(ui);
-                ui.painter()
-                    .line_segment(line, egui::Stroke::new(3.0_f32, palette.canvas));
-                ui.painter()
-                    .line_segment(line, egui::Stroke::new(1.2_f32, palette.recording));
-            }
             #[cfg(all(windows, feature = "webview2"))]
             {
                 self.drawn_cursor = if self.preview_playback.is_some() {
@@ -784,7 +790,7 @@ impl Viewport {
             } else if self.select_sync {
                 Interaction::SelectSync(written)
             } else {
-                Interaction::Seek { sounding, written }
+                Interaction::Seek { sounding }
             })
         });
         self.offset = output.state.offset;
@@ -999,7 +1005,7 @@ mod interaction_tests {
                 } else {
                     assert!(matches!(
                         released,
-                        Some(Interaction::Seek { written: 960, .. })
+                        Some(Interaction::Seek { sounding: (960, _) })
                     ));
                 }
             }
@@ -1037,6 +1043,24 @@ mod interaction_tests {
                 })
             ));
             assert!(viewport.preview_drag.is_none());
+            viewport.preview_playback = None;
+            viewport.select_sync = false;
+            frame(
+                &mut viewport,
+                Modifiers::NONE,
+                vec![
+                    Event::PointerMoved(click),
+                    button(click, true, Modifiers::NONE),
+                ],
+            );
+            assert!(matches!(
+                frame(
+                    &mut viewport,
+                    Modifiers::NONE,
+                    vec![button(click, false, Modifiers::NONE)]
+                ),
+                Some(Interaction::Seek { sounding: (960, _) })
+            ));
         }
     }
 
@@ -1383,7 +1407,6 @@ mod interaction_tests {
             frame(&mut viewport, vec![button(end, false)]),
             Some(Interaction::Seek {
                 sounding: (1440, None),
-                written: 1440
             })
         ));
     }

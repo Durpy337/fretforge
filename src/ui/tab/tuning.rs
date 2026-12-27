@@ -396,6 +396,7 @@ impl Panel {
             .id(ui.make_persistent_id("track_tuning"))
             .open(&mut open)
             .default_width(400.0)
+            .constrain_to(ui.clip_rect())
             .scroll([false, true])
             .show(ui.ctx(), |ui| {
                 let previous = (dialog.config.clone(), dialog.mode, dialog.title.clone());

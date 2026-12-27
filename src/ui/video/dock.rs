@@ -1,8 +1,11 @@
-//! App-local player sizing and the anchored divider above the WebView.
+//! App-local player sizing and the legacy bottom player outside Practice.
+mod practice;
+
 use eframe::egui::{
     self, Context, CursorIcon, Frame, Id, Margin, Rect, Sense, TopBottomPanel, Vec2, WidgetInfo,
     WidgetType,
 };
+pub(in crate::ui) use practice::width_changing;
 use serde::{Deserialize, Serialize};
 
 use super::{Bounds, Panel};
@@ -22,6 +25,8 @@ const MARGIN: i8 = 6;
 pub(in crate::ui) struct Preferences {
     height: f32,
     compact: bool,
+    width: f32,
+    practice_sync_open: bool,
 }
 
 impl Default for Preferences {
@@ -29,11 +34,17 @@ impl Default for Preferences {
         Self {
             height: DEFAULT_HEIGHT,
             compact: false,
+            width: practice::DEFAULT_WIDTH,
+            practice_sync_open: true,
         }
     }
 }
 
 impl Preferences {
+    pub(in crate::ui) fn open_practice_tools(&mut self) {
+        self.practice_sync_open = true;
+    }
+
     fn preferred(&self) -> f32 {
         if self.compact {
             COMPACT_HEIGHT
@@ -64,6 +75,7 @@ fn maximum_height(available: Vec2, chrome: f32, css_scale: f32) -> f32 {
 
 impl Panel {
     pub(in crate::ui) fn dock(&mut self, ctx: &Context, preferences: &mut Preferences) {
+        self.dock_focus = false;
         self.dock_drawn = true;
         let viewport = ctx.available_rect();
         let pixel_scale = ctx.pixels_per_point();
@@ -86,7 +98,8 @@ impl Panel {
         // WebView bounds and the remaining CentralPanel follow the same frame.
         if let Some(response) = ctx.read_response(divider_id) {
             if response.double_clicked() {
-                *preferences = Preferences::default();
+                preferences.height = DEFAULT_HEIGHT;
+                preferences.compact = false;
             } else if response.dragged() && response.drag_delta().y != 0.0 {
                 preferences.drag(
                     preferences.preferred().min(maximum),
@@ -187,6 +200,7 @@ mod tests {
         let mut prefs = Preferences {
             height: 400.0,
             compact: false,
+            ..Preferences::default()
         };
         let maximum = maximum_height(egui::vec2(760.0, 430.0), 48.0, 1.0);
         assert!(maximum > MIN_HEIGHT && maximum < prefs.preferred());

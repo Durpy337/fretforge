@@ -8,7 +8,6 @@ pub(super) mod practice_controls;
 pub(super) mod practice_ui;
 mod score;
 mod symbols;
-mod sync_preview;
 mod toolbar;
 pub(super) mod tuning;
 mod viewport;
@@ -19,7 +18,7 @@ mod midi_study;
 
 use std::time::Instant;
 
-use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, vec2};
+use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use fretforge::transport::State;
 use serde::{Deserialize, Serialize};
 
@@ -28,9 +27,12 @@ use self::{
     symbols::{Mark, Symbol, paint_mark},
     viewport::Viewport,
 };
-use super::{FretForge, preferences::Workspace, projects::Transition};
-pub(super) use sync_preview::{PreviewAction, SyncPreview};
-#[cfg(any(test, all(windows, feature = "webview2")))]
+use super::{
+    FretForge,
+    preferences::Workspace,
+    projects::Transition,
+    video::{PreviewAction, sync::Projection},
+};
 pub(super) use viewport::ScrubPhase;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -59,7 +61,6 @@ pub(super) struct Display {
 
 impl Display {
     const THEME_CURSOR: [u8; 3] = [56, 184, 113];
-    const SYNC_CURSOR: [u8; 3] = [75, 141, 209];
 
     fn cursor_color(&self, ui: &Ui) -> Color32 {
         let palette = super::design::Palette::of(ui);
@@ -128,11 +129,83 @@ impl FretForge {
             let display = &mut self.preferences.tablature;
             display.zoom = zoom(display.zoom * scale);
         }
-        let navigation = self.practice_toolbar(ui, recording.as_ref(), now);
-        if recording_active && !self.session.practice.focus && self.session.video.assisted.active()
-        {
-            self.assisted_practice_controls(ui, now);
+        let show_dock =
+            recording_active && self.session.video.wants_video() && !self.session.video.is_hidden();
+        let show_toolbar =
+            !show_dock || !self.session.video.recording_focused() || self.session.practice.focus;
+        let workspace = ui.available_rect_before_wrap();
+        let mut body = workspace;
+        if show_toolbar {
+            body.min.y += toolbar::height(ui.ctx()) + ui.spacing().item_spacing.y;
         }
+        let dock = show_dock
+            .then(|| {
+                self.session
+                    .video
+                    .practice_placement(ui, body, &mut self.preferences.video_dock)
+            })
+            .flatten();
+        let tools = (dock.is_none() && self.session.video.practice_tools_visible()).then(|| {
+            let width = (body.width() * 0.38).clamp(250.0, 420.0);
+            if body.width() >= width + 400.0 {
+                Rect::from_min_max(pos2(body.right() - width, body.top()), body.max)
+            } else {
+                Rect::from_min_max(pos2(body.left(), body.center().y), body.max)
+            }
+        });
+        let tools_score = tools.map(|tools| {
+            if tools.top() == body.top() {
+                Rect::from_min_max(body.min, tools.left_bottom() - vec2(8.0, 0.0))
+            } else {
+                Rect::from_min_max(body.min, tools.right_top() - vec2(0.0, 8.0))
+            }
+        });
+        let bounds = dock
+            .filter(|dock| dock.score.is_positive())
+            .map(|dock| dock.score)
+            .or(tools_score)
+            .map_or(workspace, |score| {
+                Rect::from_min_max(pos2(score.left(), workspace.top()), score.max)
+            });
+        let navigation = show_toolbar
+            .then(|| self.practice_toolbar(ui, recording.as_ref(), now, bounds, dock.is_some()))
+            .flatten();
+        if show_dock {
+            self.session
+                .video
+                .draw_practice_dock(ui, dock, &mut self.preferences.video_dock);
+        }
+        if let Some(controls) = dock.and_then(|dock| dock.sync_controls).or(tools) {
+            self.practice_dock_sync(ui, controls, now, recording.as_ref());
+        } else {
+            self.session.video.assisted.cancel();
+            self.session.video.stop_marker_editing();
+        }
+        let score_rect = dock
+            .map(|dock| dock.score)
+            .or(tools_score)
+            .unwrap_or_else(|| ui.available_rect_before_wrap());
+        if score_rect.is_positive() {
+            let mut score = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("practice_score")
+                    .max_rect(score_rect),
+            );
+            score.set_clip_rect(score_rect.intersect(ui.clip_rect()));
+            self.practice_score(&mut score, recording, navigation, now);
+            self.show_tempo_editor(&score);
+        }
+        ui.advance_cursor_after_rect(body);
+    }
+
+    fn practice_score(
+        &mut self,
+        ui: &mut Ui,
+        recording: Option<Projection>,
+        navigation: Option<practice_controls::Navigation>,
+        now: Instant,
+    ) {
+        let recording_active = recording.is_some();
         let Some(document) = &mut self.session.document else {
             return;
         };
@@ -182,6 +255,7 @@ impl FretForge {
             }
         }
         let mut recording_seek = None;
+        let mut advanced_action = None;
         if let Some(navigation) = navigation {
             let target_track = song
                 .tracks
@@ -265,8 +339,27 @@ impl FretForge {
                         ui.label("Pitch and rhythm");
                     }
                 }
+                let advanced = playback.sync_order().and_then(|order| {
+                    self.session.video.score_markers(
+                        &document.project.recordings,
+                        &fretforge::recording::sync::SyncScore::new(song, order),
+                        playback.timeline(),
+                        &mut viewer.viewport.anchors,
+                    )
+                });
+                if advanced.is_none() {
+                    viewer.viewport.anchors.clear();
+                }
                 viewer.viewport.select_sync =
-                    recording_active && self.session.video.assisted.active();
+                    advanced.is_some() || recording_active && self.session.video.assisted.active();
+                viewer.viewport.preview_playback =
+                    advanced.map(|(_, _, map_active)| viewport::PreviewPlayback {
+                        position: map_active
+                            .then(|| recording.as_ref().and_then(|cue| cue.position))
+                            .flatten(),
+                        playing,
+                        jump: discontinuity,
+                    });
                 viewer.viewport.loop_view = if recording_active {
                     playback.sync_order().and_then(|order| {
                         self.session
@@ -287,11 +380,27 @@ impl FretForge {
                     None
                 };
                 viewer.viewport.select_loop = viewer.selecting_loop && !viewer.viewport.select_sync;
-                viewer.viewport.sync_selection = viewer
-                    .viewport
-                    .select_sync
-                    .then(|| self.session.video.assisted.selection())
-                    .flatten();
+                viewer.viewport.sync_selection = if let Some((tick, _, _)) = advanced {
+                    tick
+                } else if viewer.viewport.select_sync {
+                    self.session.video.assisted.selection()
+                } else {
+                    None
+                };
+                let cursor = if let Some((tick, reveal, _)) = advanced {
+                    if reveal {
+                        viewer.viewport.resume_on_navigation(true, true);
+                        tick.and_then(|tick| {
+                            playback.timeline().position(
+                                (tick as f64).min((playback.timeline().end() as f64).next_down()),
+                            )
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    cursor
+                };
                 if let Some(action) =
                     viewer
                         .viewport
@@ -299,7 +408,16 @@ impl FretForge {
                 {
                     match action {
                         viewport::Interaction::SelectSync(tick) => {
-                            self.session.video.assisted.pick(tick)
+                            if advanced.is_some() {
+                                if let Some(pos) = playback.timeline().position(tick as f64) {
+                                    advanced_action = Some(PreviewAction::Select {
+                                        measure: pos.measure,
+                                        tick,
+                                    });
+                                }
+                            } else {
+                                self.session.video.assisted.pick(tick);
+                            }
                         }
                         viewport::Interaction::Seek { sounding, .. } => {
                             viewer.viewport.selected = Some(sounding);
@@ -401,9 +519,15 @@ impl FretForge {
                             }
                             viewer.selecting_loop = false;
                         }
-                        viewport::Interaction::Anchor { .. }
-                        | viewport::Interaction::PreviewSeek { .. }
-                        | viewport::Interaction::PreviewScrub { .. } => {}
+                        viewport::Interaction::Anchor { measure, tick } => {
+                            advanced_action = Some(PreviewAction::Select { measure, tick });
+                        }
+                        viewport::Interaction::PreviewSeek { measure, tick } => {
+                            advanced_action = Some(PreviewAction::Seek { measure, tick });
+                        }
+                        viewport::Interaction::PreviewScrub { tick, phase } => {
+                            advanced_action = Some(PreviewAction::Scrub { tick, phase });
+                        }
                     }
                     ui.ctx().request_repaint();
                 }
@@ -457,6 +581,9 @@ impl FretForge {
             if self.preferences.tablature.auto_follow {
                 self.session.practice.viewport.suspended = false;
             }
+        }
+        if let Some(action) = advanced_action {
+            self.handle_advanced_score(action, now);
         }
     }
 }
@@ -600,13 +727,20 @@ impl Practice {
     pub(super) fn open_guide(&mut self) {
         self.guide = true;
     }
-    pub(super) fn guide_window(&mut self, ctx: &egui::Context, session: Option<super::SessionId>) {
+    pub(super) fn guide_window(
+        &mut self,
+        ctx: &egui::Context,
+        session: Option<super::SessionId>,
+        overlay: Option<Rect>,
+    ) {
         if !self.guide {
             return;
         }
         let mut open = true;
         egui::Window::new("Tablature Notation Guide").id(egui::Id::new(("notation_guide", session))).open(&mut open)
-            .default_width(500.0).default_height(460.0).show(ctx, |ui| {
+            .default_width(500.0).default_height(460.0)
+            .constrain_to(overlay.unwrap_or_else(|| ctx.content_rect()))
+            .show(ctx, |ui| {
                 let label = ui.label("Find a technique");
                 ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("e.g. bend or palm mute")).labelled_by(label.id);
                 ui.label("Numbers show frets. 0 is an open string. A ? with a pitch means no usable fingering. Arrows at a system edge continue a marking.");

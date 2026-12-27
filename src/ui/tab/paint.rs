@@ -16,7 +16,8 @@ pub(super) struct Overlay<'a> {
     pub position: Option<Position>,
     pub hovered: Option<Hit>,
     pub selected: Option<(Tick, Option<Uuid>)>,
-    pub sync_selection: Option<Tick>,
+    pub sync_selection: Option<(Tick, Color32)>,
+    pub recording_position: Option<f64>,
     pub anchors: &'a [(usize, Tick)],
     pub loop_view: Option<LoopView>,
     pub cursor: Color32,
@@ -38,7 +39,6 @@ struct Palette {
     ink: Color32,
     secondary: Color32,
     accent: Color32,
-    sync: Color32,
     warning: Color32,
     measure: Color32,
     beat: Color32,
@@ -61,7 +61,6 @@ impl Palette {
                 p.secondary
             },
             accent: p.accent,
-            sync: p.sync,
             warning: p.warning,
             measure: p.measure,
             beat: p.playback_tint,
@@ -103,6 +102,9 @@ impl Scene<'_> {
         let font = FontId::proportional(m.text_font);
         let active = overlay.position.map(|pos| layout.measure_at(pos.tick));
         let cursor = overlay.position.and_then(|pos| layout.point_at(pos.tick));
+        let recording = overlay
+            .recording_position
+            .and_then(|tick| layout.point_at(tick));
         let mut painted_cursor = None;
         for system_index in layout.visible_systems(self.bounds) {
             let system = &layout.systems[system_index];
@@ -252,6 +254,18 @@ impl Scene<'_> {
                 ));
                 painted_cursor = Some(head);
             }
+            if let Some((index, _)) = recording
+                && index == system_index
+                && let Some(line) = overlay
+                    .recording_position
+                    .and_then(|tick| self.recording_line(tick))
+            {
+                painter.line_segment(line, Stroke::new(3.0_f32, palette.background));
+                painter.line_segment(
+                    line,
+                    Stroke::new(1.2_f32, crate::ui::design::Palette::of(ui).recording),
+                );
+            }
 
             if !visible.is_empty() {
                 for segment in self.segments(system, visible.clone()) {
@@ -342,10 +356,11 @@ impl Scene<'_> {
                 );
             }
         }
-        if let Some((_, p)) = overlay
-            .sync_selection
-            .and_then(|tick| layout.point_at(tick as f64))
-        {
+        if let Some((p, selection)) = overlay.sync_selection.and_then(|(tick, color)| {
+            layout
+                .point_at(tick as f64)
+                .map(|(_, point)| (point, color))
+        }) {
             let left = self.bounds.left()
                 + if layout.options.mode == super::layout::Mode::Horizontal {
                     layout.gutter
@@ -353,7 +368,6 @@ impl Scene<'_> {
                     0.0
                 };
             if p.x >= left && p.x <= self.bounds.right() {
-                let selection = palette.sync;
                 let head = self.at(p.x, p.y - 23.0 * m.unit);
                 painter.add(Shape::convex_polygon(
                     [

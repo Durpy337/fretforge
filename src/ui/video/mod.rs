@@ -1,4 +1,4 @@
-//! Sync Editor association controls and one explicitly requested embedded player.
+//! Practice recording association controls and one explicitly requested embedded player.
 mod assisted;
 #[cfg(all(windows, feature = "webview2"))]
 mod bridge;
@@ -7,6 +7,7 @@ mod controls;
 mod dock;
 mod editor;
 mod practice;
+mod practice_sync;
 mod quick;
 pub(super) mod sync;
 #[cfg(all(windows, feature = "webview2"))]
@@ -15,15 +16,15 @@ mod trace;
 mod windows;
 
 pub(super) use dock::Preferences as DockPreferences;
+pub(super) use dock::width_changing as dock_width_changing;
+pub(super) use editor::PreviewAction;
 
 use std::collections::HashMap;
 #[cfg(all(windows, feature = "webview2"))]
 use std::time::Instant;
 
 use eframe::egui::{self, Context, Rect, Ui};
-use fretforge::recording::{
-    LocalAudio, Recording, RecordingSource, normalize_youtube_id, sync::SyncScore,
-};
+use fretforge::recording::{Recording, RecordingSource, normalize_youtube_id};
 use uuid::Uuid;
 
 use super::FretForge;
@@ -181,6 +182,12 @@ pub(super) struct Panel {
     bounds: Option<Bounds>,
     previous_bounds: Option<Bounds>,
     dock_drawn: bool,
+    dock_focus: bool,
+    dock_drag_start: Option<(f32, f32)>,
+    practice_sync_tab: Option<practice_sync::Tab>,
+    practice_tools: bool,
+    marker_editing: bool,
+    practice_overlay: Option<Rect>,
     positions: HashMap<String, (u64, u16)>,
     parked_recording: Option<Uuid>,
     #[cfg(all(windows, feature = "webview2"))]
@@ -202,7 +209,7 @@ impl Panel {
             self.runtime
                 .toggle_trace(enabled, self.player.as_ref().map(|player| &player.host));
         }
-        ui.small("In Sync Editor, open Trace a matched beat. Tracing ends when FretForge closes.");
+        ui.small("In Practice Sync, open Recording and diagnostics, then Trace a matched beat. Tracing ends when FretForge closes.");
         if let Some(path) = self.runtime.trace_path() {
             let path = path.display().to_string();
             if ui.button("Copy trace file path").clicked() {
@@ -258,6 +265,13 @@ impl Panel {
         self.assisted.cancel();
         self.synchronization.clear_cursor();
         self.presentation = Presentation::Visible;
+        self.dock_focus = false;
+        self.dock_drag_start = None;
+        // Idle frames in Synth and Silent still run WebView cleanup.
+        // Their offline marker editor keeps its confirmation until the user decides.
+        if self.wants_video() {
+            self.editor.park();
+        }
         #[cfg(all(windows, feature = "webview2"))]
         if let Some(player) = &self.player {
             let view = player.host.view(Instant::now());
@@ -304,6 +318,7 @@ impl Panel {
 
     fn pause_and_hide(&mut self, forced: bool) {
         self.practice.interrupt();
+        self.dock_focus = false;
         if forced {
             self.error = Some("Enlarge the window before showing the YouTube player.");
         }
@@ -329,6 +344,7 @@ impl Panel {
     pub(super) fn begin_frame(&mut self) {
         self.previous_bounds = self.bounds.take();
         self.dock_drawn = false;
+        self.practice_overlay = None;
         #[cfg(all(windows, feature = "webview2"))]
         if let Some(player) = &self.player {
             let now = Instant::now();
@@ -424,6 +440,43 @@ impl Panel {
 
     pub(super) fn wants_video(&self) -> bool {
         self.player.is_some() || self.requested.is_some()
+    }
+
+    pub(super) fn practice_overlay(&self) -> Option<Rect> {
+        self.practice_overlay.filter(Rect::is_positive)
+    }
+
+    pub(super) fn focus_recording_drawn(&self) -> bool {
+        self.practice_overlay
+            .is_some_and(|rect| !rect.is_positive())
+    }
+
+    pub(super) fn exit_recording_focus(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.dock_focus) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Move full-height menus out of a side dock's column where possible.
+    pub(super) fn clear_menu_column(&self, ctx: &Context, rect: Rect, screen: Rect) -> Rect {
+        if self.overlapping_dock_top(ctx, rect).is_none() {
+            return rect;
+        }
+        let Some(bounds) = self.bounds.or(self.previous_bounds) else {
+            return rect;
+        };
+        let scale = ctx.pixels_per_point();
+        let left = bounds.left as f32 / scale - 5.0 - rect.width();
+        let right = bounds.right as f32 / scale + 5.0;
+        [left, right]
+            .into_iter()
+            .filter(|x| *x >= screen.left() + 4.0 && *x + rect.width() <= screen.right() - 4.0)
+            .min_by(|a, b| {
+                (rect.left() - *a)
+                    .abs()
+                    .total_cmp(&(rect.left() - *b).abs())
+            })
+            .map_or(rect, |x| rect.translate(egui::vec2(x - rect.left(), 0.0)))
     }
 
     pub(super) fn overlapping_dock_top(&self, ctx: &Context, rect: Rect) -> Option<f32> {
@@ -535,6 +588,8 @@ impl Panel {
             self.pending_replacement = None;
             self.editor = editor::Editor::default();
             self.assisted = assisted::Panel::default();
+            self.practice_sync_tab = None;
+            self.marker_editing = false;
             self.synchronization = sync::DisplayMap::default();
             self.input = selection
                 .and_then(|id| recordings.iter().find(|recording| recording.id == id))
@@ -570,7 +625,7 @@ impl Panel {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, recordings: &mut Vec<Recording>, active: bool) -> bool {
+    fn show(&mut self, ui: &mut Ui, recordings: &mut Vec<Recording>) -> bool {
         if self.selected.is_none_or(|id| {
             !recordings
                 .iter()
@@ -591,11 +646,9 @@ impl Panel {
         let markers = selected.map_or(0, |r| r.markers.len() + r.sync_markers.len());
         let mut selection = self.selected;
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_label("Associated video")
-                .selected_text(selected.map_or("None".into(), |r| {
-                    format!("{} · {}", r.title, current.as_deref().unwrap_or_default())
-                }))
-                .show_ui(ui, |ui| {
+            ui.collapsing(
+                selected.map_or("Associated video · None".into(), |r| r.title.clone()),
+                |ui| {
                     for (rec, id) in recordings.iter().filter_map(|r| Some((r, video_id(r)?))) {
                         ui.selectable_value(
                             &mut selection,
@@ -603,11 +656,9 @@ impl Panel {
                             format!("{} · {id}", rec.title),
                         );
                     }
-                });
+                },
+            );
             if let Some(id) = &current {
-                if !active && ui.button("Load YouTube player").clicked() {
-                    self.request(id.clone());
-                }
                 super::browser::open_link_button(
                     ui,
                     url::Url::parse(&watch_url(id)).ok().as_ref(),
@@ -746,10 +797,6 @@ impl Panel {
             .find(|r| self.selected == Some(r.id) && video_id(r).is_some())
     }
 
-    pub(super) fn preview_track(&self) -> usize {
-        self.editor.selected_track()
-    }
-
     pub(super) fn request_at(&mut self, id: String, position: u64, rate: u16) {
         self.request(id.clone());
         self.positions.insert(id, (position, rate));
@@ -791,110 +838,6 @@ pub(super) fn video_id(recording: &Recording) -> Option<&str> {
     match &recording.source {
         RecordingSource::Youtube { video_id } => Some(video_id),
         RecordingSource::LocalAudio { .. } => None,
-    }
-}
-
-impl FretForge {
-    pub(super) fn video_workspace(&mut self, ui: &mut Ui) {
-        if self.session.document.is_some() {
-            self.tempo_editor(ui);
-            self.reference_controls(ui);
-        }
-        let Some(document) = self.session.document.as_mut() else {
-            ui.label("Open or create a project to associate a recording.");
-            return;
-        };
-        let active = self.session.source == super::PlaybackSource::YouTube;
-        if self
-            .session
-            .video
-            .show(ui, &mut document.project.recordings, active)
-        {
-            super::projects::Document::record_edit(&mut document.changes, &mut document.revision);
-        }
-        if let Some(recording) = document
-            .project
-            .recordings
-            .iter_mut()
-            .find(|r| Some(r.id) == self.session.video.selected)
-        {
-            let now = std::time::Instant::now();
-            if let Some(order) = self.session.playback.sync_order() {
-                let score = SyncScore::new(&document.project.song, order);
-                #[cfg(all(windows, feature = "webview2"))]
-                self.session.video.matched_beat_trace(
-                    ui,
-                    &score,
-                    self.session.playback.timeline(),
-                    recording,
-                    now,
-                );
-                let action = self.session.video.synchronization_editor(
-                    ui,
-                    &score,
-                    self.session.playback.timeline(),
-                    recording,
-                    now,
-                    self.session.generation,
-                );
-                if action.changed {
-                    super::projects::Document::record_edit(
-                        &mut document.changes,
-                        &mut document.revision,
-                    );
-                }
-                if action.changed
-                    && recording.sync_settings().mode
-                        == fretforge::recording::quick::SyncMode::Advanced
-                {
-                    self.session.video.synchronization = sync::DisplayMap::default();
-                }
-                if let Some(position) = action.jump_score {
-                    let seconds = order.at_written_tick(
-                        self.session.playback.timeline(),
-                        position.occurrence_index,
-                        position.written_tick,
-                    );
-                    self.session.playback.seek_seconds(seconds, now);
-                }
-            } else {
-                ui.label("Resolve the score’s repeat structure before editing sync markers.");
-            }
-        }
-        if !self.session.video.wants_video()
-            && document
-                .project
-                .recordings
-                .iter()
-                .any(|r| video_id(r).is_none())
-        {
-            ui.collapsing("Local audio references", |ui| {
-                for recording in &document.project.recordings {
-                    let RecordingSource::LocalAudio { reference } = &recording.source else {
-                        continue;
-                    };
-                    let source = match reference {
-                        LocalAudio::Embedded(name) => format!("Embedded audio · {name}"),
-                        LocalAudio::External(_) => "External audio reference".into(),
-                    };
-                    ui.label(format!(
-                        "{} · {source} · {} markers",
-                        recording.title,
-                        recording.markers.len() + recording.sync_markers.len()
-                    ));
-                }
-            });
-        }
-        let has_recording = document
-            .project
-            .recordings
-            .iter()
-            .any(|r| video_id(r).is_some());
-        if self.session.video.wants_video() && !active {
-            self.switch_playback(super::PlaybackSource::YouTube);
-        } else if active && !has_recording {
-            self.switch_playback(self.session.local_source);
-        }
     }
 }
 

@@ -140,6 +140,7 @@ impl eframe::App for FretForge {
             navigation::clear_width_change(context);
         }
         if self.session.source == PlaybackSource::YouTube
+            && self.preferences.workspace != Workspace::Practice
             && self.session.video.wants_video()
             && !self.session.video.is_hidden()
         {
@@ -173,7 +174,6 @@ impl eframe::App for FretForge {
                             ui.label(&self.notice);
                         }
                         self.practice(ui);
-                        self.show_tempo_editor(ui);
                         return;
                     }
                     egui::ScrollArea::vertical()
@@ -204,7 +204,13 @@ impl eframe::App for FretForge {
         self.audio_panel.pick_soundfont(frame);
         self.audio_panel.update(context, self.preferences.workspace);
         self.header_menu(context);
-        self.session.practice.guide_window(context, self.session.id);
+        if !self.session.video.focus_recording_drawn() {
+            self.session.practice.guide_window(
+                context,
+                self.session.id,
+                self.session.video.practice_overlay(),
+            );
+        }
         if !popup_was_open {
             self.practice_shortcuts(context);
         }

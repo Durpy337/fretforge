@@ -2,6 +2,26 @@
 use super::*;
 use crate::ui::{Workspace, tab::practice_controls::toggle_count};
 
+struct TransportPopup<'a> {
+    popup: egui::Popup<'a>,
+    max_height: Option<f32>,
+}
+
+impl TransportPopup<'_> {
+    fn show(self, add: impl FnOnce(&mut Ui)) {
+        self.popup.show(|ui| {
+            if let Some(height) = self.max_height {
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, add);
+            } else {
+                add(ui);
+            }
+        });
+    }
+}
+
 impl FretForge {
     pub(super) fn transport_source(
         &mut self,
@@ -74,8 +94,8 @@ impl FretForge {
             if !associated {
                 ui.small("Add a recording to use YouTube playback.");
             }
-            if ui.button("Open Sync Editor").clicked() {
-                self.preferences.workspace = Workspace::SyncEditor;
+            if ui.button("Practice synchronization").clicked() {
+                self.open_practice_sync(ui.ctx());
                 ui.close();
             }
         });
@@ -222,6 +242,7 @@ impl FretForge {
                     .on_hover_text("Edit authored tempo. Playback speed is controlled separately.")
                     .clicked()
                 {
+                    self.session.video.exit_recording_focus(ui.ctx());
                     self.open_tempo_editor();
                     ui.close();
                 }
@@ -567,7 +588,7 @@ impl FretForge {
         response: &'a Response,
         width: f32,
         height: f32,
-    ) -> egui::Popup<'a> {
+    ) -> TransportPopup<'a> {
         let ctx = &response.ctx;
         let screen = ctx.content_rect();
         let x = response
@@ -579,17 +600,19 @@ impl FretForge {
             pos2(x - width - 16.0, response.rect.top() - height),
             pos2(x, response.rect.top()),
         );
-        let y = self
-            .session
-            .video
-            .overlapping_dock_top(ctx, bound)
-            .unwrap_or(response.rect.top());
-        let anchor = Rect::from_min_size(pos2(x, y), Vec2::ZERO);
-        egui::Popup::menu(response)
-            .anchor(anchor)
-            .align(egui::RectAlign::TOP_END)
-            .gap(5.0)
-            .width(width)
+        let bound = self.session.video.clear_menu_column(ctx, bound, screen);
+        let dock_top = self.session.video.overlapping_dock_top(ctx, bound);
+        let y = dock_top.unwrap_or(response.rect.top());
+        let anchor = Rect::from_min_size(pos2(bound.right(), y), Vec2::ZERO);
+        TransportPopup {
+            popup: egui::Popup::menu(response)
+                .anchor(anchor)
+                .align(egui::RectAlign::TOP_END)
+                .align_alternatives(&[])
+                .gap(5.0)
+                .width(width),
+            max_height: dock_top.map(|top| (top - screen.top() - 22.0).max(28.0)),
+        }
     }
 }
 

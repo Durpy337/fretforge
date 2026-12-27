@@ -7,19 +7,31 @@ use super::{
     bridge::{Command, Status},
     video_id,
 };
-#[cfg(all(windows, feature = "webview2"))]
-use fretforge::recording::clock::PlaybackState;
 
 #[cfg(any(test, all(windows, feature = "webview2")))]
 use super::super::tab::ScrubPhase;
-use super::super::tab::{PreviewAction, SyncPreview};
-use eframe::egui::{self, Button, DragValue, Grid, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, Button, DragValue, ScrollArea, TextEdit, Ui};
 use fretforge::recording::{
     Milliseconds, MusicalPosition, Recording,
-    sync::{ResolvedPosition, SyncMarker, SyncPosition, SyncScore},
+    sync::{SyncMarker, SyncPosition, SyncScore},
 };
 use fretforge::{music::Tick, transport::Timeline};
 use uuid::Uuid;
+
+pub(in crate::ui) enum PreviewAction {
+    Select {
+        measure: usize,
+        tick: Tick,
+    },
+    Seek {
+        measure: usize,
+        tick: Tick,
+    },
+    Scrub {
+        tick: Tick,
+        phase: super::super::tab::ScrubPhase,
+    },
+}
 
 #[derive(Clone, Copy, Default)]
 enum Editing {
@@ -42,8 +54,11 @@ pub(super) struct Editor {
     message: Option<String>,
     pub(super) first_alignment: Option<(SyncPosition, Milliseconds)>,
     pub(super) alignment_error: Option<&'static str>,
-    preview: SyncPreview,
-    preview_message: Option<&'static str>,
+    selected_marker: Option<Uuid>,
+    confirming_remove: Option<Uuid>,
+    reveal: bool,
+    open_precise: bool,
+    pub(super) preview_message: Option<&'static str>,
     #[cfg(all(windows, feature = "webview2"))]
     preview_scrub: Option<(Milliseconds, ScrubRequests)>,
 }
@@ -96,15 +111,17 @@ fn preview_scrub_limits_intermediate_requests_and_always_allows_release() {
 #[derive(Default)]
 pub(super) struct Media {
     pub capture: Option<Milliseconds>,
+    pub parked_cue: Option<Milliseconds>,
     pub duration: Option<Milliseconds>,
     pub can_seek: bool,
+    pub status: &'static str,
 }
 
 #[derive(Default)]
 pub(super) struct Action {
     pub changed: bool,
     pub seek_video: Option<Milliseconds>,
-    pub jump_score: Option<ResolvedPosition>,
+    pub focus_score: bool,
 }
 
 impl Panel {
@@ -112,106 +129,12 @@ impl Panel {
         &mut self,
         ui: &mut Ui,
         score: &SyncScore<'_>,
-        timeline: &Timeline,
         recording: &mut Recording,
         now: Instant,
-        generation: u64,
     ) -> Action {
-        #[cfg(all(windows, feature = "webview2"))]
-        let media = self
-            .player
-            .as_ref()
-            .filter(|player| video_id(recording) == Some(player.id.as_str()))
-            .map_or_else(Media::default, |player| {
-                let view = player.host.view(now);
-                let observation = view.observation.filter(|_| {
-                    matches!(view.status, Status::Playback(_))
-                        && !self.is_hidden()
-                        && !self.is_pausing()
-                });
-                Media {
-                    capture: observation.and_then(|sample| sample.capture_time(now, view.pending)),
-                    duration: view.duration,
-                    can_seek: !view.pending
-                        && observation.is_some_and(|sample| {
-                            sample.fresh(now) && sample.state != PlaybackState::Buffering
-                        }),
-                }
-            });
-        #[cfg(not(all(windows, feature = "webview2")))]
-        let media = {
-            let _ = now;
-            Media::default()
-        };
-        ui.collapsing("Tablature preview", |ui| {
-            let projection = self.project_recording(recording, generation, score, timeline, now);
-            projection.show(ui);
-            if projection.playing {
-                ui.ctx().request_repaint();
-            }
-            self.editor.preview.recording_playhead(
-                projection.position,
-                projection.playing,
-                projection.jump,
-            );
-            let selection = self
-                .editor
-                .selected_position(score)
-                .and_then(|position| {
-                    score
-                        .resolve(position)
-                        .ok()
-                        .map(|resolved| (position.measure as usize, resolved.written_tick))
-                })
-                .or_else(|| {
-                    let measure = self.editor.measure as usize;
-                    timeline
-                        .starts()
-                        .get(measure)
-                        .map(|&start| (measure, start + Tick::from(self.editor.offset)))
-                });
-            let preview_action = self.editor.preview.show(
-                ui,
-                score,
-                timeline,
-                &recording.sync_markers,
-                selection,
-                generation,
-            );
-            #[cfg(all(windows, feature = "webview2"))]
-            {
-                let (position, scroll) = self.editor.preview.traced_cursor();
-                self.trace_frame(&projection, position, scroll);
-            }
-            if let Some(action) = preview_action {
-                self.editor.preview_message = None;
-                match action {
-                    PreviewAction::Select { measure, tick } => self
-                        .editor
-                        .select_written_tick(score, timeline, measure, tick),
-                    action => {
-                        if let Err(message) =
-                            self.seek_from_preview(action, score, timeline, recording, now)
-                        {
-                            self.editor.preview_message = Some(message);
-                        }
-                    }
-                }
-            }
-            if let Some(message) = self.editor.preview_message {
-                ui.small(message);
-            }
-            if let Some(position) = self.editor.selected_position(score)
-                && let Some(marker) = recording
-                    .sync_markers
-                    .iter()
-                    .find(|marker| marker.position == position && !score.stale(marker))
-                && ui.button("Edit marker at selected position").clicked()
-            {
-                self.editor.fill(score, marker, Editing::Marker(marker.id));
-            }
-        });
+        let media = self.marker_media(recording, now);
         let action = self.editor.show(ui, score, recording, media);
+        self.marker_editing |= action.focus_score;
         #[cfg(all(windows, feature = "webview2"))]
         if let Some(player) = self
             .player
@@ -224,6 +147,79 @@ impl Panel {
             run.manual_seek();
         }
         action
+    }
+
+    fn marker_media(&self, recording: &Recording, now: Instant) -> Media {
+        #[cfg(all(windows, feature = "webview2"))]
+        if let Some(player) = self
+            .player
+            .as_ref()
+            .filter(|player| video_id(recording) == Some(player.id.as_str()))
+        {
+            let view = player.host.view(now);
+            if self.is_hidden() {
+                return Media {
+                    parked_cue: view
+                        .observation
+                        .filter(|_| !view.pending)
+                        .map(|sample| sample.position),
+                    duration: view.duration,
+                    status: "Video parked",
+                    ..Default::default()
+                };
+            }
+            let capture = self.confirmed_time(recording, now);
+            return Media {
+                capture,
+                duration: view.duration,
+                can_seek: capture.is_some(),
+                parked_cue: None,
+                status: if view.seek_target.is_some() {
+                    "Seeking video…"
+                } else if view.pending {
+                    "Waiting for YouTube…"
+                } else if capture.is_none() && matches!(view.status, Status::Playback(_)) {
+                    "Waiting for a confirmed video cue"
+                } else {
+                    view.status.label()
+                },
+            };
+        }
+        let _ = (recording, now);
+        Media {
+            status: if self.wants_video() && !self.is_hidden() {
+                "Loading video…"
+            } else {
+                "Video unavailable for capture"
+            },
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn preview_action(
+        &mut self,
+        action: PreviewAction,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        recording: &Recording,
+        now: Instant,
+    ) {
+        self.editor.preview_message = match action {
+            PreviewAction::Select { measure, tick } => {
+                self.editor.selected_marker = None;
+                self.editor
+                    .select_written_tick(score, timeline, measure, tick);
+                None
+            }
+            _ if recording.sync_settings().mode
+                != fretforge::recording::quick::SyncMode::Advanced =>
+            {
+                Some("Use Advanced Sync to seek with the saved markers.")
+            }
+            action => self
+                .seek_from_preview(action, score, timeline, recording, now)
+                .err(),
+        };
     }
 
     #[cfg(all(windows, feature = "webview2"))]
@@ -351,8 +347,23 @@ impl Panel {
 }
 
 impl Editor {
-    pub(super) fn selected_track(&self) -> usize {
-        self.preview.selected_track()
+    pub(super) fn viewport_selection(
+        &mut self,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+    ) -> (Option<Tick>, bool) {
+        let written = if self.score_end {
+            score
+                .terminal_position()
+                .and_then(|pos| score.resolve(pos).ok())
+                .map(|pos| pos.written_tick)
+        } else {
+            timeline
+                .starts()
+                .get(self.measure as usize)
+                .map(|start| start + Tick::from(self.offset))
+        };
+        (written, std::mem::take(&mut self.reveal))
     }
 
     fn select_written_tick(
@@ -371,8 +382,10 @@ impl Editor {
             self.score_end = true;
             return;
         }
-        if measure != self.measure || self.score_end {
-            self.occurrence = (score.occurrences(measure).len() == 1).then_some(0);
+        if score.occurrences(measure).len() == 1 {
+            self.occurrence = Some(0);
+        } else if measure != self.measure || self.score_end {
+            self.occurrence = None;
         }
         self.measure = measure;
         self.offset = offset;
@@ -387,8 +400,6 @@ impl Editor {
         media: Media,
     ) -> Action {
         let mut action = Action::default();
-        ui.separator();
-        ui.strong("Synchronization markers");
         let count = recording.sync_markers.len();
         let pending = recording.markers.len();
         let outside_duration = media.duration.is_some_and(|end| {
@@ -414,7 +425,54 @@ impl Editor {
             (_, 0) => "Valid marker configuration.",
             (_, _) => "Review pending for imported markers.",
         };
-        ui.label(status);
+        let place = if self.score_end {
+            "End of expanded score".to_owned()
+        } else {
+            score.song.measures.get(self.measure as usize).map_or_else(
+                || "Select a score position".to_owned(),
+                |bar| {
+                    format!(
+                        "Selected · M{} beat {}",
+                        self.measure + 1,
+                        self.offset / bar.meter.beat_ticks().unwrap_or(1) + 1
+                    )
+                },
+            )
+        };
+        ui.strong(place);
+        self.occurrence_field(ui, score);
+        ui.horizontal_wrapped(|ui| {
+            ui.small(match (media.capture, media.parked_cue) {
+                (Some(time), _) => format!("Video {} · {}", time_label(time), media.status),
+                (_, Some(time)) => format!("Parked at {}", time_label(time)),
+                _ => media.status.to_owned(),
+            });
+            if !self.time.is_empty() {
+                ui.small(format!("Draft cue {}", self.time));
+            }
+        });
+        let label = match self.editing {
+            Editing::New => "Add marker",
+            Editing::Marker(_) => "Save marker changes",
+            Editing::Legacy(_) => "Confirm imported marker",
+        };
+        ui.horizontal_wrapped(|ui| {
+            let ready = self.selected_position(score).is_some()
+                && (!self.time.is_empty() || media.capture.is_some());
+            if ui.add_enabled_ui(ready, |ui| crate::ui::design::action(
+                ui, label, crate::ui::design::Action::Primary,
+            )).inner.on_disabled_hover_text(
+                "Select a score position and wait for a confirmed video cue, or enter a precise time.",
+            ).clicked() {
+                let timestamp = self.draft_timestamp(&media);
+                self.save(score, recording, media.duration, timestamp, &mut action);
+            }
+            if (!matches!(self.editing, Editing::New) || !self.time.is_empty())
+                && ui.button("Cancel edit").clicked() {
+                self.finish_edit();
+            }
+        });
+        ui.small(status);
         if count >= 2 && !stale && !outside_duration {
             let first = &recording.sync_markers[0];
             let last = &recording.sync_markers[count - 1];
@@ -430,33 +488,18 @@ impl Editor {
             ui.small(format!(
                 "{coverage} · Video {} to {}",
                 time_label(first.timestamp),
-                time_label(last.timestamp)
+                time_label(last.timestamp),
             ));
         }
-        if outside_duration {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "A saved marker is past the current video duration.",
-            );
-        }
-        self.position_fields(ui, score);
-        self.time_fields(ui, &media, &mut action);
-        ui.horizontal_wrapped(|ui| {
-            let label = ui.label("Description (optional)");
-            ui.add(TextEdit::singleline(&mut self.description).char_limit(512))
-                .labelled_by(label.id);
-            let label = match self.editing {
-                Editing::New => "Add sync marker",
-                Editing::Marker(_) => "Save marker changes",
-                Editing::Legacy(_) => "Confirm imported marker",
-            };
-            if ui.button(label).clicked() {
-                self.save(score, recording, media.duration, &mut action);
-            }
-            if !matches!(self.editing, Editing::New) && ui.button("Cancel edit").clicked() {
-                self.finish_edit();
-            }
-        });
+        egui::CollapsingHeader::new("Precise marker details")
+            .open(std::mem::take(&mut self.open_precise).then_some(true))
+            .show(ui, |ui| {
+                self.position_fields(ui, score);
+                self.time_fields(ui, &media, &mut action);
+                let label = ui.label("Description (optional)");
+                ui.add(TextEdit::singleline(&mut self.description).char_limit(512))
+                    .labelled_by(label.id);
+            });
         if let Some(message) = &self.message {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
@@ -485,6 +528,15 @@ impl Editor {
         self.editing = Editing::New;
         self.message = None;
         self.description.clear();
+        self.time.clear();
+    }
+
+    fn draft_timestamp(&self, media: &Media) -> Option<Milliseconds> {
+        if self.time.is_empty() {
+            media.capture
+        } else {
+            parse_time(&self.time)
+        }
     }
 
     pub(super) fn position_fields(&mut self, ui: &mut Ui, score: &SyncScore<'_>) {
@@ -538,17 +590,26 @@ impl Editor {
                 "Use zero for the start of the beat. There are 480 ticks per quarter note.",
             );
             self.offset = beat_start + within;
-            let occurrences = score.occurrences(self.measure).len();
-            match occurrences {
-                0 => {
-                    ui.label("This measure is skipped in playback.");
-                }
-                1 => {
-                    self.occurrence = Some(0);
-                }
-                _ => {
-                    let mut number = self.occurrence.map_or(0, |index| index + 1);
+        });
+        self.occurrence_field(ui, score);
+    }
+
+    fn occurrence_field(&mut self, ui: &mut Ui, score: &SyncScore<'_>) {
+        if self.score_end {
+            return;
+        }
+        let occurrences = score.occurrences(self.measure).len();
+        match occurrences {
+            0 => {
+                ui.small("This measure is skipped in playback.");
+            }
+            1 => {
+                self.occurrence = Some(0);
+            }
+            _ => {
+                ui.horizontal_wrapped(|ui| {
                     let label = ui.label("Repeat occurrence");
+                    let mut number = self.occurrence.map_or(0, |index| index + 1);
                     ui.add(
                         DragValue::new(&mut number)
                             .range(0..=occurrences as u32)
@@ -566,9 +627,9 @@ impl Editor {
                     );
                     ui.label(format!("of {occurrences}"));
                     self.occurrence = number.checked_sub(1);
-                }
+                });
             }
-        });
+        }
     }
 
     fn time_fields(&mut self, ui: &mut Ui, media: &Media, action: &mut Action) {
@@ -624,9 +685,10 @@ impl Editor {
         score: &SyncScore<'_>,
         recording: &mut Recording,
         duration: Option<Milliseconds>,
+        timestamp: Option<Milliseconds>,
         action: &mut Action,
     ) {
-        let Some(timestamp) = parse_time(&self.time) else {
+        let Some(timestamp) = timestamp else {
             self.message = Some("Enter a nonnegative video time such as 1:05.250.".into());
             return;
         };
@@ -651,6 +713,7 @@ impl Editor {
                     recording.markers.remove(index);
                 }
                 self.finish_edit();
+                self.selected_marker = Some(id);
                 action.changed = true;
             }
             Err(error) => self.message = Some(error.to_string()),
@@ -669,7 +732,26 @@ impl Editor {
         }
     }
 
+    fn select_marker(&mut self, score: &SyncScore<'_>, marker: &SyncMarker) {
+        self.fill(score, marker, Editing::New);
+        self.finish_edit();
+        self.reveal = !score.stale(marker);
+        self.confirming_remove = None;
+    }
+
+    fn remove_marker(&mut self, recording: &mut Recording, id: Uuid) -> bool {
+        self.confirming_remove = None;
+        if self.selected_marker == Some(id) {
+            self.selected_marker = None;
+        }
+        if matches!(self.editing, Editing::Marker(edit) if edit == id) {
+            self.finish_edit();
+        }
+        recording.remove_sync_marker(id)
+    }
+
     fn fill(&mut self, score: &SyncScore<'_>, marker: &SyncMarker, mode: Editing) {
+        self.selected_marker = Some(marker.id);
         self.editing = mode;
         self.measure = marker.position.measure;
         self.offset = marker.position.offset_ticks;
@@ -688,63 +770,104 @@ impl Editor {
         media: &Media,
         action: &mut Action,
     ) {
-        let mut remove = None;
         if !recording.sync_markers.is_empty() {
+            ui.strong(format!("Saved markers · {}", recording.sync_markers.len()));
             let row_height = ui.spacing().interact_size.y;
-            ScrollArea::both().id_salt("sync_marker_table").max_height(220.0)
-                .show_rows(ui, row_height, recording.sync_markers.len() + 1, |ui, rows| {
-                    Grid::new("sync_marker_grid").num_columns(7).striped(true).show(ui, |ui| {
-                        for row in rows {
-                            if row == 0 {
-                                for text in ["Measure", "Beat", "Occurrence", "Video time", "Description", "", ""] {
-                                    ui.strong(text);
-                                }
-                                ui.end_row();
-                                continue;
-                            }
-                            let marker = &recording.sync_markers[row - 1];
-                            let position = (!score.stale(marker)).then(|| score.resolve(marker.position).ok()).flatten();
-                            ui.label(marker.position.measure.saturating_add(1).to_string());
-                            let beat = position.map_or_else(|| "Review needed".into(), |pos| {
+            ScrollArea::vertical()
+                .id_salt("sync_marker_table")
+                .max_height(175.0)
+                .auto_shrink([false, true])
+                .show_rows(ui, row_height, recording.sync_markers.len(), |ui, rows| {
+                    for index in rows {
+                        let marker = &recording.sync_markers[index];
+                        let position = (!score.stale(marker))
+                            .then(|| score.resolve(marker.position).ok())
+                            .flatten();
+                        let place = position.map_or_else(
+                            || format!("M{} · Review needed", marker.position.measure + 1),
+                            |pos| {
                                 if score.terminal_position() == Some(marker.position) {
-                                    return "End of score".into();
-                                }
-                                let meter = score.song.measures[marker.position.measure as usize].meter;
-                                let ticks = marker.position.offset_ticks % meter.beat_ticks().unwrap_or(1);
-                                if ticks == 0 { (pos.beat + 1).to_string() } else { format!("{} + {ticks} ticks", pos.beat + 1) }
-                            });
-                            ui.label(beat);
-                            ui.label(occurrence_label(marker.position.occurrence, score.occurrences(marker.position.measure).len()));
-                            ui.label(time_label(marker.timestamp));
-                            ui.add(egui::Label::new(&marker.description).truncate()).on_hover_text(&marker.description);
-                            if ui.add_enabled(position.is_some(), Button::new("Jump to marker").small()).clicked()
-                                && let Some(position) = position {
-                                self.fill(score, marker, Editing::Marker(marker.id));
-                                action.jump_score = Some(position);
-                                if media.can_seek && media.duration.is_some_and(|end| marker.timestamp <= end) {
-                                    action.seek_video = Some(marker.timestamp);
+                                    "End of score".into()
                                 } else {
-                                    self.message = Some("Score position selected. Load the recording and wait for a confirmed position to seek the video.".into());
+                                    let pass =
+                                        if score.occurrences(marker.position.measure).len() > 1 {
+                                            format!(" · Pass {}", marker.position.occurrence + 1)
+                                        } else {
+                                            String::new()
+                                        };
+                                    format!(
+                                        "M{} beat {}{pass}",
+                                        marker.position.measure + 1,
+                                        pos.beat + 1
+                                    )
                                 }
+                            },
+                        );
+                        let summary = format!(
+                            "{place} · {}{}",
+                            time_label(marker.timestamp),
+                            if marker.description.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {}", marker.description)
                             }
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Edit").clicked() {
-                                    self.fill(score, marker, Editing::Marker(marker.id));
-                                }
-                                if ui.small_button("Remove").clicked() {
-                                    remove = Some(marker.id);
-                                }
-                            });
-                            ui.end_row();
+                        );
+                        if ui
+                            .add(
+                                Button::selectable(
+                                    self.selected_marker == Some(marker.id),
+                                    &summary,
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&summary)
+                            .clicked()
+                        {
+                            self.select_marker(score, marker);
+                            action.focus_score = true;
                         }
-                    });
+                    }
                 });
         }
-        if let Some(id) = remove {
-            action.changed |= recording.remove_sync_marker(id);
-            if matches!(self.editing, Editing::Marker(edit) if edit == id) {
-                self.finish_edit();
-            }
+        if let Some(marker) = self
+            .selected_marker
+            .and_then(|id| recording.sync_markers.iter().find(|m| m.id == id))
+        {
+            let id = marker.id;
+            let valid = !score.stale(marker) && score.resolve(marker.position).is_ok();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(valid, Button::new("Jump to marker"))
+                    .clicked()
+                {
+                    self.select_marker(score, marker);
+                    action.focus_score = true;
+                    if media.can_seek && media.duration.is_some_and(|end| marker.timestamp <= end) {
+                        action.seek_video = Some(marker.timestamp);
+                    }
+                }
+                if ui.button("Edit marker").clicked() {
+                    self.fill(score, marker, Editing::Marker(id));
+                    self.reveal = !score.stale(marker);
+                    self.open_precise = true;
+                    action.focus_score = true;
+                    ui.ctx().request_repaint();
+                }
+                if ui.button("Remove marker").clicked() {
+                    self.confirming_remove = Some(id);
+                }
+            });
+        }
+        if let Some(id) = self.confirming_remove {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Remove this marker?");
+                if ui.button("Confirm removal").clicked() {
+                    action.changed |= self.remove_marker(recording, id);
+                }
+                if ui.button("Keep marker").clicked() {
+                    self.confirming_remove = None;
+                }
+            });
         }
         let mut remove_legacy = None;
         if !recording.markers.is_empty() {
@@ -795,10 +918,6 @@ impl Editor {
     }
 }
 
-fn occurrence_label(index: u32, count: usize) -> String {
-    format!("{} of {count}", index + 1)
-}
-
 pub(super) fn time_label(time: Milliseconds) -> String {
     let seconds = time.0 / 1000;
     format!("{}:{:02}.{:03}", seconds / 60, seconds % 60, time.0 % 1000)
@@ -828,13 +947,129 @@ fn parse_time(value: &str) -> Option<Milliseconds> {
 
 impl Editor {
     pub(super) fn park(&mut self) {
-        self.preview.park();
+        self.reveal = false;
+        self.preview_message = None;
+        self.confirming_remove = None;
+        self.confirming_clear = false;
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.preview_scrub = None;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fretforge::{
+        audio::repeats::PlaybackMap,
+        music::Song,
+        project::Project,
+        recording::clock::{Clock, PlaybackState},
+    };
+
+    #[test]
+    fn pending_cue_is_unavailable_to_marker_capture_but_exact_entry_still_works() {
+        let now = Instant::now();
+        let mut clock = Clock::default();
+        clock.observe(Milliseconds(2_000), 1000, PlaybackState::Paused, now, false);
+        let held = Media {
+            capture: clock.latest().unwrap().capture_time(now, true),
+            ..Default::default()
+        };
+        let mut editor = Editor::default();
+        assert_eq!(editor.draft_timestamp(&held), None);
+        editor.time = "0:08.123".into();
+        assert_eq!(editor.draft_timestamp(&held), Some(Milliseconds(8123)));
+        editor.time.clear();
+        clock.observe(Milliseconds(8_000), 1000, PlaybackState::Paused, now, true);
+        let settled = Media {
+            capture: clock.latest().unwrap().capture_time(now, false),
+            ..Default::default()
+        };
+        assert_eq!(editor.draft_timestamp(&settled), Some(Milliseconds(8000)));
+    }
+
+    #[test]
+    fn offline_marker_edits_keep_repeat_order_and_id_across_reopen() {
+        let mut song = Song::blank();
+        song.measures = vec![song.measures[0].clone(); 3];
+        song.measures[0].repeat_start = true;
+        song.measures[1].repeat_end = Some(2);
+        let timeline = Timeline::new(&song);
+        let order = PlaybackMap::expanded(&song, &timeline).unwrap();
+        let score = SyncScore::new(&song, &order);
+        let mut recording = Recording::youtube("Test".into(), "M7lc1UVf-VE").unwrap();
+        let mut editor = Editor {
+            occurrence: Some(1),
+            time: "0:06.000".into(),
+            ..Default::default()
+        };
+        let mut action = Action::default();
+        let timestamp = editor.draft_timestamp(&Media::default());
+        editor.save(&score, &mut recording, None, timestamp, &mut action);
+        assert!(action.changed);
+        let second = recording.sync_markers[0].clone();
+
+        editor.occurrence = Some(0);
+        editor.save(
+            &score,
+            &mut recording,
+            None,
+            Some(Milliseconds(1000)),
+            &mut action,
+        );
+        assert_eq!(recording.sync_markers[0].position.occurrence, 0);
+        assert_eq!(recording.sync_markers[1], second);
+        editor.select_marker(&score, &second);
+        assert!(matches!(editor.editing, Editing::New));
+        assert_eq!(editor.selected_marker, Some(second.id));
+        action.changed = false;
+        editor.save(
+            &score,
+            &mut recording,
+            None,
+            Some(Milliseconds(6010)),
+            &mut action,
+        );
+        assert!(!action.changed);
+        assert_eq!(recording.sync_markers[1], second);
+
+        editor.fill(&score, &second, Editing::Marker(second.id));
+        editor.save(
+            &score,
+            &mut recording,
+            None,
+            Some(Milliseconds(500)),
+            &mut action,
+        );
+        assert!(!action.changed);
+        editor.save(
+            &score,
+            &mut recording,
+            None,
+            Some(Milliseconds(6250)),
+            &mut action,
+        );
+        assert!(action.changed);
+        assert_eq!(recording.sync_markers[1].id, second.id);
+        assert_eq!(recording.sync_markers[1].timestamp, Milliseconds(6250));
+        assert_eq!(
+            recording.sync_settings().mode,
+            fretforge::recording::quick::SyncMode::Quick
+        );
+        let mut project = Project::new(song);
+        project.recordings.push(recording.clone());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("markers.ffsong");
+        project.save_new(&path).unwrap();
+        assert_eq!(
+            Project::load(&path).unwrap().recordings,
+            [recording.clone()]
+        );
+        assert!(editor.remove_marker(&mut recording, second.id));
+        assert_eq!(recording.sync_markers.len(), 1);
+    }
 
     #[test]
     fn timestamps_keep_millisecond_precision_and_reject_invalid_text() {
@@ -858,4 +1093,19 @@ mod tests {
             assert!(parse_time(text).is_none(), "{text}");
         }
     }
+}
+#[test]
+fn idle_player_cleanup_keeps_offline_marker_confirmations() {
+    let mut panel = Panel::default();
+    let selected = Uuid::new_v4();
+    panel.editor.confirming_remove = Some(selected);
+    panel.editor.confirming_clear = true;
+    panel.close();
+    assert_eq!(panel.editor.confirming_remove, Some(selected));
+    assert!(panel.editor.confirming_clear);
+
+    panel.requested = Some("M7lc1UVf-VE".into());
+    panel.close();
+    assert!(panel.editor.confirming_remove.is_none());
+    assert!(!panel.editor.confirming_clear);
 }

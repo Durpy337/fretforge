@@ -500,10 +500,17 @@ pub(in crate::ui) fn local_training_label(playback: &Audition) -> String {
     )
 }
 
-pub(super) fn click_panel(ui: &mut Ui, playback: &mut Audition) {
+/// One layout for Synth, Silent and YouTube. Controls a source cannot perform stay visible but
+/// disabled. YouTube keeps its own count-in settings.
+pub(super) fn click_panel(
+    ui: &mut Ui,
+    playback: &mut Audition,
+    mut recording: Option<&mut fretforge::recording::practice::Settings>,
+) {
     let previous = playback.options;
     use crate::ui::design::{self, Type};
-    ui.add_enabled_ui(playback.synthesized(), |ui| {
+    let synth = recording.is_none() && playback.synthesized();
+    ui.add_enabled_ui(synth, |ui| {
         design::switch(
             ui,
             &mut playback.options.metronome,
@@ -517,38 +524,57 @@ pub(super) fn click_panel(ui: &mut Ui, playback: &mut Audition) {
     ui.separator();
     ui.label(Type::Section.text("Count-in"));
     ui.horizontal_wrapped(|ui| {
+        let current = recording
+            .as_ref()
+            .map_or(playback.options.count_length(), |settings| {
+                settings.count_in
+            });
         for (length, label) in [
             (0, "Off"),
             (1, "1 measure"),
             (2, "2 measures"),
             (4, "4 measures"),
         ] {
-            if ui
-                .selectable_label(playback.options.count_length() == length, label)
-                .clicked()
-            {
-                playback.options.set_count_length(length);
+            if ui.selectable_label(current == length, label).clicked() {
+                if let Some(settings) = &mut recording {
+                    settings.count_in = length;
+                } else {
+                    playback.options.set_count_length(length);
+                }
             }
         }
     });
-    ui.add_enabled_ui(playback.synthesized(), |ui| {
-        design::checkbox(ui, &mut playback.options.count_start, "Before starting");
-        design::checkbox(ui, &mut playback.options.count_resume, "Before resuming");
-        design::checkbox(
-            ui,
-            &mut playback.options.count_loop,
-            "Before each loop repetition",
-        );
+    ui.add_enabled_ui(synth, |ui| {
+        // Recording practice always counts before Play from A, and never on resume or repeats.
+        let (mut start, mut resume, mut each) = (true, false, false);
+        let (start, resume, each) = if recording.is_some() {
+            (&mut start, &mut resume, &mut each)
+        } else {
+            let options = &mut playback.options;
+            (
+                &mut options.count_start,
+                &mut options.count_resume,
+                &mut options.count_loop,
+            )
+        };
+        design::checkbox(ui, start, "Before starting");
+        design::checkbox(ui, resume, "Before resuming");
+        design::checkbox(ui, each, "Before each loop repetition");
     });
+    let recorded = recording.is_some();
     design::checkbox(
         ui,
-        &mut playback.options.count_seek,
+        recording.map_or(&mut playback.options.count_seek, |settings| {
+            &mut settings.count_seek
+        }),
         "After seeking during playback",
     );
     if previous != playback.options {
         playback.apply_options();
     }
-    if !playback.synthesized() {
+    if recorded {
+        ui.label("YouTube shows a visual count-in before Play from A and after seeking. Audible clicks and the other count-ins require Synth.");
+    } else if !synth {
         ui.label("Silent playback shows a visual count-in after seeking. Audible clicks and the other count-ins require Synth.");
     }
 }
@@ -799,6 +825,47 @@ mod tests {
             self.0.insert(key.into(), value);
         }
         fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn the_count_in_menu_has_the_same_controls_for_local_and_recording_playback() {
+        let labels = |recording: Option<&mut fretforge::recording::practice::Settings>| {
+            let mut recording = recording;
+            let ctx = egui::Context::default();
+            crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+            let mut playback = Audition::default();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    click_panel(ui, &mut playback, recording.as_deref_mut());
+                });
+            });
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .filter(|text| !text.contains("visual count-in"))
+                .collect::<Vec<_>>()
+        };
+        let mut settings = fretforge::recording::practice::Settings::default();
+        let before = settings;
+        let local = labels(None);
+        for expected in [
+            "Metronome",
+            "Click volume",
+            "Play subdivisions",
+            "4 measures",
+            "Before starting",
+            "Before resuming",
+            "Before each loop repetition",
+            "After seeking during playback",
+        ] {
+            assert!(local.iter().any(|text| text == expected), "{expected}");
+        }
+        assert_eq!(labels(Some(&mut settings)), local);
+        assert_eq!(settings, before);
     }
 
     #[test]

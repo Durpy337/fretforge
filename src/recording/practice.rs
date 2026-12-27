@@ -215,6 +215,7 @@ pub struct Run {
     training: Option<Training>,
     pub total: u32,
     pub status: &'static str,
+    failed: bool,
 }
 
 impl Run {
@@ -226,6 +227,7 @@ impl Run {
             training: None,
             total: 0,
             status: "Loop active. Play from A or use the player.",
+            failed: false,
         }
     }
 
@@ -255,6 +257,7 @@ impl Run {
         }
         self.phase = Phase::Start(count_in);
         self.status = "Waiting for recording.";
+        self.failed = false;
     }
 
     pub fn pause(&mut self) {
@@ -264,6 +267,18 @@ impl Run {
     pub fn suspend(&mut self, message: &'static str) {
         self.phase = Phase::Suspended;
         self.status = message;
+        self.failed = false;
+    }
+
+    /// Stops after the player failed to follow the loop. Restarting always needs a user action.
+    pub fn fail(&mut self, message: &'static str) {
+        self.suspend(message);
+        self.failed = true;
+    }
+
+    /// Why the loop stopped without the user asking it to.
+    pub fn failure(&self) -> Option<&'static str> {
+        self.failed.then_some(self.status)
     }
 
     pub fn manual_seek(&mut self) {
@@ -330,9 +345,7 @@ impl Run {
                 let Some(time) =
                     time.filter(|t| !frame.pending && t.state != PlaybackState::Buffering)
                 else {
-                    self.suspend(
-                        "Waiting for recording. Confirm the player is ready, then try Play from A.",
-                    );
+                    self.fail("The recording was not ready to play from A.");
                     return None;
                 };
                 self.transition(frame, time, rest, false, true)
@@ -382,7 +395,7 @@ impl Run {
             if self.range.check_rate(time.rate_milli).is_err() {
                 self.suspend("Loop too short for the confirmed recording speed.");
             } else if time.position.0 >= self.range.b {
-                self.suspend("Recording is outside the loop. Use Play from A.");
+                self.fail("The recording moved past B before the loop could restart.");
             } else if let Phase::Playing { complete, .. } = self.phase {
                 self.phase = Phase::Playing {
                     last: time,
@@ -413,9 +426,7 @@ impl Run {
             }
         } else if let Phase::Waiting(since) = self.phase {
             if frame.now.saturating_duration_since(since) >= RECOVERY {
-                self.suspend(
-                    "Recording timing was interrupted. Use Play from A after it recovers.",
-                );
+                self.fail("YouTube stopped reporting reliable recording time.");
             }
         } else if !matches!(self.phase, Phase::Armed) {
             self.phase = Phase::Waiting(frame.now);
@@ -474,7 +485,7 @@ impl Run {
         if time.is_some() {
             step.last_fresh = frame.now;
         } else if frame.now.saturating_duration_since(step.last_fresh) >= RECOVERY {
-            self.suspend("Recording timing was interrupted. Use Play from A after it recovers.");
+            self.fail("YouTube stopped reporting reliable recording time.");
             return None;
         }
         if let Some((action, sent)) = step.wait {
@@ -487,9 +498,12 @@ impl Run {
                     self.phase = Phase::AwaitPlay;
                     self.status = "Recording cued. Press Play in the YouTube player to continue.";
                 } else {
-                    self.suspend(
-                        "YouTube did not confirm the practice command. Use Play from A to retry.",
-                    );
+                    self.fail(match action {
+                        Action::Pause => "YouTube did not confirm the pause before A.",
+                        Action::Seek(_) => "YouTube did not confirm the seek to A.",
+                        Action::Rate(_) => "YouTube did not confirm the speed change.",
+                        Action::Play => "YouTube did not confirm playback from A.",
+                    });
                 }
                 return None;
             }
@@ -566,6 +580,9 @@ impl Run {
             };
             return None;
         } else if !step.finish && settled(time) {
+            // The cue is already at A. Playback reports start past it, so a leftover seek would
+            // chase the moving position and wait for a paused landing that cannot arrive.
+            step.seek = false;
             Action::Play
         } else {
             if step.count {

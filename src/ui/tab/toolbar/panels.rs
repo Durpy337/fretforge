@@ -113,28 +113,10 @@ impl FretForge {
                 }
             }
             PracticeTool::Clicks => {
-                if recording.is_some() {
-                    ui.label("Audible clicks are available in Synth playback.");
-                    ui.label("Visual count-in for Practice playback");
-                    ui.horizontal_wrapped(|ui| {
-                        let count = &mut session.video.practice.settings.count_in;
-                        for (value, label) in [
-                            (0, "Off"),
-                            (1, "1 measure"),
-                            (2, "2 measures"),
-                            (4, "4 measures"),
-                        ] {
-                            ui.selectable_value(count, value, label);
-                        }
-                    });
-                    crate::ui::design::checkbox(
-                        ui,
-                        &mut session.video.practice.settings.count_seek,
-                        "After seeking during playback",
-                    );
-                } else {
-                    practice_controls::click_panel(ui, playback);
-                }
+                let recording = recording
+                    .is_some()
+                    .then_some(&mut session.video.practice.settings);
+                practice_controls::click_panel(ui, playback, recording);
             }
             PracticeTool::Sections => {
                 let position = recording.map_or(

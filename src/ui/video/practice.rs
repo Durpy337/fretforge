@@ -40,6 +40,7 @@ pub(in crate::ui) struct Panel {
     key: Option<Key>,
     message: &'static str,
     cancel_pending: bool,
+    retry: bool,
     #[cfg(all(windows, feature = "webview2"))]
     pub(super) seek_count: Option<SeekCountIn>,
     #[cfg(all(windows, feature = "webview2"))]
@@ -60,6 +61,7 @@ impl Panel {
             self.message = "Recording practice stopped. Loop boundaries are retained.";
         }
         self.cancel_pending = false;
+        self.retry = false;
         self.rate = None;
         self.rates.clear();
         self.media = None;
@@ -98,6 +100,67 @@ impl Panel {
 
     pub fn active(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// The reason the loop stopped unexpectedly, until it restarts or is turned off.
+    pub(in crate::ui) fn failure(&self) -> Option<&'static str> {
+        self.run.as_ref()?.failure()
+    }
+
+    pub(in crate::ui) fn can_retry(&self) -> bool {
+        self.failure().is_some()
+            && self.loop_fits()
+            && self
+                .media
+                .as_ref()
+                .and_then(|media| media.as_ref().ok())
+                .zip(self.rate)
+                .is_some_and(|(range, rate)| range.check_rate(rate).is_ok())
+    }
+
+    pub(super) fn loop_fits(&self) -> bool {
+        !matches!(self.media, Some(Err(_)))
+    }
+
+    /// Restarts from A on the next update, with the same count-in as **Play from A**.
+    pub(in crate::ui) fn retry(&mut self) {
+        self.retry = self.can_retry();
+    }
+
+    fn play_from_a(&mut self, order: &PlaybackMap, timeline: &Timeline) {
+        self.cancel_seek_count();
+        let count = self.count_in(order, timeline, self.rate.unwrap_or(1000));
+        if let Some(run) = &mut self.run {
+            run.start(count);
+        }
+    }
+
+    /// YouTube revises its reported duration while it loads and starts a cue. The loop continues
+    /// while its media boundaries are unaffected. Returns whether a run was stopped.
+    #[cfg(all(windows, feature = "webview2"))]
+    fn refresh_media(&mut self, key: Key, media: Result<MediaLoop, String>) -> bool {
+        let duration_only = self.key.as_ref().is_some_and(|old| {
+            old.generation == key.generation
+                && old.recording == key.recording
+                && old.bounds == key.bounds
+        });
+        let mut stopped = false;
+        if let Some(run) = &mut self.run {
+            if !duration_only {
+                self.run = None;
+                self.message = "Synchronization changed. Review the loop and activate it again.";
+                stopped = true;
+            } else if media.as_ref() != Ok(&run.range) {
+                if let Ok(range) = &media {
+                    run.range = *range;
+                }
+                run.fail("YouTube changed the video length and the loop no longer fits. Move B earlier or retry.");
+                stopped = true;
+            }
+        }
+        self.media = Some(media);
+        self.key = Some(key);
+        stopped
     }
 
     pub(in crate::ui) fn transport_range(&self) -> Option<(u64, u64, Appearance)> {
@@ -459,11 +522,7 @@ impl Panel {
                 .add_enabled(valid && can_start, egui::Button::new("Play from A"))
                 .clicked()
             {
-                self.cancel_seek_count();
-                let count = self.count_in(order, timeline, self.rate.unwrap_or(1000));
-                if let Some(run) = &mut self.run {
-                    run.start(count);
-                }
+                self.play_from_a(order, timeline);
             }
             let rest = ui.add(
                 egui::DragValue::new(&mut self.settings.rest_seconds)
@@ -517,6 +576,14 @@ impl Panel {
                 self.clear_run();
                 self.run = Some(run);
             }
+        if self.failure().is_some()
+            && ui
+                .add_enabled(self.can_retry(), egui::Button::new("Retry"))
+                .on_hover_text("Play from A again.")
+                .clicked()
+        {
+            self.retry();
+        }
         if let Some(run) = &mut self.run {
             ui.label(run.status);
             if let Some((rate, completed, reps)) = run.progress() {
@@ -704,25 +771,23 @@ impl super::super::FretForge {
                     || key.bounds != bounds
             })
         {
-            if practice.run.take().is_some() {
-                practice.message =
-                    "Synchronization changed. Review the loop and activate it again.";
-                if view.pending {
-                    player.host.pause_for_hide(now);
-                }
-            }
             let score = SyncScore::new(&project.song, order);
-            practice.media = Some(
+            let media =
                 ReferenceMap::new(&score, timeline, recording, Some(duration)).and_then(|map| {
                     MediaLoop::from_score(&map, order, timeline, bounds).map_err(str::to_owned)
-                }),
-            );
-            practice.key = Some(Key {
+                });
+            let key = Key {
                 generation,
                 recording: recording.clone(),
                 duration,
                 bounds,
-            });
+            };
+            if practice.refresh_media(key, media) && view.pending {
+                player.host.pause_for_hide(now);
+            }
+        }
+        if std::mem::take(&mut practice.retry) && practice.can_retry() {
+            practice.play_from_a(order, timeline);
         }
         let Some(run) = &mut practice.run else {
             return;
@@ -736,9 +801,7 @@ impl super::super::FretForge {
         };
         if let Some(action) = run.update(frame) {
             if !send(action) {
-                run.suspend(
-                    "YouTube could not receive the practice command. Use Play from A to retry.",
-                );
+                run.fail("YouTube could not receive the practice command.");
             } else if let Action::Seek(target) = action {
                 player.host.trace_event(|| {
                     serde_json::json!({
@@ -780,6 +843,46 @@ mod tests {
         assert_eq!(video.practice.checked_bounds(&order), bounds);
         let next_project = super::super::Panel::default();
         assert_eq!(next_project.practice.checked_bounds(&order), (None, None));
+    }
+
+    #[cfg(all(windows, feature = "webview2"))]
+    #[test]
+    fn a_revised_duration_keeps_a_loop_that_still_fits_and_explains_one_that_does_not() {
+        let recording = Recording::youtube("Study".into(), "M7lc1UVf-VE").unwrap();
+        let key = |duration, generation| Key {
+            generation,
+            recording: recording.clone(),
+            duration: Milliseconds(duration),
+            bounds: (Some(0), Some(1800)),
+        };
+        let range = MediaLoop { a: 6000, b: 8000 };
+        let mut practice = Panel {
+            rate: Some(1000),
+            ..Panel::default()
+        };
+        assert!(!practice.refresh_media(key(601_000, 1), Ok(range)));
+        let mut run = Run::new(range, 0.0);
+        run.start(Duration::ZERO);
+        practice.run = Some(run);
+
+        // The revisions observed whenever a fresh cue starts and later pauses.
+        for duration in [600_061, 601_000, 600_000] {
+            assert!(!practice.refresh_media(key(duration, 1), Ok(range)));
+            assert!(practice.run.as_ref().unwrap().busy());
+            assert_eq!(practice.failure(), None);
+        }
+
+        assert!(practice.refresh_media(key(7000, 1), Err("outside".into())));
+        assert!(practice.failure().unwrap().contains("video length"));
+        assert!(!practice.loop_fits() && !practice.can_retry());
+        assert!(!practice.refresh_media(key(601_000, 1), Ok(range)));
+        assert!(practice.can_retry());
+        practice.retry();
+        assert!(practice.retry);
+
+        assert!(practice.refresh_media(key(601_000, 2), Ok(range)));
+        assert!(!practice.active());
+        assert!(practice.message.starts_with("Synchronization changed"));
     }
 
     #[test]

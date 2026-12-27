@@ -147,6 +147,6 @@ The Advanced task shows a selected beat, repeat occurrence, confirmed cue and ma
 
 **Select on score** turns on editor gestures on the existing Practice tablature. Blue denotes the selection, amber denotes saved markers, and the recording playhead uses the theme's contrasting color and paints beneath fret text. Outside editing, the score uses the normal mint playhead, click-to-seek and loop gestures. Compact windows keep a smaller visible player where possible. **Park video to edit** pauses it and gives the controls more space until **Show video** restores the paused cue.
 
-The toolbar's Sync button and the transport's Practice synchronization action lead to the consolidated dock. **Recording and diagnostics** contains the existing association controls, tempo access and matched-beat trace. The previous Sync Editor workspace preference migrates to Practice.
+The toolbar's Sync button leads to the consolidated dock. **Recording and diagnostics** contains the existing association controls, tempo access and matched-beat trace. The previous Sync Editor workspace preference migrates to Practice.
 
 The marker editor stays usable in Synth and Silent practice. Removing a marker or clearing the list asks for confirmation even when the recording player is unloaded.

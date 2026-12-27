@@ -94,10 +94,6 @@ impl FretForge {
             if !associated {
                 ui.small("Add a recording to use YouTube playback.");
             }
-            if ui.button("Practice synchronization").clicked() {
-                self.open_practice_sync(ui.ctx());
-                ui.close();
-            }
         });
     }
 
@@ -498,6 +494,19 @@ impl FretForge {
                         ui.label(video.status);
                         if let Some(warning) = video.warning {
                             ui.label(warning);
+                        }
+                        let practice = &mut self.session.video.practice;
+                        if !reference
+                            && practice.failure().is_some()
+                            && ui
+                                .add_enabled(
+                                    practice.can_retry(),
+                                    egui::Button::new("Retry loop from A"),
+                                )
+                                .clicked()
+                        {
+                            practice.retry();
+                            ui.close();
                         }
                     } else if reference {
                         ui.label(self.reference.status_label(now));

@@ -376,3 +376,56 @@ fn private_recording_loop_positions() {
         }
     }
 }
+
+#[test]
+fn play_from_a_does_not_seek_again_when_playback_starts_past_the_cue() {
+    // Recorded YouTube behavior: a cue paused at A first reports Playing about 195 ms later.
+    let mut run = Run::new(MediaLoop { a: 6000, b: 8000 }, 0.0);
+    let mut player = Player::new();
+    run.start(Duration::ZERO);
+    assert_eq!(
+        player.report(&mut run, 0, 6000, Paused, false),
+        Some(Action::Play)
+    );
+    assert_eq!(player.report(&mut run, 8, 6000, Buffering, false), None);
+    assert_eq!(player.report(&mut run, 247, 6195, Playing, false), None);
+    assert_eq!(run.status, "Loop active.");
+    assert!(!run.busy());
+    assert_eq!(player.cross(&mut run, 6195), Action::Seek(6000));
+    assert_eq!(player.report(&mut run, 274, 6206, Playing, true), None);
+    assert_eq!(run.total, 1);
+}
+
+#[test]
+fn a_failed_command_names_its_cause_and_waits_for_an_explicit_restart() {
+    let mut run = Run::new(MediaLoop { a: 2000, b: 4000 }, 0.0);
+    let mut player = Player::new();
+    assert_eq!(run.failure(), None);
+    run.start(Duration::ZERO);
+    assert_eq!(
+        player.report(&mut run, 0, 3000, Paused, false),
+        Some(Action::Seek(2000))
+    );
+    assert_eq!(player.poll(&mut run, false, true), None);
+    assert_eq!(
+        run.failure(),
+        Some("YouTube did not confirm the seek to A.")
+    );
+    assert!(run.paused());
+    assert_eq!(player.report(&mut run, 250, 3000, Paused, false), None);
+
+    run.start(Duration::ZERO);
+    assert_eq!(run.failure(), None);
+    assert_eq!(
+        player.report(&mut run, 250, 3000, Paused, false),
+        Some(Action::Seek(2000))
+    );
+    assert_eq!(
+        player.report(&mut run, 200, 2000, Paused, true),
+        Some(Action::Play)
+    );
+    assert_eq!(player.report(&mut run, 200, 2150, Playing, false), None);
+    assert_eq!(run.status, "Loop active.");
+    run.pause();
+    assert_eq!(run.failure(), None, "a user pause is not a failure");
+}

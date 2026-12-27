@@ -54,7 +54,7 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 008-D.2-E.1 | Resizable right-hand recording dock in Practice with local width, responsive stacking, recording focus and explicit restoration. |
 | 008-D.2-E.2 | Quick and Assisted Sync in the Practice recording dock. Shared offset, optional drift correction, repeat-aware Assisted preview and undo, and access to the existing Advanced editor. |
 | 008-D.2-E.3 | Integrated Advanced Sync, repeat-aware marker management, recording associations and diagnostics into Practice. The full tablature supports selection, Alt-click seeking and throttled scrubbing. Retired the standalone Sync Editor and migrated its workspace preference to Practice. |
-| 008-D.2-E.4 | Investigate inconsistent YouTube **Play from A** and the previously observed 206 ms confirmed loop landing discrepancy. |
+| 008-D.2-E.4 | Ready for review. Fixed both causes of inconsistent YouTube **Play from A**, added specific stop messages with an explicit Retry, and measured the 206 ms observation as reported playback progress after an exact cue. |
 | Later fretboard layout | Explore an optional docked fretboard while retaining the floating window and preserving tablature space. |
 | Later catalog layout | Replace the default Difficulty search column with Downloads. Preserve genuine download counts separately from views and show unavailable counts as unknown. |
 | 008-D.3 | Extend the design foundation with transitions. Highlight sounding notes and chords with a green glow and an initial 100 ms fade-out with reduced-motion support. Keep fret numbers readable where the playhead crosses them. Show measure, beat, pitch, string, fret, duration and articulation in note information. |

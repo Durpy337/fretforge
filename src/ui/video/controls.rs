@@ -49,9 +49,10 @@ impl Panel {
                 return;
             }
         }
+        let fits = self.practice.loop_fits();
         if let Some(run) = &mut self.practice.run {
             match command {
-                Command::Play if run.paused() => {
+                Command::Play if run.paused() && fits => {
                     run.start(Duration::ZERO);
                     return;
                 }
@@ -165,7 +166,11 @@ impl Panel {
             } else {
                 view.status.label()
             },
-            warning: self.practice.seek_warning.or(view.warning),
+            warning: self
+                .practice
+                .seek_warning
+                .or(self.practice.failure())
+                .or(view.warning),
         })
     }
 

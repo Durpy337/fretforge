@@ -2,6 +2,14 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.2-E.4 — Reliable YouTube looping
+
+- Fixed **Play from A** canceling itself when YouTube revised the video length without affecting the loop.
+- Fixed **Play from A** stalling when the recording was already cued at A.
+- Unexpected loop stops now explain the cause and offer an explicit **Retry** in the loop panel and playback status menu.
+- The metronome and count-in menu now shows the same controls for Synth, Silent and YouTube. Controls that need Synth are disabled elsewhere.
+- Removed the redundant **Practice synchronization** entry from the playback source menu. Use **Sync** in the Practice toolbar.
+
 ### Milestone 008-D.2-E.3 — Integrated Advanced Sync and marker management
 
 - Moved Advanced Sync and its marker editor into the Practice recording dock. Precise timestamps, editing and removal confirmations work with the player unloaded or WebView2 disabled.

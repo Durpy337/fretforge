@@ -2,6 +2,22 @@
 
 Finished milestone sections moved verbatim from [HANDOFF.md](HANDOFF.md), newest first. Read this file only by targeted search. Status lines, paths and next steps describe the time of writing.
 
+## 008-D.2-E.4 Reliable YouTube looping ready for review
+
+**Play from A** had two causes of failure. YouTube revises its reported duration when a fresh cue starts playing (601.000 to 600.061 s in the test video), and any change discarded the active loop. The loop now continues while its mapped A and B are unchanged. Separately, when the player was already at A, the runner skipped the seek without clearing it. The first Playing report then triggered a needless seek that waited for a paused landing. The runner now clears it before Play. Neither cause was in the bridge, which is unchanged.
+
+Unexpected stops now name their cause. **Retry** appears in the loop panel and **Retry loop from A** in the playback status menu. Both restart only on a click, with the usual count-in. There are still no automatic retries.
+
+The same live script ran on both builds on Windows 10 at 125%. E.3 completed 0 of 6 loops from a cold start and 0 of 3 from a cue at A. E.4 completed every requested loop from cold, playing, paused, cued, 60 ms past A and restored starts, and with count-in, trainer and Retry. One 0.25x run was cut short by the script's own timeout and passed 4 of 4 when repeated. No seek in the E.4 runs went unconfirmed.
+
+The 206 ms observation is not a seek landing error. In all 99 measured restarts YouTube reported exactly A while buffering. The first Playing report came about 280 ms after the request and its offset scaled with speed: median 26 ms at 0.25x, 76 ms at 0.5x, 203 ms at 1x (69 samples, 185 to 219 ms) and 238 ms at 1.25x. No timing constants changed. These are player reports for one video, not audio measurements.
+
+After review, the metronome and count-in menu was made consistent across Synth, Silent and YouTube. YouTube previously had a shorter menu. The **Practice synchronization** entry added to the playback source menu in E.3 was removed at the user's request. It opened the same dock as the toolbar's **Sync** button and did nothing visible when the dock was open.
+
+Formatting, locked check, strict Clippy for both builds, locked builds and whitespace checks passed. Locked tests passed 330 by default and 316 with `--offline --no-default-features`, with ten opt-ins skipped in each. The final build repeated the six main live scenarios at 6 of 6 each, and passed 10 of 10 at 1.5x and 2x. A loop too short for 2x and a sync marker past the end of the video both produced a clear message. The stop during playback when YouTube shortens its reported length is covered by unit tests only.
+
+The three count-in menus, loop panel and source menu were checked at 1280 x 720, 1366 x 768 and 2020 x 1340, in dark and light themes and wrapped and horizontal layouts, on both builds at 125% scaling. The loop panel scrolls on the two smaller sizes. 100% scaling was not tested. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-E.4`. Scripts, traces and `landings.txt` are in the ignored `target/ui-loop-reliability/`.
+
 ## 008-D.2-E.3 Integrated Advanced Sync ready for visual review
 
 The branch remains `ui-modernization` at `1303365552ed5039bf8d09551a3346970ff33978`, with E.1 and E.2 preserved. The Practice dock now includes the shared Advanced marker editor, repeat-aware positions, exact cue entry, imported-marker review and the existing seek and throttled scrub handling on the full tablature. **Recording and diagnostics** provides association management, tempo access and matched-beat tracing. Reference Synth stays in the dock. The standalone Sync Editor entry moved into Practice and the legacy workspace preference migrates on read. Selecting a task leaves the saved synchronization mode unchanged.

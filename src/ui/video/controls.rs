@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use super::{
     Panel,
     bridge::{Command, Status},
+    sync::hold,
 };
 use fretforge::{
     recording::{clock::PlaybackState, practice::SeekCountIn},
@@ -130,7 +131,8 @@ impl Panel {
         };
         Some(RecordingView {
             position: observation.map_or(0.0, |obs| {
-                obs.display_time(now, view.duration, view.pending).0 as f64 / 1000.0
+                let time = obs.display_time(now, view.duration, view.pending).0;
+                hold(time as f64, self.practice.hold_at(obs.state)) / 1000.0
             }),
             duration: view
                 .duration
@@ -145,7 +147,9 @@ impl Panel {
             stop_ready: available || can_interrupt,
             available,
             seek_ready: available || active && ready && count.is_some(),
-            countdown: count.and_then(|count| count.remaining(now)),
+            countdown: count
+                .and_then(|count| count.remaining(now))
+                .or_else(|| self.practice.count_pulses(now)),
             indicator: match view.status {
                 Status::Loading => Some("Loading…"),
                 _ if view.seek_target.is_some() => Some("Seeking…"),

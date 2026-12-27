@@ -8,6 +8,8 @@ use fretforge::{
     recording::Recording,
 };
 use serde::{Deserialize, Serialize};
+
+use super::design;
 use uuid::Uuid;
 
 const MAX_FORM_STRINGS: usize = 128;
@@ -65,29 +67,25 @@ impl InstrumentConfiguration {
 
     fn show(&mut self, ui: &mut Ui) {
         let old = self.preset;
-        ComboBox::from_label("Primary instrument")
-            .selected_text(self.preset.label())
-            .show_ui(ui, |ui| {
-                for preset in InstrumentPreset::ALL {
-                    ui.selectable_value(&mut self.preset, preset, preset.label());
-                }
-            });
+        design::combo(ui, "Primary instrument", old.label(), |ui| {
+            for preset in InstrumentPreset::ALL {
+                ui.selectable_value(&mut self.preset, preset, preset.label());
+            }
+        });
         if self.preset != old {
             *self = Self::from_preset(self.preset);
         }
 
         let old = self.tuning_preset;
-        ComboBox::from_label("Tuning preset")
-            .selected_text(old.label())
-            .show_ui(ui, |ui| {
-                for preset in [
-                    TuningPreset::Standard,
-                    TuningPreset::Drop,
-                    TuningPreset::Custom,
-                ] {
-                    ui.selectable_value(&mut self.tuning_preset, preset, preset.label());
-                }
-            });
+        design::combo(ui, "Tuning preset", old.label(), |ui| {
+            for preset in [
+                TuningPreset::Standard,
+                TuningPreset::Drop,
+                TuningPreset::Custom,
+            ] {
+                ui.selectable_value(&mut self.tuning_preset, preset, preset.label());
+            }
+        });
         if self.tuning_preset != old && self.tuning_preset != TuningPreset::Custom {
             self.pitches = self
                 .preset
@@ -99,13 +97,13 @@ impl InstrumentConfiguration {
         }
 
         let mut strings = self.pitches.len();
-        ui.horizontal(|ui| {
-            ui.label("Strings");
+        design::field_row(ui, "Strings", |ui| {
             ui.add(DragValue::new(&mut strings).range(1..=MAX_FORM_STRINGS))
-                .on_hover_text("Changing the string count selects a custom tuning.");
-            ui.label("Frets");
+                .on_hover_text("Changing the string count selects a custom tuning.")
+        });
+        design::field_row(ui, "Frets", |ui| {
             ui.add(DragValue::new(&mut self.frets))
-                .on_hover_text("Highest playable fret. Fret zero is an open string.");
+                .on_hover_text("Highest playable fret. Fret zero is an open string.")
         });
         if strings != self.pitches.len() {
             self.tuning_preset = TuningPreset::Custom;
@@ -115,9 +113,10 @@ impl InstrumentConfiguration {
         ui.label("Open strings from low to high");
         ui.horizontal_wrapped(|ui| {
             for (index, pitch) in self.pitches.iter_mut().enumerate() {
+                let number = super::tab::practice_ui::string_number(strings, index);
                 let changed = ui.vertical(|ui| {
-                    let label = ui.label(format!("String {}", index + 1));
-                    ui.add(egui::TextEdit::singleline(pitch).desired_width(50.0))
+                    let label = ui.label(format!("String {number}"));
+                    ui.add(design::text_field(pitch).desired_width(48.0))
                         .labelled_by(label.id)
                         .on_hover_text("Enter a pitch with an octave, such as E2 or Bb3. Editing selects a custom tuning.")
                         .changed()
@@ -138,7 +137,7 @@ impl InstrumentConfiguration {
                 Pitch::parse(value).ok_or_else(|| {
                     ValidationError(format!(
                         "Enter a pitch with an octave for string {}.",
-                        index + 1
+                        super::tab::practice_ui::string_number(self.pitches.len(), index)
                     ))
                 })
             })
@@ -191,66 +190,28 @@ impl NewSong {
     pub fn show(&mut self, context: &egui::Context) -> FormResult {
         let response = egui::Modal::new(egui::Id::new("new_song")).show(context, |ui| {
             ui.set_width(455.0);
-            ui.heading("New Song");
+            ui.label(design::Type::Dialog.text("New Song"));
+            ui.separator();
             egui::ScrollArea::vertical()
                 .max_height((context.content_rect().height() - 180.0).max(150.0))
                 .show(ui, |ui| {
-                    egui::Grid::new("song_fields")
-                        .num_columns(2)
-                        .spacing([16.0, 8.0])
-                        .show(ui, |ui| {
-                            field(ui, "Title", &mut self.title, "Required");
-                            field(ui, "Artist", &mut self.artist, "Optional");
-                            field(
-                                ui,
-                                "Created or transcribed by",
-                                &mut self.contributor,
-                                "Optional",
-                            );
-                            ui.label("Initial BPM");
-                            ui.add(DragValue::new(&mut self.bpm).range(1..=1000))
-                                .on_hover_text("Quarter-note beats per minute.");
-                            ui.end_row();
-                            ui.label("Time signature");
-                            ui.horizontal(|ui| {
-                                ui.add(DragValue::new(&mut self.meter.beats).range(1..=u8::MAX))
-                                    .on_hover_text("Beats per measure.");
-                                ui.label("/");
-                                ComboBox::from_id_salt("meter_denominator")
-                                    .selected_text(self.meter.denominator.to_string())
-                                    .show_ui(ui, |ui| {
-                                        for denominator in [1, 2, 4, 8, 16, 32, 64, 128] {
-                                            ui.selectable_value(
-                                                &mut self.meter.denominator,
-                                                denominator,
-                                                denominator.to_string(),
-                                            );
-                                        }
-                                    });
-                            });
-                            ui.end_row();
-                            field(
-                                ui,
-                                "YouTube URL",
-                                &mut self.youtube,
-                                "Optional video link or ID",
-                            );
-                        });
-                    ui.separator();
-                    self.instrument.show(ui);
+                    design::group(ui, "Song", |ui| self.song_fields(ui));
+                    design::group(ui, "Instrument", |ui| self.instrument.show(ui));
                 });
             if let Some(error) = &self.error {
                 ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
             }
             ui.horizontal(|ui| {
-                if ui.button("Create Song").clicked() {
+                let width = design::share(ui, 2);
+                if design::action_sized(ui, "Cancel", design::Action::Secondary, width).clicked() {
+                    return FormResult::Cancel;
+                }
+                if design::action_sized(ui, "Create Song", design::Action::Primary, width).clicked()
+                {
                     match self.create() {
                         Ok(project) => return FormResult::Created(Box::new(project)),
                         Err(error) => self.error = Some(error.to_string()),
                     }
-                }
-                if ui.button("Cancel").clicked() {
-                    return FormResult::Cancel;
                 }
                 FormResult::Pending
             })
@@ -268,6 +229,44 @@ impl NewSong {
             }
             result => result,
         }
+    }
+
+    fn song_fields(&mut self, ui: &mut Ui) {
+        field(ui, "Title", &mut self.title, "Required");
+        field(ui, "Artist", &mut self.artist, "Optional");
+        field(
+            ui,
+            "Created or transcribed by",
+            &mut self.contributor,
+            "Optional",
+        );
+        field(
+            ui,
+            "YouTube URL",
+            &mut self.youtube,
+            "Optional video link or ID",
+        );
+        design::field_row(ui, "Initial BPM", |ui| {
+            ui.add(DragValue::new(&mut self.bpm).range(1..=1000))
+                .on_hover_text("Quarter-note beats per minute.")
+        });
+        design::field_row(ui, "Time signature", |ui| {
+            ComboBox::from_id_salt("meter_denominator")
+                .selected_text(self.meter.denominator.to_string())
+                .width(64.0)
+                .show_ui(ui, |ui| {
+                    for denominator in [1, 2, 4, 8, 16, 32, 64, 128] {
+                        ui.selectable_value(
+                            &mut self.meter.denominator,
+                            denominator,
+                            denominator.to_string(),
+                        );
+                    }
+                });
+            ui.label("/");
+            ui.add(DragValue::new(&mut self.meter.beats).range(1..=u8::MAX))
+                .on_hover_text("Beats per measure.")
+        });
     }
 
     fn create(&self) -> Result<Project, ValidationError> {
@@ -306,14 +305,13 @@ impl NewSong {
 }
 
 fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) {
-    let label = ui.label(label);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .desired_width(240.0),
-    )
-    .labelled_by(label.id);
-    ui.end_row();
+    design::field_row(ui, label, |ui| {
+        ui.add(
+            design::text_field(value)
+                .hint_text(hint)
+                .desired_width(220.0),
+        )
+    });
 }
 
 #[cfg(test)]

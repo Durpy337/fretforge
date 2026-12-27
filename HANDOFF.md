@@ -4,27 +4,32 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`, HEAD `5764b33b176ce2454388429f66e75f1f49bfa437` (tag `ui-recording-v0.1.0`, the approved E.1 to E.3 checkpoint). The index is empty.
-- 008-D.2-E.4 (reliable YouTube looping) is implemented and unstaged. It awaits review and commit approval.
+- Branch `ui-modernization`, HEAD `664c81f882108b7567f44dbe5ea3ef7cb28e8a71` (tag `ui-loop-v0.1.0`, the approved E.4 checkpoint). Nothing has been pushed. The index is empty.
+- 008-D.3-A (tint fix, sounding-note glow and note details), 008-D.3-B (loop count-in, practice menus and sliders) and 008-D.3-B2 (the remaining six menus) are implemented and unstaged. They await visual review and commit approval.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
-- `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`) and `ui-practice-v0.1.0` (`1303365`).
+- `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-loop-reliability/FretForge-008-D.2-E.4.exe`
-- `C:/RustProjects/fretforge/target/ui-loop-reliability/FretForge-008-D.2-E.4-offline.exe` (browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-menus.exe`
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-menus-offline.exe` (browser disabled)
 
 ## Next step
 
-Review and commit E.4. Then give the user a summary review of 008-D.3 (transitions and sounding-note glow) and wait for approval before starting it. See [ROADMAP.md](ROADMAP.md).
+1. The user reviews D.3-A, D.3-B and D.3-B2 and approves a local commit.
+2. The user picks sync tool layouts: S1 Quick (A or B), S2 Assisted (A or B), S3 Advanced (A or B), S4 shared parts. Do not redesign them before the choice.
+3. The user reviews the 008-D.3-D proposal: frame pacing first, then five themes (Violet, Ocean, Emerald, Sunset, Rose), custom primary color, gradient strength, hover effects and a splash screen. Do not build it before approval.
+
+Drawings and the interactive preview are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-B2`. A semi-stripped Android version is planned after all major milestones, so effects must stay cheap.
+
+RULES.md still gives 100 ms for the glow fade. The user has since asked for an instant flash and a slow fade (400 ms). RULES.md is the user's file, so ask before editing it.
 
 Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and play restart for each pass, and a landing-offset readout in diagnostics.
 
 ## Open issues
 
 - **Loop boundary at the end of a video:** YouTube alternates its reported length by up to 1 s. A loop whose B falls inside that range can stop with a message asking to move B earlier.
-- **Green tint on the wrong fret numbers:** `paint.rs` passes the active beat to every measure in the active row, so all fret numbers in that row get the current-measure background. It predates the UI work. Proposed as the first step of 008-D.3.
 - **Listening:** musical alignment by ear, live preset-switch crackle and loop seams are unverified. So is audible alignment of the private reproduction, including measures 22 and 255.
 - **Platform:** Windows 11 (including Snap Layout hover), Snap keyboard tiling, a missing WebView2 runtime, screen readers and other display scales are unverified.
 - **Recording:** native verification of restored video mute is outstanding. Stacked view leaves less score height on short windows.
@@ -46,21 +51,35 @@ Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and 
 - `src/transport.rs` maps playback time to written positions. `src/ui/audition.rs` owns device lifecycle and clock selection.
 - `src/recording` owns synchronization mapping and recording practice. `src/ui/video` owns the player, dock and sync UI. Recording clocks follow confirmed player reports.
 - Selecting a sync task never changes the saved synchronization mode. Loading or restoring a recording needs an explicit action.
-- The metronome and count-in menu has one layout for Synth, Silent and YouTube. Unsupported controls stay visible but disabled. YouTube keeps its own count-in length and after-seeking setting.
+- The metronome and count-in menu has one layout for Synth, Silent and YouTube. Unsupported controls stay visible but disabled. YouTube keeps its own count-in length and after-seeking setting. The count-in before each loop repeat is one shared setting (`Options::loop_measures`).
+- Strings are numbered from the thinnest, so the lowest string has the highest number.
 - Mixer and GM settings save in format 2. Practice settings, dock width, device and master volume stay local.
 
-## 008-D.2-E.4 Reliable YouTube looping ready for review
+## 008-D.3-A Sounding-note glow and note details ready for visual review
 
-**Play from A** had two causes of failure. YouTube revises its reported duration when a fresh cue starts playing (601.000 to 600.061 s in the test video), and any change discarded the active loop. The loop now continues while its mapped A and B are unchanged. Separately, when the player was already at A, the runner skipped the seek without clearing it. The first Playing report then triggered a needless seek that waited for a paused landing. The runner now clears it before Play. Neither cause was in the bridge, which is unchanged.
+Covers steps 1 to 3 of the approved 008-D.3 summary. Step 4 (transitions) has not started.
 
-Unexpected stops now name their cause. **Retry** appears in the loop panel and **Retry loop from A** in the playback status menu. Both restart only on a click, with the usual count-in. There are still no automatic retries.
+- **Tint fix:** only the active measure's fret numbers get the current-measure background. Previously every measure in the active row did.
+- **Glow:** `src/ui/tab/glow.rs` finds sounding notes from the playback position in Synth, Silent and YouTube. Each note uses its authored length and fades for 400 ms of real time after release, with no fade in. Seek, loop wrap, repeat jump, stop, pause, count-in, loop rest and project switch leave nothing lit. Reduced motion removes the fade. It does not affect playback timing.
+- **Note details:** the hover text adds measure and beat, and names the note value. Lengths with no exact value keep their ticks. MIDI estimates are marked with ≈.
+- **Placement fix:** note, marking and measure hover text opened at the bottom of the window over the Play button. It now opens at the pointer.
 
-The same live script ran on both builds on Windows 10 at 125%. E.3 completed 0 of 6 loops from a cold start and 0 of 3 from a cue at A. E.4 completed every requested loop from cold, playing, paused, cued, 60 ms past A and restored starts, and with count-in, trainer and Retry. One 0.25x run was cut short by the script's own timeout and passed 4 of 4 when repeated. No seek in the E.4 runs went unconfirmed.
+Known behavior: a tied note passes its glow to the continuation glyph. Let ring and instrument decay do not extend the glow. Notes on muted tracks still glow.
 
-The 206 ms observation is not a seek landing error. In all 99 measured restarts YouTube reported exactly A while buffering. The first Playing report came about 280 ms after the request and its offset scaled with speed: median 26 ms at 0.25x, 76 ms at 0.5x, 203 ms at 1x (69 samples, 185 to 219 ms) and 238 ms at 1.25x. No timing constants changed. These are player reports for one video, not audio measurements.
+Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 336 by default and 322 with `--offline --no-default-features`, with ten opt-ins skipped in each. Reverting the tint fix makes its new test fail. Live checks on Windows 10 at 125% covered all three sources, dark wrapped and light horizontal layouts, 1280 x 720, 1366 x 768 and 2020 x 1340, count-in, reduced motion and the offline build. Glow against audible sound was not judged by ear. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-A`.
 
-After review, the metronome and count-in menu was made consistent across Synth, Silent and YouTube. YouTube previously had a shorter menu. The **Practice synchronization** entry added to the playback source menu in E.3 was removed at the user's request. It opened the same dock as the toolbar's **Sync** button and did nothing visible when the dock was open.
+## 008-D.3-B Loop count-in, practice menus and sliders ready for visual review
 
-Formatting, locked check, strict Clippy for both builds, locked builds and whitespace checks passed. Locked tests passed 330 by default and 316 with `--offline --no-default-features`, with ten opt-ins skipped in each. The final build repeated the six main live scenarios at 6 of 6 each, and passed 10 of 10 at 1.5x and 2x. A loop too short for 2x and a sync marker past the end of the video both produced a clear message. The stop during playback when YouTube shortens its reported length is covered by unit tests only.
+- **Loop end:** YouTube only reacted to reports about 250 ms apart while the playhead kept moving, so it ran past B. The runner now acts on the estimated position and the playhead is clamped at B. Synth and Silent already wrapped on time, and their visual cursor offset is now clamped too.
+- **Loop count-in:** at B the playhead returns to A and waits, then counts in. Off, 1, 2 or 4 measures, on at 1 by default, in both the Metronome and Loop menus. YouTube and Silent count visually. Saved `count_loop` settings migrate.
+- **Menus and sliders:** shared pieces are in `src/ui/design/controls.rs` and `slider.rs`.
 
-The three count-in menus, loop panel and source menu were checked at 1280 x 720, 1366 x 768 and 2020 x 1340, in dark and light themes and wrapped and horizontal layouts, on both builds at 125% scaling. The loop panel scrolls on the two smaller sizes. 100% scaling was not tested. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-E.4`. Scripts, traces and `landings.txt` are in the ignored `target/ui-loop-reliability/`.
+Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 340 by default and 326 with `--offline --no-default-features`, with ten opt-ins skipped in each. Live on Windows 10 at 125%: YouTube counted in on 6 of 6 passes, paused 5 to 15 ms past B, and never drew the playhead in the next measure. The three menus were checked in both themes and layouts, all three sources and all three window sizes. On short windows their last group is reached by scrolling. Not tested: Windows 11, other scales and clicks by ear. YouTube briefly shows Seeking or Buffering between passes.
+
+## 008-D.3-B2 Remaining menus ready for visual review
+
+Built from the chosen layouts 1B, 2A, 3A, 4A, 5A and 6A with every control kept. Checks passed as above, with 340 default and 326 offline tests. All six menus were captured live in dark at 2020 x 1340 and 1280 x 720 and in light at 2020 x 1340. Playback menus now stay open until a click outside.
+
+## Render time baseline
+
+Optimized build, 2020 x 1340, 144 Hz, desktop processor and graphics card. Idle draws no frames. Playback takes 1.3 to 1.7 ms of CPU per frame (p95 about 2.2). A test with 4 full-window gradients, 70 button gradients and 3 glows added about 0.1 ms. Playback still uses about 110% of one core because frames requested at full speed wait actively for the display. Requesting them slightly slower gave about 122 fps at 28%, or 60 fps at 11 to 20%. egui subtracts one 60 Hz frame from `request_repaint_after`, so delays up to 16 ms have no effect. Integrated graphics and phones are unmeasured.

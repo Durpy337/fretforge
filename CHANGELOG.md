@@ -2,6 +2,29 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.3-B2 — Remaining menus
+
+- Redesigned Practice options, the playback menus, Mixer, Settings, the tempo editor and New Song to match the new Metronome, Loop and Sections menus. Every control is kept.
+- Practice options now has Notation, Following and Cursor tabs. Playback speed is a grid of buttons, and playback options use switches.
+- Mixer gives each track its own card. The audio diagnostics are folded into one line.
+- Playback menus stay open until you click outside them, so a precise speed can be typed.
+- **Apply Audio Settings** now sits below the Audio output and Instrument libraries cards, because it applies both.
+
+### Milestone 008-D.3-B — Loop count-in, practice menus and sliders
+
+- A–B loops now stop at B in every playback source. The playhead no longer runs into the next measure.
+- Loops count in before each repeat. The setting is shared by Synth, Silent and YouTube, defaults to one measure, and offers Off, 1, 2 or 4. It replaces **Before each loop repetition**. A rest, when set, comes first.
+- Redesigned the Metronome, A–B loop and training, and Sections and personal bookmarks menus with grouped cards, switches and labeled buttons. Selecting a bookmark goes to it, and **Edit** opens its details.
+- Sliders now share the look of the playback timeline.
+- Note details, New Song and tuning number strings from the thinnest, so the lowest string on a seven-string is String 7.
+
+### Milestone 008-D.3-A — Sounding-note glow and note details
+
+- Sounding notes and chords glow green in Synth, Silent and YouTube playback at full strength at once, then fade over 400 ms after release. Reduced motion removes the fade.
+- Note hover details now include the measure, beat and note value.
+- Fixed the current-measure tint appearing behind fret numbers in every measure of the active row.
+- Fixed score hover details opening at the bottom of the window instead of beside the pointer.
+
 ### Milestone 008-D.2-E.4 — Reliable YouTube looping
 
 - Fixed **Play from A** canceling itself when YouTube revised the video length without affecting the loop.

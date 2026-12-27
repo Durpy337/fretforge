@@ -11,9 +11,12 @@ use super::{
     reference::ReferenceMap,
 };
 use crate::{
-    audio::{practice::Trainer, repeats::PlaybackMap},
+    audio::{
+        practice::{Trainer, count_parameters},
+        repeats::PlaybackMap,
+    },
     music::Tick,
-    transport::Timeline,
+    transport::{Position, Timeline},
 };
 
 /// Wall time at the fastest active rate. Allows six nominal 250 ms player reports.
@@ -101,6 +104,31 @@ impl MediaLoop {
         };
         (self.a.saturating_sub(LAND_EARLY_MS)..=self.a + LAND_LATE_MS + lead)
             .contains(&time.position.0)
+    }
+}
+
+/// A visual count-in at the authored tempo of A. The confirmed recording speed scales it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CountIn {
+    period: f64,
+    pulses: u16,
+}
+
+impl CountIn {
+    pub fn new(position: Position, measures: u8) -> Self {
+        let (period, beats) = count_parameters(position, 1.0);
+        Self {
+            period,
+            pulses: u16::from(beats) * u16::from(measures),
+        }
+    }
+
+    fn beat(self, rate: u16) -> f64 {
+        self.period * 1000.0 / f64::from(rate.max(1))
+    }
+
+    pub fn duration(self, rate: u16) -> Duration {
+        Duration::from_secs_f64((self.beat(rate) * f64::from(self.pulses)).clamp(0.0, 120.0))
     }
 }
 
@@ -195,6 +223,9 @@ struct Transition {
     resting: Option<(Instant, u64, u64)>,
     last_fresh: Instant,
     count_in: bool,
+    /// Pulses at the end of `rest`, and the seconds between them.
+    pulses: u16,
+    beat: f64,
 }
 
 enum Phase {
@@ -212,6 +243,8 @@ pub struct Run {
     pub range: MediaLoop,
     phase: Phase,
     rest: Duration,
+    /// Counted at A before each repeat. The count-in before Play from A has its own length.
+    pub repeat_count: CountIn,
     training: Option<Training>,
     pub total: u32,
     pub status: &'static str,
@@ -224,6 +257,7 @@ impl Run {
             range,
             phase: Phase::Armed,
             rest: seconds(rest_seconds),
+            repeat_count: CountIn::default(),
             training: None,
             total: 0,
             status: "Loop active. Play from A or use the player.",
@@ -316,6 +350,45 @@ impl Run {
         }
     }
 
+    /// Beats left in the visual count-in. Zero marks a rest before it.
+    pub fn pulses(&self, now: Instant) -> Option<u16> {
+        let Phase::Change(step) = self.phase else {
+            return None;
+        };
+        let (until, _, _) = step.resting?;
+        if step.beat <= 0.0 {
+            return Some(0);
+        }
+        let left = until.saturating_duration_since(now).as_secs_f64() / step.beat;
+        Some(if left > f64::from(step.pulses) + 0.01 {
+            0
+        } else {
+            (left.ceil() as u16).clamp(1, step.pulses.max(1))
+        })
+    }
+
+    /// The last recording millisecond inside the loop, while the playhead must not pass B.
+    pub fn hold_at(&self, state: PlaybackState) -> Option<u64> {
+        let repeating = match self.phase {
+            Phase::Playing { .. } | Phase::Waiting(_) => true,
+            Phase::Change(step) => !step.count_in,
+            Phase::Finished => state != PlaybackState::Playing,
+            _ => false,
+        };
+        repeating.then(|| self.range.b.saturating_sub(1))
+    }
+
+    /// Wall time until the estimated position reaches B, so the caller can wake exactly then.
+    pub fn until_end(&self, frame: Frame) -> Option<Duration> {
+        let time = frame.observation?;
+        (matches!(self.phase, Phase::Playing { .. }) && time.can_interpolate(frame.now)).then(
+            || {
+                let left = self.range.b as f64 - time.projected_ms(frame.now);
+                Duration::from_secs_f64(left.max(0.0) / f64::from(time.rate_milli.max(1)))
+            },
+        )
+    }
+
     pub fn update(&mut self, frame: Frame) -> Option<Action> {
         let time = frame.observation.filter(|time| time.fresh(frame.now));
         match self.phase {
@@ -356,6 +429,17 @@ impl Run {
     }
 
     fn track(&mut self, frame: Frame, time: Option<Observation>) -> Option<Action> {
+        // Player reports are about 250 ms apart. Act when the estimate from an accepted report
+        // reaches B instead of letting the recording run on until the next report.
+        if !frame.pending
+            && let (Some(time), Phase::Playing { last, complete }) = (time, &self.phase)
+            && time.observed_at == last.observed_at
+            && time.can_interpolate(frame.now)
+            && time.projected_ms(frame.now) >= self.range.b as f64
+        {
+            let complete = *complete;
+            return self.transition(frame, time, self.rest, complete, false);
+        }
         if !frame.pending
             && let (Some(time), Phase::Playing { last, .. }) = (time, &self.phase)
             && time.observed_at == last.observed_at
@@ -451,6 +535,21 @@ impl Run {
             self.suspend(message);
             return None;
         }
+        let (rest, pulses, beat) = if start {
+            let beat = self.repeat_count.beat(rate);
+            let pulses = if beat > 0.0 {
+                (rest.as_secs_f64() / beat).round() as u16
+            } else {
+                0
+            };
+            (rest, pulses, beat)
+        } else {
+            (
+                rest + self.repeat_count.duration(rate),
+                self.repeat_count.pulses,
+                self.repeat_count.beat(rate),
+            )
+        };
         let keep_playing = time.state == PlaybackState::Playing
             && !start
             && !finish
@@ -472,6 +571,8 @@ impl Run {
                 resting: None,
                 last_fresh: frame.now,
                 count_in: start,
+                pulses,
+                beat,
             },
         )
     }
@@ -573,7 +674,7 @@ impl Run {
             step.resting = Some((frame.now + step.rest, time.discontinuity, time.position.0));
             step.rest = Duration::ZERO;
             self.phase = Phase::Change(step);
-            self.status = if step.count_in {
+            self.status = if step.pulses > 0 {
                 "Visual count-in."
             } else {
                 "Resting before playback."

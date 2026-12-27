@@ -546,14 +546,7 @@ impl Renderer {
         }
         self.reset(region.start);
         self.rebuild();
-        self.wait(
-            self.options.rest_seconds,
-            if self.options.count_loop {
-                self.options.count_length()
-            } else {
-                0
-            },
-        );
+        self.wait(self.options.rest_seconds, self.options.loop_length());
         // Carry rounding error into the next pass on the same sample clock.
         self.anchor += overshoot * self.speed;
         self.eligible = true;

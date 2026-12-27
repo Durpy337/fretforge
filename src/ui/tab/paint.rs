@@ -1,6 +1,8 @@
 //! Native vector painting. Only geometry intersecting the viewport is drawn.
+use std::collections::HashMap;
+
 use eframe::egui::{
-    Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, vec2,
+    Align2, Color32, FontId, Painter, Pos2, Rect, Shadow, Shape, Stroke, StrokeKind, Ui, vec2,
 };
 use fretforge::{music::Tick, transport::Position};
 use uuid::Uuid;
@@ -19,6 +21,8 @@ pub(super) struct Overlay<'a> {
     pub sync_selection: Option<(Tick, Color32)>,
     pub recording_position: Option<f64>,
     pub anchors: &'a [(usize, Tick)],
+    /// Strength of each sounding or fading note, from 0 to 1.
+    pub glow: &'a HashMap<Uuid, f32>,
     pub loop_view: Option<LoopView>,
     pub cursor: Color32,
     pub thickness: f32,
@@ -33,6 +37,9 @@ pub(super) struct Scene<'a> {
     pub bounds: Rect,
 }
 
+/// Reach of a sounding note's glow in logical pixels.
+const HALO: f32 = 10.0;
+
 struct Palette {
     background: Color32,
     staff: Color32,
@@ -42,6 +49,7 @@ struct Palette {
     warning: Color32,
     measure: Color32,
     beat: Color32,
+    playback: Color32,
 }
 
 impl Palette {
@@ -64,6 +72,7 @@ impl Palette {
             warning: p.warning,
             measure: p.measure,
             beat: p.playback_tint,
+            playback: p.playback,
         }
     }
 }
@@ -272,6 +281,11 @@ impl Scene<'_> {
                     self.paint_segment(painter, &palette, segment);
                 }
             }
+            if !overlay.glow.is_empty() {
+                for index in visible.clone() {
+                    self.paint_halos(painter, &palette, overlay, system, index);
+                }
+            }
             for index in visible {
                 self.paint_measure(
                     painter,
@@ -279,7 +293,7 @@ impl Scene<'_> {
                     overlay,
                     system,
                     index,
-                    beat_range.as_ref(),
+                    beat_range.as_ref().filter(|_| active == Some(index)),
                 );
                 let start = layout.starts[index];
                 let end = layout.starts[index + 1];
@@ -385,6 +399,42 @@ impl Scene<'_> {
             }
         }
         painted_cursor
+    }
+
+    /// Halos go below every fret number in the measure so they never cover a neighbor.
+    fn paint_halos(
+        &self,
+        painter: &Painter,
+        palette: &Palette,
+        overlay: &Overlay,
+        system: &System,
+        index: usize,
+    ) {
+        let measure = &self.layout.measures[index];
+        let data = &self.score.measures[index];
+        let staff = system.top + system.staff;
+        for (col, source) in measure.columns.iter().zip(&data.columns) {
+            for g in &col.glyphs {
+                let note = &source.events[g.event].notes[g.note];
+                let Some(&level) = overlay.glow.get(&note.id) else {
+                    continue;
+                };
+                let rect = g
+                    .rect
+                    .translate(self.at(measure.x + col.x, staff).to_vec2());
+                if rect.expand(HALO).intersects(painter.clip_rect()) {
+                    painter.add(
+                        Shadow {
+                            offset: [0, 0],
+                            blur: HALO as u8,
+                            spread: 2,
+                            color: palette.playback.gamma_multiply(0.6 * level),
+                        }
+                        .as_shape(rect, 4),
+                    );
+                }
+            }
+        }
     }
 
     fn paint_measure(
@@ -580,7 +630,16 @@ impl Scene<'_> {
                 } else {
                     palette.background
                 };
-                painter.rect_filled(rect, 3, bg);
+                let glow = overlay.glow.get(&note.id).copied().unwrap_or(0.0);
+                painter.rect_filled(rect, 3, bg.lerp_to_gamma(palette.beat, glow));
+                if glow > 0.0 {
+                    painter.rect_stroke(
+                        rect,
+                        3,
+                        Stroke::new(1.5_f32, palette.playback.gamma_multiply(glow)),
+                        StrokeKind::Outside,
+                    );
+                }
                 if full && note.harmonic {
                     let c = rect.center();
                     painter.add(Shape::closed_line(

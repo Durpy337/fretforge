@@ -8,6 +8,7 @@ mod icons;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod motion;
 mod palette;
+pub(crate) mod slider;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod spacing;
 pub(crate) mod tooltips;
@@ -21,13 +22,17 @@ use eframe::egui::{self, Context, Margin, Stroke, Visuals, vec2};
 
 use super::preferences::Theme;
 pub(crate) use controls::{
-    Action, action, card, checkbox, chrome_button, consume_keyboard_activation, dark_light,
-    dirty_dot, search, switch, tab_surface,
+    Action, action, action_sized, card, choices, chrome_button, combo, consume_keyboard_activation,
+    dirty_dot, field_row, group, list_row, outlined, page, search, share, switch_row, tab_surface,
+    text_field, tile, wide_button,
 };
 #[cfg(debug_assertions)]
-pub(crate) use controls::{Status, badge, icon_button, numeric, segments};
+pub(crate) use controls::{
+    Status, badge, checkbox, dark_light, icon_button, numeric, segments, switch,
+};
 pub(crate) use icons::{Icon, brand};
 pub(crate) use palette::Palette;
+pub(crate) use slider::{Unit, slider};
 pub(crate) use typography::Type;
 
 pub(super) fn initialize(ctx: &Context, theme: Theme, reduced_motion: bool) {

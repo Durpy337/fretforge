@@ -53,6 +53,17 @@ struct Sample {
     time: Observation,
     duration: Option<Milliseconds>,
     held: bool,
+    /// While an A–B loop repeats, the playhead stops here instead of running past B.
+    limit: Option<u64>,
+}
+
+/// The player overruns B slightly before it confirms a pause or seek. Hide only that overrun, so
+/// a position well outside the loop still shows where the recording is.
+pub(super) fn hold(time: f64, limit: Option<u64>) -> f64 {
+    match limit {
+        Some(limit) if (0.0..2000.0).contains(&(time - limit as f64)) => limit as f64,
+        _ => time,
+    }
 }
 
 impl Sample {
@@ -217,6 +228,7 @@ impl DisplayMap {
                 estimate.min((duration.0 as f64).max(confirmed_ms))
             })
         };
+        let time = hold(time, sample.limit);
         let projected = if frozen && !adjust_held {
             self.cursor.map(|(point, _)| point)
         } else if media.contains(&time) {
@@ -738,6 +750,9 @@ impl Panel {
                 time: view.observation?,
                 duration: view.duration,
                 held: view.pending || self.is_pausing(),
+                limit: view
+                    .observation
+                    .and_then(|time| self.practice.hold_at(time.state)),
             })
         }
         #[cfg(not(all(windows, feature = "webview2")))]
@@ -944,6 +959,7 @@ mod tests {
             time: clock.latest().unwrap(),
             duration: None,
             held: false,
+            limit: None,
         };
         assert_eq!(paused.paused_capture(now).unwrap().0, Milliseconds(1250));
         assert!(
@@ -954,6 +970,7 @@ mod tests {
         assert!(
             Sample {
                 held: true,
+                limit: None,
                 ..paused
             }
             .paused_capture(now)
@@ -1105,6 +1122,7 @@ mod tests {
                     time,
                     duration: Some(Milliseconds(16_000)),
                     held: false,
+                    limit: None,
                 })
             };
             let expected = if mode == SyncMode::Quick { 6 } else { 7 };
@@ -1160,6 +1178,7 @@ mod tests {
             time,
             duration: Some(Milliseconds(15_000)),
             held: false,
+            limit: None,
         })
     }
 
@@ -1569,6 +1588,7 @@ mod quick_tests {
                 time,
                 duration: Some(Milliseconds(10_000)),
                 held: false,
+                limit: None,
             })
         };
         let now = next + Duration::from_millis(100);

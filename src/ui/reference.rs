@@ -181,7 +181,7 @@ impl FretForge {
                 let prefs = &mut self.preferences.reference;
                 let mut reset = false;
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(egui::Slider::new(&mut prefs.volume, 0..=100).suffix("%").text("Reference volume"))
+                    crate::ui::design::slider(ui, "Reference volume", &mut prefs.volume, 0..=100, crate::ui::design::Unit::Percent)
                         .on_hover_text("Independent volume for this local audition.");
                     ui.checkbox(&mut prefs.muted, "Reference mute")
                         .on_hover_text("Mute the local reference while keeping its position.");
@@ -191,8 +191,7 @@ impl FretForge {
                         .on_hover_text("Use track volume, pan, mute, solo and instrument settings from Mixer.");
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(egui::Slider::new(&mut prefs.compensation_ms, -500..=500)
-                        .suffix(" ms").text("Timing compensation").trailing_fill(true))
+                    crate::ui::design::slider(ui, "Timing compensation", &mut prefs.compensation_ms, -500..=500, crate::ui::design::Unit::Milliseconds)
                         .on_hover_text("Click the value to type it. Positive delays the next local audition, negative advances it. Video position and sync markers stay unchanged.");
                     for step in [-10, 10] {
                         if ui.small_button(format!("{step:+} ms")).clicked() {

@@ -7,7 +7,10 @@ use fretforge::{
     transport::Timeline,
 };
 
-use super::FretForge;
+use super::{
+    FretForge,
+    design::{self, Type},
+};
 
 pub(super) struct Editor {
     tempos: Vec<Tempo>,
@@ -63,10 +66,45 @@ impl Editor {
 
     fn show(&mut self, ui: &mut Ui, song: &Song, timeline: &Timeline) -> Option<bool> {
         ui.label("Tempo applies to the written score, including each repeat occurrence.");
+        design::group(ui, "Tempo changes", |ui| self.changes(ui, timeline));
+        let title = if self.selected.is_some() {
+            "Selected change"
+        } else {
+            "New change"
+        };
+        let unstaged = design::group(ui, title, |ui| self.details(ui, song, timeline));
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.small("Applying pauses local playback. Recording anchors stay in place. A saved Quick Sync drift correction needs review after retiming.");
+        let mut action = None;
+        ui.horizontal(|ui| {
+            let width = design::share(ui, 2);
+            if design::action_sized(ui, "Cancel", design::Action::Secondary, width).clicked() {
+                action = Some(false);
+            }
+            if ui
+                .add_enabled_ui(self.tempos != song.tempos || unstaged, |ui| {
+                    design::action_sized(ui, "Apply tempo map", design::Action::Primary, width)
+                })
+                .inner
+                .clicked()
+            {
+                if unstaged && let Err(message) = self.store() {
+                    self.error = Some(message.into());
+                } else {
+                    action = Some(true);
+                }
+            }
+        });
+        action
+    }
+
+    fn changes(&mut self, ui: &mut Ui, timeline: &Timeline) {
         let mut selected = None;
-        egui::ScrollArea::vertical().max_height(125.0).show_rows(
+        egui::ScrollArea::vertical().max_height(190.0).show_rows(
             ui,
-            ui.spacing().interact_size.y,
+            design::spacing::CONTROL,
             self.tempos.len(),
             |ui, rows| {
                 for &event in &self.tempos[rows] {
@@ -78,21 +116,18 @@ impl Editor {
                     let location = if event.tick == 0 {
                         "Initial tempo".into()
                     } else {
-                        format!(
-                            "M{} · beat {} + {} ticks",
-                            pos.measure + 1,
-                            pos.beat + 1,
-                            into
-                        )
+                        let place = format!("Measure {} · Beat {}", pos.measure + 1, pos.beat + 1);
+                        if into == 0 {
+                            place
+                        } else {
+                            format!("{place} + {into} ticks")
+                        }
                     };
                     let bpm = f64::from(event.milli_bpm) / 1000.0;
-                    if ui
-                        .selectable_label(
-                            self.selected == Some(event.tick),
-                            format!("{location} · {bpm:.3} BPM"),
-                        )
-                        .clicked()
-                    {
+                    let detail = format!("{bpm} BPM");
+                    let label = format!("{location} · {detail}");
+                    let current = self.selected == Some(event.tick);
+                    if design::list_row(ui, current, &location, &detail, &label).clicked() {
                         selected = Some(event);
                     }
                 }
@@ -101,82 +136,60 @@ impl Editor {
         if let Some(event) = selected {
             self.select(event);
         }
-        if ui.button("New tempo change").clicked() {
+        let width = ui.available_width();
+        if design::wide_button(ui, "New tempo change", width).clicked() {
             self.selected = None;
             self.error = None;
         }
-        ui.separator();
+    }
+
+    /// Edits the selected change. Returns whether the fields differ from the listed change.
+    fn details(&mut self, ui: &mut Ui, song: &Song, timeline: &Timeline) -> bool {
         if self.selected != Some(0) {
             self.event.tick = position_fields(ui, song, timeline, self.event.tick);
         }
-        ui.horizontal(|ui| {
-            let label = ui.label(if self.selected == Some(0) {
-                "Initial BPM"
-            } else {
-                "BPM"
-            });
-            let mut bpm = f64::from(self.event.milli_bpm) / 1000.0;
-            if ui
-                .add(
-                    DragValue::new(&mut bpm)
-                        .range(1.0..=1000.0)
-                        .speed(0.1)
-                        .fixed_decimals(3),
-                )
-                .labelled_by(label.id)
-                .changed()
-            {
-                self.event.milli_bpm = (bpm * 1000.0).round() as u32;
-            }
-        });
+        let label = if self.selected == Some(0) {
+            "Initial BPM"
+        } else {
+            "BPM"
+        };
+        let mut bpm = f64::from(self.event.milli_bpm) / 1000.0;
+        if design::field_row(ui, label, |ui| {
+            ui.add(
+                DragValue::new(&mut bpm)
+                    .range(1.0..=1000.0)
+                    .speed(0.1)
+                    .fixed_decimals(3),
+            )
+        })
+        .changed()
+        {
+            self.event.milli_bpm = (bpm * 1000.0).round() as u32;
+        }
         let unstaged = !self
             .tempos
             .iter()
             .any(|tempo| Some(tempo.tick) == self.selected && *tempo == self.event);
-        ui.horizontal_wrapped(|ui| {
+        let removable = self.selected.is_some_and(|tick| tick != 0);
+        ui.horizontal(|ui| {
+            let width = design::share(ui, if removable { 2 } else { 1 });
+            let label = if self.selected.is_some() {
+                "Update event"
+            } else {
+                "Add tempo change"
+            };
             if ui
-                .add_enabled(
-                    unstaged,
-                    egui::Button::new(if self.selected.is_some() {
-                        "Update event"
-                    } else {
-                        "Add tempo change"
-                    }),
-                )
+                .add_enabled_ui(unstaged, |ui| design::wide_button(ui, label, width))
+                .inner
                 .clicked()
             {
                 self.error = self.store().err().map(str::to_owned);
             }
-            if self.selected.is_some_and(|tick| tick != 0)
-                && ui.button("Remove selected event").clicked()
-            {
+            if removable && design::wide_button(ui, "Remove selected event", width).clicked() {
                 self.remove_selected();
             }
         });
-        if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        ui.small("Applying pauses local playback. Recording anchors stay in place. A saved Quick Sync drift correction needs review after retiming.");
-        let mut action = None;
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                action = Some(false);
-            }
-            if ui
-                .add_enabled(
-                    self.tempos != song.tempos || unstaged,
-                    egui::Button::new("Apply tempo map"),
-                )
-                .clicked()
-            {
-                if unstaged && let Err(message) = self.store() {
-                    self.error = Some(message.into());
-                } else {
-                    action = Some(true);
-                }
-            }
-        });
-        action
+        unstaged
     }
 }
 
@@ -235,10 +248,11 @@ impl FretForge {
             return;
         };
         let mut open = true;
-        let apply = egui::Window::new("Tempo editor")
+        let apply = egui::Window::new(Type::Section.text("Tempo editor"))
             .id(ui.make_persistent_id("tempo_editor"))
             .open(&mut open)
-            .default_width(410.0)
+            .default_size([390.0, 600.0])
+            .max_height((ui.clip_rect().height() - 110.0).max(160.0))
             .constrain_to(ui.clip_rect())
             .vscroll(true)
             .show(ui.ctx(), |ui| {

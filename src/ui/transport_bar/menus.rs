@@ -1,6 +1,6 @@
 //! Source-specific choices on the shared bottom command surface.
 use super::*;
-use crate::ui::{Workspace, tab::practice_controls::toggle_count};
+use crate::ui::{Workspace, design, tab::practice_controls::toggle_count};
 
 struct TransportPopup<'a> {
     popup: egui::Popup<'a>,
@@ -8,8 +8,10 @@ struct TransportPopup<'a> {
 }
 
 impl TransportPopup<'_> {
-    fn show(self, add: impl FnOnce(&mut Ui)) {
+    fn show(self, title: &str, add: impl FnOnce(&mut Ui)) {
         self.popup.show(|ui| {
+            ui.label(design::Type::Section.text(title));
+            ui.separator();
             if let Some(height) = self.max_height {
                 egui::ScrollArea::vertical()
                     .max_height(height)
@@ -46,55 +48,64 @@ impl FretForge {
                 .iter()
                 .any(|r| crate::ui::video::video_id(r).is_some())
         });
-        self.transport_popup(&response, 234.0, 255.0).show(|ui| {
-            for (item, label, detail) in [
-                (
-                    PlaybackSource::Synthesized,
-                    "Synth",
-                    "Play the score using the selected instruments.",
-                ),
-                (
-                    PlaybackSource::YouTube,
-                    "YouTube",
-                    "Follow the associated recording.",
-                ),
-                (
-                    PlaybackSource::Silent,
-                    "Silent",
-                    "Follow the score without synthesized audio.",
-                ),
-            ] {
-                let enabled = item != PlaybackSource::YouTube || associated;
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::selectable(item == source && !reference, label),
-                    )
-                    .on_hover_text(detail)
-                    .clicked()
-                {
-                    if item != source {
-                        if item == PlaybackSource::YouTube {
-                            self.request_selected_video();
-                        } else {
-                            self.switch_playback(item);
+        self.transport_popup(&response, 250.0, 230.0)
+            .show("Playback source", |ui| {
+                for (item, label, help) in [
+                    (
+                        PlaybackSource::Synthesized,
+                        "Synth",
+                        "Play the score using the selected instruments.",
+                    ),
+                    (
+                        PlaybackSource::Silent,
+                        "Silent",
+                        "Follow the score without synthesized audio.",
+                    ),
+                    (
+                        PlaybackSource::YouTube,
+                        "YouTube",
+                        "Follow the associated recording.",
+                    ),
+                ] {
+                    let enabled = item != PlaybackSource::YouTube || associated;
+                    let selected = item == source && !reference;
+                    let detail = if selected {
+                        "Selected"
+                    } else if enabled {
+                        ""
+                    } else {
+                        "Add a recording"
+                    };
+                    if ui
+                        .add_enabled_ui(enabled, |ui| {
+                            design::list_row(ui, selected, label, detail, label)
+                        })
+                        .inner
+                        .on_hover_text(help)
+                        .on_disabled_hover_text("Add a recording to use YouTube playback.")
+                        .clicked()
+                    {
+                        if item != source {
+                            if item == PlaybackSource::YouTube {
+                                self.request_selected_video();
+                            } else {
+                                self.switch_playback(item);
+                            }
+                        } else if let Some(action) = player {
+                            self.player_action(action);
                         }
-                    } else if let Some(action) = player {
-                        self.player_action(action);
+                        ui.close();
                     }
-                    ui.close();
                 }
-            }
-            if let Some(action) = player
-                && ui.button(action.label()).clicked()
-            {
-                self.player_action(action);
-                ui.close();
-            }
-            if !associated {
-                ui.small("Add a recording to use YouTube playback.");
-            }
-        });
+                if let Some(action) = player {
+                    design::outlined(ui);
+                    let width = ui.available_width();
+                    if design::wide_button(ui, action.label(), width).clicked() {
+                        self.player_action(action);
+                        ui.close();
+                    }
+                }
+            });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -208,41 +219,44 @@ impl FretForge {
                 )
             };
             tooltips::show(&response, help);
-            self.transport_popup(&response, 174.0, 145.0).show(|ui| {
-                if local {
-                    let mut measure = p.measure + 1;
-                    let count = self
-                        .session
-                        .playback
-                        .timeline()
-                        .starts()
-                        .len()
-                        .saturating_sub(1);
-                    let label = ui.label("Go to written measure");
-                    if ui
-                        .add(egui::DragValue::new(&mut measure).range(1..=count))
-                        .labelled_by(label.id)
+            self.transport_popup(&response, 230.0, 170.0)
+                .show("Go to", |ui| {
+                    design::outlined(ui);
+                    if local {
+                        let mut measure = p.measure + 1;
+                        let count = self
+                            .session
+                            .playback
+                            .timeline()
+                            .starts()
+                            .len()
+                            .saturating_sub(1);
+                        if design::field_row(ui, "Written measure", |ui| {
+                            ui.add(egui::DragValue::new(&mut measure).range(1..=count))
+                        })
                         .changed()
-                        && let Some(&tick) =
-                            self.session.playback.timeline().starts().get(measure - 1)
-                    {
-                        self.session.playback.seek(tick, now);
-                        self.reveal_transport_seek();
+                            && let Some(&tick) =
+                                self.session.playback.timeline().starts().get(measure - 1)
+                        {
+                            self.session.playback.seek(tick, now);
+                            self.reveal_transport_seek();
+                        }
+                    } else {
+                        ui.label(&name);
+                        ui.small(format!("{authored:.1} authored BPM"));
                     }
-                } else {
-                    ui.label(&name);
-                    ui.small(format!("{authored:.1} authored BPM"));
-                }
-                if ui
-                    .button("Tempo editor…")
-                    .on_hover_text("Edit authored tempo. Playback speed is controlled separately.")
-                    .clicked()
-                {
-                    self.session.video.exit_recording_focus(ui.ctx());
-                    self.open_tempo_editor();
-                    ui.close();
-                }
-            });
+                    let width = ui.available_width();
+                    if design::wide_button(ui, "Tempo editor…", width)
+                        .on_hover_text(
+                            "Edit authored tempo. Playback speed is controlled separately.",
+                        )
+                        .clicked()
+                    {
+                        self.session.video.exit_recording_focus(ui.ctx());
+                        self.open_tempo_editor();
+                        ui.close();
+                    }
+                });
         } else {
             tooltips::show(
                 &response,
@@ -279,48 +293,44 @@ impl FretForge {
                 "Playback speed is fixed or unavailable.".into()
             },
         );
-        self.transport_popup(&response, 149.0, 360.0).show(|ui| {
-            ui.strong("Playback speed");
-            if local {
-                let current = self.session.playback.speed();
-                for rate in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
-                    if ui
-                        .selectable_label(current == rate, rate_label(rate))
-                        .clicked()
-                    {
-                        self.session.playback.set_speed(rate, now);
-                        ui.close();
+        self.transport_popup(&response, 230.0, 235.0)
+            .show("Playback speed", |ui| {
+                design::group(ui, "", |ui| {
+                    if local {
+                        let current = self.session.playback.speed();
+                        let rates = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+                        if let Some(index) = rate_tiles(ui, &rates, Some(current)) {
+                            self.session.playback.set_speed(rates[index], now);
+                            ui.close();
+                        }
+                        let mut percent = current * 100.0;
+                        if design::field_row(ui, "Precise speed", |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut percent)
+                                    .range(25.0..=200.0)
+                                    .suffix("%"),
+                            )
+                        })
+                        .changed()
+                        {
+                            self.session.playback.set_speed(percent / 100.0, now);
+                        }
+                    } else if let Some(video) = video {
+                        let rates: Vec<_> = video
+                            .rates
+                            .iter()
+                            .map(|rate| f64::from(*rate) / 1000.0)
+                            .collect();
+                        if let Some(_index) = rate_tiles(ui, &rates, video.rate) {
+                            #[cfg(all(windows, feature = "webview2"))]
+                            self.session
+                                .video
+                                .transport_command(RecordingAction::Rate(video.rates[_index]), now);
+                            ui.close();
+                        }
                     }
-                }
-                let mut percent = current * 100.0;
-                let label = ui.label("Precise speed");
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut percent)
-                            .range(25.0..=200.0)
-                            .suffix("%"),
-                    )
-                    .labelled_by(label.id)
-                    .changed()
-                {
-                    self.session.playback.set_speed(percent / 100.0, now);
-                }
-            } else if let Some(video) = video {
-                for rate in &video.rates {
-                    let r = f64::from(*rate) / 1000.0;
-                    if ui
-                        .selectable_label(video.rate == Some(r), rate_label(r))
-                        .clicked()
-                    {
-                        #[cfg(all(windows, feature = "webview2"))]
-                        self.session
-                            .video
-                            .transport_command(RecordingAction::Rate(*rate), now);
-                        ui.close();
-                    }
-                }
-            }
-        });
+                });
+            });
     }
 
     pub(super) fn transport_volume(
@@ -369,13 +379,17 @@ impl FretForge {
             }
             self.volume_slider(ui, value, 76.0, reference, video.is_some(), now);
         } else {
-            self.transport_popup(&response, 179.0, 130.0).show(|ui| {
-                ui.strong(&caption);
-                if ui.button(if muted { "Unmute" } else { "Mute" }).clicked() {
-                    self.mute_transport(!muted, reference, now);
-                }
-                self.volume_slider(ui, value, 135.0, reference, video.is_some(), now);
-            });
+            self.transport_popup(&response, 179.0, 130.0)
+                .show(&caption, |ui| {
+                    design::outlined(ui);
+                    let width = ui.available_width();
+                    if design::wide_button(ui, if muted { "Unmute" } else { "Mute" }, width)
+                        .clicked()
+                    {
+                        self.mute_transport(!muted, reference, now);
+                    }
+                    self.volume_slider(ui, value, 135.0, reference, video.is_some(), now);
+                });
         }
     }
 
@@ -394,10 +408,8 @@ impl FretForge {
             .flatten()
             .unwrap_or(original);
         ui.scope(|ui| {
-            ui.spacing_mut().slider_width = width;
-            let response = ui.add(egui::Slider::new(&mut value, 0..=100).show_value(false));
-            response
-                .widget_info(|| egui::WidgetInfo::slider(true, f64::from(value), "Volume level"));
+            let response =
+                crate::ui::design::slider::rail(ui, &mut value, 0..=100, width, "Volume level");
             tooltips::show(&response, format!("Volume {value}%"));
             if video && response.dragged() {
                 stream.video.volume_edit = Some(value);
@@ -454,7 +466,6 @@ impl FretForge {
         seek_from: Option<f64>,
         now: Instant,
     ) {
-        let local = self.session.source != PlaybackSource::YouTube;
         let reference = self.reference.active();
         let audio_message = self.session.playback.status();
         let warning = video.and_then(|v| v.warning);
@@ -479,117 +490,152 @@ impl FretForge {
             "Playback options and status",
             tooltip,
         );
-        self.transport_popup(&response, 278.0, 390.0).show(|ui| {
-            egui::ScrollArea::vertical()
-                .max_height(330.0)
-                .show(ui, |ui| {
-                    if !self.notice.is_empty() {
-                        ui.label(&self.notice);
-                    }
-                    if !self.session.playback.status().is_empty() {
-                        ui.label(self.session.playback.status());
-                    }
-                    self.session.video.status_ui(ui);
-                    if let Some(video) = video {
-                        ui.label(video.status);
-                        if let Some(warning) = video.warning {
-                            ui.label(warning);
+        self.transport_popup(&response, 278.0, 455.0)
+            .show("Playback options", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| {
+                        if !self.notice.is_empty() {
+                            ui.label(&self.notice);
                         }
-                        let practice = &mut self.session.video.practice;
-                        if !reference
-                            && practice.failure().is_some()
-                            && ui
-                                .add_enabled(
-                                    practice.can_retry(),
-                                    egui::Button::new("Retry loop from A"),
-                                )
-                                .clicked()
-                        {
-                            practice.retry();
-                            ui.close();
+                        if !self.session.playback.status().is_empty() {
+                            ui.label(self.session.playback.status());
                         }
-                    } else if reference {
-                        ui.label(self.reference.status_label(now));
-                    }
-                    if let Some(action) = player
-                        && ui.button(action.label()).clicked()
-                    {
-                        self.player_action(action);
-                        ui.close();
-                    }
-                    ui.horizontal(|ui| {
-                        for (label, delta) in [("−5 s", -5.0), ("+5 s", 5.0)] {
-                            if ui
-                                .add_enabled(seek_from.is_some(), egui::Button::new(label))
-                                .clicked()
-                                && let Some(elapsed) = seek_from
+                        self.session.video.status_ui(ui);
+                        if let Some(video) = video {
+                            ui.label(video.status);
+                            if let Some(warning) = video.warning {
+                                ui.label(warning);
+                            }
+                            let practice = &mut self.session.video.practice;
+                            if !reference
+                                && practice.failure().is_some()
+                                && ui
+                                    .add_enabled(
+                                        practice.can_retry(),
+                                        egui::Button::new("Retry loop from A"),
+                                    )
+                                    .clicked()
                             {
-                                let factor = if local {
-                                    self.session.playback.speed()
-                                } else {
-                                    1.0
-                                };
-                                self.transport_seek(
-                                    (elapsed + delta * factor)
-                                        .max(0.0)
-                                        .min(video.map_or(f64::INFINITY, |v| v.duration)),
-                                    now,
-                                );
+                                practice.retry();
                                 ui.close();
                             }
+                        } else if reference {
+                            ui.label(self.reference.status_label(now));
                         }
+                        design::group(ui, "", |ui| {
+                            self.playback_controls(ui, player, video, seek_from, now);
+                        });
+                        design::group(ui, "Song", |ui| self.song_status(ui));
                     });
-                    if local {
-                        let playback = &mut self.session.playback;
-                        if ui.selectable_label(playback.enabled, "A–B loop").clicked() {
-                            playback.toggle_loop(now);
-                        }
-                        ui.add_enabled_ui(playback.synthesized(), |ui| {
-                            if ui
-                                .checkbox(&mut playback.options.metronome, "Metronome")
-                                .changed()
-                            {
-                                playback.apply_options();
-                            }
-                            if ui
-                                .selectable_label(playback.options.count_length() != 0, "Count-in")
-                                .clicked()
-                            {
-                                toggle_count(playback);
-                            }
-                        });
-                    } else if !reference
-                        && ui
-                            .selectable_label(self.session.video.practice.active(), "A–B loop")
-                            .clicked()
-                    {
-                        self.session.video.practice.toggle();
-                    }
-                    if ui.button("Practice tools").clicked() {
-                        self.preferences.workspace = Workspace::Practice;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if let Some(doc) = &self.session.document {
-                        ui.add(egui::Label::new(&doc.project.song.title).truncate())
-                            .on_hover_text(&doc.project.song.title);
-                        ui.small(if doc.dirty() {
-                            "Unsaved changes"
-                        } else if doc.path.is_none() {
-                            "Built-in demo"
-                        } else {
-                            "Saved"
-                        });
-                    }
-                    if self.session.last_import_report.is_some()
-                        && ui.button("Import report").clicked()
-                    {
-                        self.session.show_import_report = true;
-                        ui.close();
-                    }
-                    ui.small(concat!("FretForge v", env!("CARGO_PKG_VERSION")));
-                });
+            });
+    }
+
+    fn playback_controls(
+        &mut self,
+        ui: &mut Ui,
+        player: Option<PlayerAction>,
+        video: Option<&RecordingView>,
+        seek_from: Option<f64>,
+        now: Instant,
+    ) {
+        let local = self.session.source != PlaybackSource::YouTube;
+        if let Some(action) = player {
+            let width = ui.available_width();
+            if design::wide_button(ui, action.label(), width).clicked() {
+                self.player_action(action);
+                ui.close();
+            }
+        }
+        ui.horizontal(|ui| {
+            let width = design::share(ui, 2);
+            for (label, delta) in [("−5 s", -5.0), ("+5 s", 5.0)] {
+                if ui
+                    .add_enabled_ui(seek_from.is_some(), |ui| {
+                        design::wide_button(ui, label, width)
+                    })
+                    .inner
+                    .clicked()
+                    && let Some(elapsed) = seek_from
+                {
+                    let factor = if local {
+                        self.session.playback.speed()
+                    } else {
+                        1.0
+                    };
+                    self.transport_seek(
+                        (elapsed + delta * factor)
+                            .max(0.0)
+                            .min(video.map_or(f64::INFINITY, |v| v.duration)),
+                        now,
+                    );
+                    ui.close();
+                }
+            }
         });
+        let loop_help = "Repeat between A and B. Set the range in Practice.";
+        if local {
+            let playback = &mut self.session.playback;
+            let mut enabled = playback.enabled;
+            if design::switch_row(ui, &mut enabled, "A–B loop", loop_help).changed() {
+                playback.toggle_loop(now);
+            }
+            ui.add_enabled_ui(playback.synthesized(), |ui| {
+                if design::switch_row(
+                    ui,
+                    &mut playback.options.metronome,
+                    "Metronome",
+                    "Click on each beat.",
+                )
+                .changed()
+                {
+                    playback.apply_options();
+                }
+                let mut count = playback.options.count_length() != 0;
+                if design::switch_row(
+                    ui,
+                    &mut count,
+                    "Count-in",
+                    "Count before playback. Choose the length in Practice.",
+                )
+                .changed()
+                {
+                    toggle_count(playback);
+                }
+            });
+        } else if !self.reference.active() {
+            let mut active = self.session.video.practice.active();
+            if design::switch_row(ui, &mut active, "A–B loop", loop_help).changed() {
+                self.session.video.practice.toggle();
+            }
+        }
+        let width = ui.available_width();
+        if design::wide_button(ui, "Practice tools", width).clicked() {
+            self.preferences.workspace = Workspace::Practice;
+            ui.close();
+        }
+    }
+
+    fn song_status(&mut self, ui: &mut Ui) {
+        if let Some(doc) = &self.session.document {
+            ui.add(egui::Label::new(&doc.project.song.title).truncate())
+                .on_hover_text(&doc.project.song.title);
+            ui.small(if doc.dirty() {
+                "Unsaved changes"
+            } else if doc.path.is_none() {
+                "Built-in demo"
+            } else {
+                "Saved"
+            });
+        }
+        if self.session.last_import_report.is_some() {
+            let width = ui.available_width();
+            if design::wide_button(ui, "Import report", width).clicked() {
+                self.session.show_import_report = true;
+                ui.close();
+            }
+        }
+        ui.small(concat!("FretForge v", env!("CARGO_PKG_VERSION")));
     }
 
     fn transport_popup<'a>(
@@ -615,14 +661,33 @@ impl FretForge {
         let anchor = Rect::from_min_size(pos2(bound.right(), y), Vec2::ZERO);
         TransportPopup {
             popup: egui::Popup::menu(response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .anchor(anchor)
                 .align(egui::RectAlign::TOP_END)
                 .align_alternatives(&[])
                 .gap(5.0)
                 .width(width),
-            max_height: dock_top.map(|top| (top - screen.top() - 22.0).max(28.0)),
+            max_height: dock_top.map(|top| (top - screen.top() - 58.0).max(28.0)),
         }
     }
+}
+
+/// Speeds as a grid of three columns. Returns the index of a clicked speed.
+fn rate_tiles(ui: &mut Ui, rates: &[f64], current: Option<f64>) -> Option<usize> {
+    let mut chosen = None;
+    let width = design::share(ui, 3);
+    for (row, chunk) in rates.chunks(3).enumerate() {
+        ui.horizontal(|ui| {
+            for (column, &rate) in chunk.iter().enumerate() {
+                let label = rate_label(rate);
+                let size = vec2(width, design::spacing::COMPACT_CONTROL);
+                if design::tile(ui, current == Some(rate), &label, &label, size).clicked() {
+                    chosen = Some(row * 3 + column);
+                }
+            }
+        });
+    }
+    chosen
 }
 
 fn rate_label(rate: f64) -> String {

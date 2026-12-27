@@ -144,7 +144,7 @@ impl FretForge {
                         PracticeTool::Sections => false,
                     };
                     let button = icon_control(ui, tool.label(), tool.icon(), Some(active));
-                    if let Some(result) = popup(&button, bounds, 345.0, tool.label(), |ui| {
+                    if let Some(result) = popup(&button, bounds, 360.0, tool.label(), |ui| {
                         self.practice_tool(ui, tool, recording, now)
                     })
                     .flatten()
@@ -446,18 +446,12 @@ impl FretForge {
             format!("Notation zoom · {percentage}\nCtrl+wheel also zooms over the score."),
         );
         popup(&button, bounds, 250.0, "Notation zoom", |ui| {
-            ui.add(
-                egui::Slider::new(&mut display.zoom, 0.60..=2.0)
-                    .text("Zoom")
-                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
-                    .custom_parser(|text| {
-                        text.trim()
-                            .trim_end_matches('%')
-                            .trim()
-                            .parse::<f64>()
-                            .ok()
-                            .map(|percent| percent / 100.0)
-                    }),
+            design::slider(
+                ui,
+                "Zoom",
+                &mut display.zoom,
+                0.60..=2.0,
+                design::Unit::Fraction,
             );
             if ui.button("Reset Zoom").clicked() {
                 display.zoom = 1.0;

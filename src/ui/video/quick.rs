@@ -1,7 +1,7 @@
 //! Shared Quick Sync controls for the recording editor and the Practice dock.
 use std::time::Instant;
 
-use eframe::egui::{self, Button, DragValue, Slider, Ui};
+use eframe::egui::{self, Button, DragValue, Ui};
 use fretforge::{
     recording::{
         Milliseconds,
@@ -38,11 +38,11 @@ fn controls(ui: &mut Ui, sync: &mut QuickSync, capture: Option<Milliseconds>) {
     });
     let hint = "Positive places the score later in the video. Negative means the recording starts after the song has begun.";
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 110.0).clamp(74.0, 300.0);
-        let slider = ui
-            .add(Slider::new(&mut offset, -limit..=limit).show_value(false))
-            .labelled_by(label.id)
-            .on_hover_text(hint);
+        let width = (ui.available_width() - 110.0).clamp(74.0, 300.0);
+        let slider =
+            crate::ui::design::slider::rail(ui, &mut offset, -limit..=limit, width, "Offset")
+                .labelled_by(label.id)
+                .on_hover_text(hint);
         let entry = ui
             .add(
                 DragValue::new(&mut offset)

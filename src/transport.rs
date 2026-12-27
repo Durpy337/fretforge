@@ -246,12 +246,13 @@ impl Transport {
         tick
     }
 
+    /// Returns to the loop start at its end and holds there for `rest` seconds. Reports a wrap.
     pub fn wrap_preview(
         &mut self,
         region: crate::audio::practice::LoopRange,
         rest: f64,
         now: Instant,
-    ) {
+    ) -> bool {
         let seconds = self.seconds(now);
         if !self.external
             && self.state == State::Playing
@@ -259,7 +260,7 @@ impl Transport {
             && self.anchor_seconds < region.end
         {
             let rest = if rest.is_finite() {
-                rest.clamp(0.0, 30.0) * self.speed
+                rest.max(0.0) * self.speed
             } else {
                 0.0
             };
@@ -267,7 +268,9 @@ impl Transport {
             self.anchor_seconds = region.start + (phase - rest).max(0.0);
             self.anchor_time =
                 Some(now + Duration::from_secs_f64((rest - phase).max(0.0) / self.speed));
+            return true;
         }
+        false
     }
 
     pub fn preview_waiting(&self, now: Instant) -> bool {

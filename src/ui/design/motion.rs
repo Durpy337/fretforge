@@ -9,5 +9,5 @@ pub const PRESS: f32 = 0.080;
 pub const SELECTION: f32 = 0.150;
 pub const POPUP: f32 = TOOLTIP_IN;
 pub const SIDEBAR: f32 = 0.200;
-// Reserved for the future sounding-note treatment.
-pub const NOTE_RELEASE: f32 = 0.100;
+/// Notes light instantly and fade slowly, so each onset reads as a flash.
+pub const NOTE_RELEASE: f32 = 0.400;

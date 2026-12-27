@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use crate::ui::{
-    design::{self, Type},
+    design,
     tab::{
         loop_view::{Appearance, Boundary, LoopView, move_boundary},
         practice_ui,
@@ -14,7 +14,7 @@ use fretforge::{
     audio::repeats::PlaybackMap,
     music::Tick,
     recording::{
-        practice::{MediaLoop, Run, Settings, progression},
+        practice::{CountIn, MediaLoop, Run, Settings, progression},
         sync::SyncScore,
     },
     transport::Timeline,
@@ -358,17 +358,35 @@ impl Panel {
         let Some(position) = timeline.position(written) else {
             return Duration::ZERO;
         };
-        let quarters =
-            f64::from(position.meter.beats) * 4.0 / f64::from(position.meter.denominator);
-        Duration::from_secs_f64(
-            (quarters * 60_000.0 / f64::from(position.milli_bpm)
-                * f64::from(self.settings.count_in.min(4))
-                * 1000.0
-                / f64::from(rate.max(1)))
-            .min(30.0),
-        )
+        CountIn::new(position, self.settings.count_in.min(4)).duration(rate)
     }
 
+    /// The count-in shared by every source, at the tempo of A.
+    #[cfg(all(windows, feature = "webview2"))]
+    fn repeat_count(&self, order: &PlaybackMap, timeline: &Timeline, measures: u8) -> CountIn {
+        self.checked_bounds(order)
+            .0
+            .and_then(|a| {
+                let authored = order.seconds_at_expanded(timeline, a);
+                timeline.position(order.resolve(timeline, authored).1)
+            })
+            .map_or_else(CountIn::default, |position| {
+                CountIn::new(position, measures)
+            })
+    }
+
+    /// The last recording millisecond the playhead may show while the loop is repeating.
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) fn hold_at(&self, state: fretforge::recording::clock::PlaybackState) -> Option<u64> {
+        self.run.as_ref()?.hold_at(state)
+    }
+
+    #[cfg(all(windows, feature = "webview2"))]
+    pub(super) fn count_pulses(&self, now: Instant) -> Option<u16> {
+        self.run.as_ref()?.pulses(now)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -377,6 +395,7 @@ impl Panel {
         point: Option<Tick>,
         tab_selection: Option<Tick>,
         selecting: &mut bool,
+        repeat_measures: &mut u8,
     ) {
         let order = score.order();
         let song = score.song;
@@ -393,98 +412,82 @@ impl Panel {
             .as_ref()
             .and_then(|range| range.as_ref().ok())
             .map(|range| (range.b - range.a) as f64 / 1000.0);
-        practice_ui::loop_summary(
-            ui,
-            &practice_ui::boundary_label(timeline, Some(order), bounds.0, false),
-            &practice_ui::boundary_label(timeline, Some(order), bounds.1, true),
-            authored,
-            mapped,
-            f64::from(self.rate.unwrap_or(1000)) / 1000.0,
-        );
-        if authored.is_some() && mapped.is_none() {
-            ui.small("Recording duration requires synchronization coverage.");
-        }
         let near = point.unwrap_or(0);
         let (_, written, _) = order.resolve(timeline, order.seconds_at_expanded(timeline, near));
         let picked = tab_selection.unwrap_or(written.floor() as Tick);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .toggle_value(selecting, "Select on tab")
-                .on_hover_text(
-                    "Drag across the tablature or click A and B. Turn off to seek normally.",
-                )
-                .changed()
-                && *selecting
-            {
-                ui.close();
-            }
-            if ui.button("Set A").clicked() {
-                self.set_written_boundary(order, timeline, picked, near, false);
-            }
-            if ui.button("Set B").clicked() {
-                self.set_written_boundary(order, timeline, picked, near, true);
-            }
-            if ui.button("Loop measure").clicked()
-                && let Some(p) = timeline.position(picked as f64)
-            {
-                self.pick_range(
-                    order,
-                    timeline,
-                    timeline.starts()[p.measure],
-                    timeline.starts()[p.measure + 1],
-                    near,
-                );
-            }
-
-            if ui.button("Loop song").clicked() {
-                self.set_bounds(order, (Some(0), Some(end)));
-            }
-            if ui.button("Clear").clicked() {
-                self.set_bounds(order, (None, None));
-            }
-        });
-        ui.collapsing("Loop section", |ui| {
-            let mut sections = song
-                .measures
-                .iter()
-                .enumerate()
-                .filter_map(|(i, measure)| Some((i, measure.section.as_deref()?)))
-                .peekable();
-            while let Some((i, name)) = sections.next() {
-                if ui.button(format!("{name} · M{}", i + 1)).clicked() {
-                    let last = sections
-                        .peek()
-                        .map_or(timeline.end(), |(j, _)| timeline.starts()[*j]);
-                    self.pick_range(order, timeline, timeline.starts()[i], last, near);
-                    ui.close();
-                }
-            }
-        });
-        let mut bounds = self.checked_bounds(order);
-        ui.collapsing("Advanced · expanded ticks and passes", |ui| {
-            boundary_control(
-                ui,
-                order,
-                timeline,
-                "A",
-                &mut bounds.0,
-                0..=end.saturating_sub(1),
-            );
-            boundary_control(ui, order, timeline, "B (exclusive)", &mut bounds.1, 1..=end);
-        });
-        if bounds != self.checked_bounds(order) && bounds.0.zip(bounds.1).is_none_or(|(a, b)| a < b)
-        {
-            self.set_bounds(order, bounds);
-        }
-        if self.settings.structure.is_some() && self.settings.structure != Some(order.structure()) {
-            ui.small("The repeat structure changed. Select the loop boundaries again.");
-        }
         let valid = self
             .media
             .as_ref()
             .and_then(|m| m.as_ref().ok())
             .zip(self.rate)
             .is_some_and(|(range, rate)| range.check_rate(rate).is_ok());
+        let mut active = self.active();
+        design::group(ui, "", |ui| {
+            if ui
+                .add_enabled_ui(valid || active, |ui| {
+                    design::switch_row(
+                        ui,
+                        &mut active,
+                        "A–B loop",
+                        "Repeat from A up to the exclusive B boundary.",
+                    )
+                })
+                .inner
+                .changed()
+            {
+                self.toggle();
+            }
+            let can_start = valid && self.run.as_ref().is_some_and(|run| !run.busy());
+            let width = ui.available_width();
+            if ui
+                .add_enabled_ui(can_start, |ui| {
+                    design::wide_button(ui, "Play from A", width)
+                })
+                .inner
+                .on_disabled_hover_text("Turn on the A–B loop first.")
+                .clicked()
+            {
+                self.play_from_a(order, timeline);
+            }
+            self.run_status(ui);
+        });
+        let labels = [(bounds.0, false), (bounds.1, true)]
+            .map(|(tick, end)| practice_ui::boundary_label(timeline, Some(order), tick, end));
+        let lengths = practice_ui::Lengths {
+            authored,
+            media: mapped,
+            speed: f64::from(self.rate.unwrap_or(1000)) / 1000.0,
+        };
+        design::group(ui, "Range", |ui| {
+            if let Some(edge) = practice_ui::loop_range(ui, &labels[0], &labels[1], &lengths) {
+                self.set_written_boundary(order, timeline, picked, near, edge == Boundary::B);
+            }
+            if authored.is_some() && mapped.is_none() {
+                ui.small("Recording duration requires synchronization coverage.");
+            }
+            match practice_ui::loop_picker(ui, song, timeline, selecting) {
+                Some(practice_ui::Pick::OnTab) => ui.close(),
+                Some(practice_ui::Pick::Measure) => {
+                    if let Some(p) = timeline.position(picked as f64) {
+                        let starts = timeline.starts();
+                        let (a, b) = (starts[p.measure], starts[p.measure + 1]);
+                        self.pick_range(order, timeline, a, b, near);
+                    }
+                }
+                Some(practice_ui::Pick::Song) => self.set_bounds(order, (Some(0), Some(end))),
+                Some(practice_ui::Pick::Clear) => self.set_bounds(order, (None, None)),
+                Some(practice_ui::Pick::Range(a, b)) => {
+                    self.pick_range(order, timeline, a, b, near);
+                    ui.close();
+                }
+                None => {}
+            }
+            self.advanced_bounds(ui, order, timeline, end);
+        });
+        let bounds = self.checked_bounds(order);
+        if self.settings.structure.is_some() && self.settings.structure != Some(order.structure()) {
+            ui.small("The repeat structure changed. Select the loop boundaries again.");
+        }
         if let Some(Err(error)) = &self.media {
             ui.small(error);
         } else if !valid && bounds.0.zip(bounds.1).is_some() {
@@ -501,81 +504,18 @@ impl Panel {
                 ui.small("Load a visible player and wait for confirmed synchronization coverage.");
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            let mut active = self.active();
-            if ui
-                .add_enabled_ui(valid || active, |ui| {
-                    design::switch(
-                        ui,
-                        &mut active,
-                        "Enable A–B loop",
-                        "Repeat from A up to the exclusive B boundary.",
-                    )
-                })
-                .inner
-                .changed()
-            {
-                self.toggle();
-            }
-            let can_start = self.run.as_ref().is_some_and(|run| !run.busy());
-            if ui
-                .add_enabled(valid && can_start, egui::Button::new("Play from A"))
-                .clicked()
-            {
-                self.play_from_a(order, timeline);
-            }
-            let rest = ui.add(
-                egui::DragValue::new(&mut self.settings.rest_seconds)
-                    .range(0.0..=30.0)
-                    .speed(0.1)
-                    .prefix("Rest between repetitions ")
-                    .suffix(" s"),
-            );
-            if rest.changed() {
+        design::group(ui, "Between repeats", |ui| {
+            practice_ui::repeat_count(ui, repeat_measures);
+            if practice_ui::rest_field(ui, &mut self.settings.rest_seconds) {
                 self.clear_run();
             }
         });
-        ui.separator();
-        ui.label(Type::Section.text("Progressive speed training"));
-        let setup = &mut self.settings.trainer;
-        let before = *setup;
-        practice_ui::trainer_fields(ui, setup);
-        let config = *setup;
-        if config != before
-            && let Some(run) = &mut self.run
-            && run.progress().is_some()
-        {
-            self.cancel_pending |= run.busy();
-            run.cancel_training();
-        }
-        let plan = progression(config, &self.rates);
-        let fastest = plan.last().copied();
-        if !plan.is_empty() {
-            let rates = plan
-                .iter()
-                .map(|&rate| format!("{:.1}%", f32::from(rate) / 10.0))
-                .collect::<Vec<_>>()
-                .join(" → ");
-            ui.small(format!("Supported progression · {rates}"));
-        }
-        let ready = self
-            .media
-            .as_ref()
-            .and_then(|m| m.as_ref().ok())
-            .zip(fastest)
-            .filter(|(range, rate)| range.check_rate(*rate).is_ok());
-        if ui.add_enabled(ready.is_some() && self.run.as_ref().is_none_or(|run| !run.busy()), egui::Button::new("Start trainer"))
-                .on_disabled_hover_text("Wait for supported rates and select a loop of at least 1.5 seconds at the fastest training speed.")
-                .clicked()
-                && let Some((&range, _)) = ready
-            {
-                self.cancel_seek_count();
-                let count = self.count_in(order, timeline, plan[0]);
-                let mut run = Run::new(range, self.settings.rest_seconds);
-                run.train(config, plan, count);
-                self.clear_run();
-                self.run = Some(run);
-            }
+        design::group(ui, "Progressive speed training", |ui| {
+            self.training_setup(ui, order, timeline);
+        });
+    }
+
+    fn run_status(&mut self, ui: &mut Ui) {
         if self.failure().is_some()
             && ui
                 .add_enabled(self.can_retry(), egui::Button::new("Retry"))
@@ -604,6 +544,79 @@ impl Panel {
             }
         } else if !self.message.is_empty() {
             ui.small(self.message);
+        }
+    }
+
+    fn advanced_bounds(
+        &mut self,
+        ui: &mut Ui,
+        order: &PlaybackMap,
+        timeline: &Timeline,
+        end: Tick,
+    ) {
+        let mut bounds = self.checked_bounds(order);
+        ui.collapsing("Advanced · expanded ticks and passes", |ui| {
+            boundary_control(
+                ui,
+                order,
+                timeline,
+                "A",
+                &mut bounds.0,
+                0..=end.saturating_sub(1),
+            );
+            boundary_control(ui, order, timeline, "B (exclusive)", &mut bounds.1, 1..=end);
+        });
+        if bounds != self.checked_bounds(order) && bounds.0.zip(bounds.1).is_none_or(|(a, b)| a < b)
+        {
+            self.set_bounds(order, bounds);
+        }
+    }
+
+    fn training_setup(&mut self, ui: &mut Ui, order: &PlaybackMap, timeline: &Timeline) {
+        let setup = &mut self.settings.trainer;
+        let before = *setup;
+        practice_ui::trainer_fields(ui, setup);
+        let config = *setup;
+        if config != before
+            && let Some(run) = &mut self.run
+            && run.progress().is_some()
+        {
+            self.cancel_pending |= run.busy();
+            run.cancel_training();
+        }
+        let plan = progression(config, &self.rates);
+        let fastest = plan.last().copied();
+        if !plan.is_empty() {
+            let rates = plan
+                .iter()
+                .map(|&rate| format!("{:.1}%", f32::from(rate) / 10.0))
+                .collect::<Vec<_>>()
+                .join(" → ");
+            ui.small(format!("Supported progression · {rates}"));
+        }
+        let ready = self
+            .media
+            .as_ref()
+            .and_then(|m| m.as_ref().ok())
+            .copied()
+            .zip(fastest)
+            .filter(|(range, rate)| range.check_rate(*rate).is_ok());
+        let can_start = ready.is_some() && self.run.as_ref().is_none_or(|run| !run.busy());
+        if ui
+            .add_enabled_ui(can_start, |ui| {
+                design::action(ui, "Start trainer", design::Action::Primary)
+            })
+            .inner
+            .on_disabled_hover_text("Wait for supported rates and select a loop of at least 1.5 seconds at the fastest training speed.")
+            .clicked()
+            && let Some((range, _)) = ready
+        {
+            self.cancel_seek_count();
+            let count = self.count_in(order, timeline, plan[0]);
+            let mut run = Run::new(range, self.settings.rest_seconds);
+            run.train(config, plan, count);
+            self.clear_run();
+            self.run = Some(run);
         }
     }
 
@@ -789,9 +802,12 @@ impl super::super::FretForge {
         if std::mem::take(&mut practice.retry) && practice.can_retry() {
             practice.play_from_a(order, timeline);
         }
+        let measures = self.session.playback.options.loop_length();
+        let repeat_count = practice.repeat_count(order, timeline, measures);
         let Some(run) = &mut practice.run else {
             return;
         };
+        run.repeat_count = repeat_count;
         let previous_total = run.total;
         let frame = Frame {
             now,
@@ -820,7 +836,8 @@ impl super::super::FretForge {
                 })
             });
         }
-        context.request_repaint_after(Duration::from_millis(90));
+        let wake = Duration::from_millis(90);
+        context.request_repaint_after(run.until_end(frame).map_or(wake, |end| end.min(wake)));
     }
 }
 

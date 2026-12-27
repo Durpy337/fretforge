@@ -1,6 +1,7 @@
 //! Practice workspace and the native tablature viewer.
 mod follow;
 mod fretboard;
+mod glow;
 mod layout;
 pub(super) mod loop_view;
 mod paint;
@@ -379,6 +380,7 @@ impl FretForge {
                 } else {
                     None
                 };
+                viewer.viewport.waiting = !recording_active && playback.countdown.is_some();
                 viewer.viewport.select_loop = viewer.selecting_loop && !viewer.viewport.select_sync;
                 viewer.viewport.sync_selection = if let Some((tick, _, _)) = advanced {
                     tick
@@ -588,100 +590,192 @@ impl FretForge {
     }
 }
 
-fn display_settings(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport, midi: bool) {
-    ui.label("Technique markings");
-    ui.selectable_value(&mut display.techniques, Techniques::Full, "Full");
-    ui.selectable_value(
-        &mut display.techniques,
-        Techniques::Simplified,
-        "Simplified",
-    );
-    ui.selectable_value(&mut display.techniques, Techniques::Hidden, "Hidden");
-    ui.separator();
-    ui.checkbox(&mut display.rhythm, "Rhythm notation");
-    if midi {
-        ui.checkbox(&mut display.readable_midi, "Readable MIDI rhythm")
-                .on_hover_text("Group close MIDI attacks visually and mark estimated durations with ≈. Turn off for exact tick labels. Playback timing stays unchanged.");
+/// One page of Practice display settings.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DisplayTab {
+    #[default]
+    Notation,
+    Following,
+    Cursor,
+}
+
+impl DisplayTab {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Notation, "Notation"),
+        (Self::Following, "Following"),
+        (Self::Cursor, "Cursor"),
+    ];
+}
+
+fn display_settings(
+    ui: &mut Ui,
+    tab: DisplayTab,
+    display: &mut Display,
+    viewport: &mut Viewport,
+    midi: bool,
+) {
+    match tab {
+        DisplayTab::Notation => notation_settings(ui, display, midi),
+        DisplayTab::Following => following_settings(ui, display, viewport),
+        DisplayTab::Cursor => cursor_settings(ui, display),
     }
-    ui.checkbox(&mut display.changes_only, "Tempo and meter at changes")
-        .on_hover_text(
-            "Hide repeated tempo and meter labels. Wrapped systems retain their starting context.",
+}
+
+fn notation_settings(ui: &mut Ui, display: &mut Display, midi: bool) {
+    use crate::ui::design::{choices, switch_row};
+    ui.label("Technique markings");
+    choices(
+        ui,
+        &mut display.techniques,
+        &[
+            (Techniques::Full, "Full"),
+            (Techniques::Simplified, "Simplified"),
+            (Techniques::Hidden, "Hidden"),
+        ],
+    );
+    switch_row(
+        ui,
+        &mut display.rhythm,
+        "Rhythm notation",
+        "Show stems, beams and rests below the tablature.",
+    );
+    if midi {
+        switch_row(
+            ui,
+            &mut display.readable_midi,
+            "Readable MIDI rhythm",
+            "Group close MIDI attacks visually and mark estimated durations with ≈. Turn off for exact tick labels. Playback timing stays unchanged.",
         );
-    ui.checkbox(&mut display.source_effects, "Unmapped source effects")
-        .on_hover_text("Show FX indicators for source effects retained in the score.");
-    ui.checkbox(&mut display.high_contrast, "High-contrast notation");
-    ui.checkbox(&mut display.highlight_measure, "Highlight current measure");
-    if ui
-        .checkbox(&mut display.auto_follow, "Automatically follow playhead")
-        .changed()
+    }
+    switch_row(
+        ui,
+        &mut display.changes_only,
+        "Tempo and meter at changes",
+        "Hide repeated tempo and meter labels. Wrapped systems retain their starting context.",
+    );
+    switch_row(
+        ui,
+        &mut display.source_effects,
+        "Unmapped source effects",
+        "Show FX indicators for source effects retained in the score.",
+    );
+    switch_row(
+        ui,
+        &mut display.high_contrast,
+        "High-contrast notation",
+        "Draw the score with stronger contrast.",
+    );
+    switch_row(
+        ui,
+        &mut display.highlight_measure,
+        "Highlight current measure",
+        "Tint the measure at the playhead.",
+    );
+}
+
+fn following_settings(ui: &mut Ui, display: &mut Display, viewport: &mut Viewport) {
+    use crate::ui::design::{Unit, choices, slider, switch_row, wide_button};
+    if switch_row(
+        ui,
+        &mut display.auto_follow,
+        "Automatically follow playhead",
+        "Scroll the score with playback.",
+    )
+    .changed()
     {
         viewport.suspended = false;
         viewport.reveal = display.auto_follow;
     }
     ui.add_enabled_ui(display.auto_follow, |ui| {
-        ui.checkbox(
+        switch_row(
+            ui,
             &mut display.auto_resume,
-            "Automatically resume after manual scrolling",
+            "Resume after manual scrolling",
+            "Return to the playhead once you stop scrolling.",
         );
-        ui.add_enabled(
-            display.auto_resume,
-            egui::Slider::new(&mut display.resume_delay, 0.5..=15.0)
-                .text("Resume delay")
-                .suffix(" s"),
-        );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Wrapped follow position");
-            ui.selectable_value(&mut display.wrapped_top, true, "Top row");
-            ui.selectable_value(&mut display.wrapped_top, false, "Keep in view");
+        ui.add_enabled_ui(display.auto_resume, |ui| {
+            slider(
+                ui,
+                "Resume delay",
+                &mut display.resume_delay,
+                0.5..=15.0,
+                Unit::Seconds,
+            );
         });
-        ui.checkbox(&mut display.smooth_scroll, "Smooth scrolling");
+        ui.label("Wrapped follow position");
+        choices(
+            ui,
+            &mut display.wrapped_top,
+            &[(true, "Top row"), (false, "Keep in view")],
+        );
+        switch_row(
+            ui,
+            &mut display.smooth_scroll,
+            "Smooth scrolling",
+            "Move between rows smoothly.",
+        );
     });
-    ui.checkbox(
+    switch_row(
+        ui,
         &mut display.smooth_horizontal_follow,
         "Continuous horizontal follow",
-    )
-    .on_hover_text(
         "Keep the playhead at its anchor. Turn off to scroll after it leaves a visible region.",
     );
-    ui.add(
-        egui::Slider::new(&mut display.horizontal_anchor, 0.10..=0.50)
-            .text("Horizontal playhead anchor")
-            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+    slider(
+        ui,
+        "Horizontal playhead anchor",
+        &mut display.horizontal_anchor,
+        0.10..=0.50,
+        Unit::Fraction,
     )
     .on_hover_text(
         "Position measured across the score area, starting after the fixed string labels.",
     );
-    if ui.button("Reset horizontal following").clicked() {
+    let width = ui.available_width();
+    if wide_button(ui, "Reset horizontal following", width).clicked() {
         display.smooth_horizontal_follow = true;
         display.horizontal_anchor = 0.25;
     }
-    ui.horizontal(|ui| {
-        ui.label("Cursor color");
-        let color = display.cursor_color(ui);
-        let (sample, _) = ui.allocate_exact_size(vec2(24.0, 16.0), Sense::hover());
-        ui.painter().rect_filled(sample, 4, color);
-        if ui.button("Use theme color").clicked() {
-            display.cursor = Display::THEME_CURSOR;
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        let color = display.cursor_color(ui);
-        let mut rgb = [color.r(), color.g(), color.b()];
-        let mut changed = false;
-        for (component, label) in rgb.iter_mut().zip(["Red", "Green", "Blue"]) {
+}
+
+fn cursor_settings(ui: &mut Ui, display: &mut Display) {
+    use crate::ui::design::{Unit, field_row, slider, wide_button};
+    let color = display.cursor_color(ui);
+    let mut rgb = [color.r(), color.g(), color.b()];
+    let mut changed = false;
+    field_row(ui, "Color", |ui| {
+        for (component, (prefix, name)) in rgb
+            .iter_mut()
+            .zip([("R ", "Red"), ("G ", "Green"), ("B ", "Blue")])
+            .rev()
+        {
             changed |= ui
                 .add(
                     egui::DragValue::new(component)
                         .range(0..=255)
-                        .prefix(format!("{label} ")),
+                        .prefix(prefix),
                 )
+                .on_hover_text(name)
                 .changed();
         }
-        if changed {
-            display.cursor = rgb;
-        }
+        let (sample, response) = ui.allocate_exact_size(vec2(24.0, 16.0), Sense::hover());
+        ui.painter().rect_filled(sample, 4, color);
+        response
     });
-    ui.add(egui::Slider::new(&mut display.thickness, 1.0..=6.0).text("Cursor thickness"));
+    if changed {
+        display.cursor = rgb;
+    }
+    let width = ui.available_width();
+    if wide_button(ui, "Use theme color", width).clicked() {
+        display.cursor = Display::THEME_CURSOR;
+    }
+    slider(
+        ui,
+        "Cursor thickness",
+        &mut display.thickness,
+        1.0..=6.0,
+        Unit::None,
+    );
 }
 
 fn finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {

@@ -4,7 +4,7 @@ use fretforge::music::Track;
 use super::{
     Action, FretForge,
     design::{self, Type, card},
-    preferences::Workspace,
+    preferences::{Theme, Workspace},
     projects::recent_label,
 };
 
@@ -70,11 +70,16 @@ impl FretForge {
                     ui.label("Fingering conversion, retuning, and transposition are not yet implemented.");
                 });
             }
-            Workspace::Mixer => self.mix_workspace(ui),
-            Workspace::Settings => {
-                self.settings(ui);
+            Workspace::Mixer => design::page(ui, |ui| self.mix_workspace(ui)),
+            Workspace::Settings => design::page(ui, |ui| {
+                self.appearance_settings(ui);
                 self.audio_settings(ui);
-            }
+                design::group(ui, "Diagnostics", |ui| {
+                    super::audio_ui::diagnostics(ui, &self.session.playback);
+                    #[cfg(all(windows, feature = "webview2"))]
+                    self.session.video.diagnostic_settings(ui);
+                });
+            }),
         }
     }
 
@@ -188,15 +193,16 @@ impl FretForge {
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            ui.label(Type::Section.text("Appearance"));
+    fn appearance_settings(&mut self, ui: &mut Ui) {
+        design::group(ui, "Appearance", |ui| {
             let previous = (self.preferences.theme, self.preferences.reduced_motion);
-            ui.horizontal(|ui| {
-                ui.label("Theme");
-                design::dark_light(ui, &mut self.preferences.theme);
-            });
-            design::switch(
+            ui.label("Theme");
+            design::choices(
+                ui,
+                &mut self.preferences.theme,
+                &[(Theme::Dark, "Dark"), (Theme::Light, "Light")],
+            );
+            design::switch_row(
                 ui,
                 &mut self.preferences.reduced_motion,
                 "Reduced motion",
@@ -209,19 +215,20 @@ impl FretForge {
                     self.preferences.reduced_motion,
                 );
             }
-            #[cfg(debug_assertions)]
-            if ui.button("Open Design System Showcase").clicked() {
-                self.design_showcase.open = true;
-            }
-            design::checkbox(
+            design::switch_row(
                 ui,
                 &mut self.preferences.sidebar_collapsed,
                 "Collapse sidebar",
-            )
-            .on_hover_text("Show workspace icons only.");
+                "Show workspace icons only.",
+            );
+            #[cfg(debug_assertions)]
+            {
+                let width = ui.available_width();
+                if design::wide_button(ui, "Open Design System Showcase", width).clicked() {
+                    self.design_showcase.open = true;
+                }
+            }
         });
-        #[cfg(all(windows, feature = "webview2"))]
-        card(ui, |ui| self.session.video.diagnostic_settings(ui));
     }
 }
 

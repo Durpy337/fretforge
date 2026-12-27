@@ -54,10 +54,14 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 008-D.2-E.1 | Resizable right-hand recording dock in Practice with local width, responsive stacking, recording focus and explicit restoration. |
 | 008-D.2-E.2 | Quick and Assisted Sync in the Practice recording dock. Shared offset, optional drift correction, repeat-aware Assisted preview and undo, and access to the existing Advanced editor. |
 | 008-D.2-E.3 | Integrated Advanced Sync, repeat-aware marker management, recording associations and diagnostics into Practice. The full tablature supports selection, Alt-click seeking and throttled scrubbing. Retired the standalone Sync Editor and migrated its workspace preference to Practice. |
-| 008-D.2-E.4 | Ready for review. Fixed both causes of inconsistent YouTube **Play from A**, added specific stop messages with an explicit Retry, and measured the 206 ms observation as reported playback progress after an exact cue. |
+| 008-D.2-E.4 | Fixed both causes of inconsistent YouTube **Play from A**, added specific stop messages with an explicit Retry, and measured the 206 ms observation as reported playback progress after an exact cue. |
 | Later fretboard layout | Explore an optional docked fretboard while retaining the floating window and preserving tablature space. |
 | Later catalog layout | Replace the default Difficulty search column with Downloads. Preserve genuine download counts separately from views and show unavailable counts as unknown. |
-| 008-D.3 | Extend the design foundation with transitions. Highlight sounding notes and chords with a green glow and an initial 100 ms fade-out with reduced-motion support. Keep fret numbers readable where the playhead crosses them. Show measure, beat, pitch, string, fret, duration and articulation in note information. |
+| 008-D.3-A | Ready for review. Sounding notes and chords glow green at once with a 400 ms release fade and reduced-motion support. Note details show measure, beat, pitch, string, fret, note value and articulation. |
+| 008-D.3-B | Ready for review. Loops stop at B and share a count-in before each repeat. Metronome, Loop and Sections menus, sliders and string numbers are updated.|
+| 008-D.3-B2 | Ready for review. Practice options, playback menus, Mixer, Settings, the tempo editor and New Song use the chosen layouts. |
+| 008-D.3-C | Awaiting layout choice. Quick, Assisted and Advanced Sync in the same style. |
+| 008-D.3-D | Proposed. Steady frame pacing, five color themes, a custom primary color, gradient strength, hover effects with short transitions, and a splash screen. |
 | 008-D.4 | UI usability, accessibility and performance testing. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. The Practice and Sync Editor tempo utility was delivered during 008-C.1.1-B. Integrate tempo editing with the Composer and its undo history. Keep recording corrections and anchors separate from authored tempo edits. |

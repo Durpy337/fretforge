@@ -304,14 +304,39 @@ impl Audition {
             if self.enabled
                 && let Some(region) = self.region
             {
-                self.transport
-                    .wrap_preview(region, self.options.rest_seconds, now);
+                let (_, written, _) = self
+                    .transport
+                    .order()
+                    .resolve(self.timeline(), region.start);
+                let options = self.options.normalized();
+                let count = self
+                    .timeline()
+                    .position(written)
+                    .filter(|_| options.loop_length() > 0)
+                    .map(|position| {
+                        let (period, beats) = count_parameters(position, 1.0);
+                        (period, u16::from(beats) * u16::from(options.loop_length()))
+                    });
+                let counting = count.map_or(0.0, |(period, pulses)| {
+                    period * f64::from(pulses) / self.speed()
+                });
+                if self
+                    .transport
+                    .wrap_preview(region, options.rest_seconds + counting, now)
+                {
+                    self.preview_seek_count = count;
+                }
             }
             self.countdown = if self.transport.preview_waiting(now) {
+                // Zero marks the rest that can precede the count between loop passes.
                 Some(self.preview_seek_count.map_or(0, |(period, pulses)| {
-                    ((self.transport.preview_delay(now).as_secs_f64() * self.speed() / period)
-                        .ceil() as u16)
-                        .min(pulses)
+                    let left =
+                        self.transport.preview_delay(now).as_secs_f64() * self.speed() / period;
+                    if left > f64::from(pulses) + 0.01 {
+                        0
+                    } else {
+                        (left.ceil() as u16).min(pulses)
+                    }
                 }))
             } else {
                 self.preview_seek_count = None;
@@ -329,6 +354,17 @@ impl Audition {
             } else {
                 0.0
             };
+        // The visual offset must not draw the playhead outside the loop being repeated.
+        let seconds = self.transport.playback_seconds(now);
+        let offset = self
+            .region
+            .filter(|range| self.enabled && range.contains(seconds))
+            .map_or(offset, |range| {
+                offset.clamp(
+                    range.start - seconds,
+                    (range.end - seconds - 1e-6).max(range.start - seconds),
+                )
+            });
         self.transport.timeline().position(if offset == 0.0 {
             tick
         } else {
@@ -958,6 +994,31 @@ mod tests {
         player.stop();
         player.update(later + Duration::from_secs(12));
         assert_eq!(player.state(), State::Stopped);
+        assert_eq!(player.countdown, None);
+    }
+
+    #[test]
+    fn a_silent_loop_rests_then_counts_at_a_and_never_shows_a_position_past_b() {
+        let mut player = Audition {
+            transport: Transport::new(&Song::blank()),
+            ..Audition::default()
+        };
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        player.options.rest_seconds = 0.5;
+        player.set_bounds((Some(480), Some(960)), true, start);
+        player.seek(480, start);
+        player.play(start);
+        for ms in (0..500).step_by(7) {
+            let tick = player.position(at(ms)).unwrap().tick;
+            assert!((480.0..960.0).contains(&tick), "{ms} ms: {tick}");
+        }
+        // 0.5 s at 120 BPM reaches B. The rest comes first, then four counted beats.
+        for (ms, countdown) in [(510, 0), (990, 0), (1010, 4), (1600, 3), (2990, 1)] {
+            assert_eq!(player.position(at(ms)).unwrap().tick, 480.0);
+            assert_eq!(player.countdown, Some(countdown), "{ms} ms");
+        }
+        assert!(player.position(at(3100)).unwrap().tick > 480.0);
         assert_eq!(player.countdown, None);
     }
 

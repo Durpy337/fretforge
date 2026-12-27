@@ -271,10 +271,12 @@ impl Showcase {
             super::controls::checkbox(ui, &mut self.checked, "Show bar numbers");
         });
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Slider::new(&mut self.volume, 0.0..=100.0)
-                    .text("Volume")
-                    .suffix("%"),
+            super::slider(
+                ui,
+                "Volume",
+                &mut self.volume,
+                0.0..=100.0,
+                super::Unit::Percent,
             );
             let label = ui.label("Offset");
             ui.add(numeric(&mut self.numeric).speed(0.1).suffix(" ms"))

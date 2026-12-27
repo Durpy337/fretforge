@@ -9,7 +9,7 @@ The approved Practice, synchronization, compact and light references guide the m
 - Maximize practical tablature visibility. Make the recording panel resizable on the right and keep official player controls visible. Preserve existing score rendering, playback and independent notation zoom.
 - Bring Quick, Assisted and Advanced Sync into Practice. Preserve the marker table, repeat occurrence selection, timeline preview and exclusive Reference Synth audition. Keep the Sync Editor accessible until the new placement covers its workflows.
 - Use rounded controls and consistent icons. Aim for an initial tooltip delay of about 250 ms, with keyboard access to the same help. Use subtle transitions and provide reduced motion.
-- Illuminate sounding notes and chords in green, with a 100 ms fade after release. Drive the indication from musical playback timing. Preserve reduced-motion accessibility and readable note details.
+- Illuminate sounding notes and chords in green at full strength from the first frame, with a slow 400 ms fade after release. Drive the indication from musical playback timing. Preserve reduced-motion accessibility and readable note details.
 
 ## Local references
 
@@ -108,7 +108,7 @@ The trainer uses the bundled `→` glyph between completed repetitions and targe
 
 The floating fretboard starts at its content height and remains resizable within the available workspace. Position dots follow the physical fret numbers after applying the capo offset and mirror with the board. Octaves have double dots and open notes use an outlined diamond. An optional docked fretboard is future work.
 
-Lavender handles and shading mark the loop. An enabled range uses stronger shading and filled handle labels. The suspended range retains an amber baseline. The green measure highlight and cursor identify playback. The cursor paints below the fret-number masks and text so open notes, chord numbers and ornament glyphs remain legible. Animated sounding-note illumination and its 100 ms fade remain in 008-D.3.
+Lavender handles and shading mark the loop. An enabled range uses stronger shading and filled handle labels. The suspended range retains an amber baseline. The green measure highlight and cursor identify playback. The cursor paints below the fret-number masks and text so open notes, chord numbers and ornament glyphs remain legible. Each sounding note gets a green outline and soft halo that fade over 100 ms after release. The halo paints below every fret number. Reduced motion removes the fade.
 
 The eight native review captures are under `C:/RustProjects/FretForge_UI_Design/Progress/008-D.2-D.2.1/`. They include the compact seven-string score, dark and light trainer feedback, the initial and left-handed fretboard views, and the effective eight-string tuning tooltip.
 
@@ -150,3 +150,15 @@ The Advanced task shows a selected beat, repeat occurrence, confirmed cue and ma
 The toolbar's Sync button leads to the consolidated dock. **Recording and diagnostics** contains the existing association controls, tempo access and matched-beat trace. The previous Sync Editor workspace preference migrates to Practice.
 
 The marker editor stays usable in Synth and Silent practice. Removing a marker or clearing the list asks for confirmation even when the recording player is unloaded.
+
+## 008-D.3-B Practice menus and sliders
+
+Practice menus group related controls in cards. A setting that is on or off uses a labeled switch at the right edge. A short set of exclusive choices uses a segmented row. Actions use outlined buttons, and lists use full-width rows. The shared pieces are in `src/ui/design/controls.rs`.
+
+Sliders use the timeline's rail and round handle from `src/ui/design/slider.rs`, with the label on the left and an editable value on the right.
+
+At B the playhead returns to A and waits there while the loop counts in. Strings are numbered from the thinnest, so the lowest string has the highest number.
+
+## 008-D.3-B2 Remaining menus
+
+The chosen layouts were 1B, 2A, 3A, 4A, 5A and 6A. Labels sit on the left and controls on the right. On or off settings use switches, choices of two to four use segments, and only the final action in a menu uses the primary color. Settings and Mixer keep a readable width of 720 px while their scroll bars stay at the window edge. Shared helpers (`page`, `tile`, `combo`, `share`, `action_sized`) are in `src/ui/design/controls.rs`. New menus should use them.

@@ -1,7 +1,7 @@
 //! A native slider with a temporary pointer preview. Only a committed edit seeks.
-use eframe::egui::{self, Color32, PointerButton, Rect, Slider, Stroke, Ui, pos2};
+use eframe::egui::{self, PointerButton, Slider, Stroke, Ui, pos2};
 
-use crate::ui::design::{Palette, tooltips};
+use crate::ui::design::{Palette, slider, tooltips};
 
 #[derive(Clone, Copy)]
 pub(super) struct LoopRange {
@@ -24,19 +24,7 @@ pub(super) fn show(
     let mut value = draft.or(requested).unwrap_or(position).clamp(0.0, end);
     ui.scope(|ui| {
         let p = Palette::of(ui);
-        ui.spacing_mut().slider_width = width;
-        ui.spacing_mut().slider_rail_height = 4.0;
-        ui.spacing_mut().interact_size.y = 28.0;
-        let style = ui.visuals_mut();
-        for widget in [
-            &mut style.widgets.noninteractive,
-            &mut style.widgets.inactive,
-            &mut style.widgets.hovered,
-            &mut style.widgets.active,
-        ] {
-            widget.bg_fill = Color32::TRANSPARENT;
-            widget.fg_stroke = Stroke::NONE;
-        }
+        slider::quiet(ui, width);
         let range = if end > 0.0 { end } else { 1.0 };
         let response = ui.add_enabled(
             enabled && end > 0.0,
@@ -51,17 +39,11 @@ pub(super) fn show(
         });
 
         let rect = response.rect;
-        let inset = rect.height() / 2.5;
-        let left = rect.left() + inset;
-        let right = (rect.right() - inset).max(left + 1.0);
+        let (left, right) = slider::track(rect);
         let x_at =
             |seconds: f64| egui::lerp(left..=right, (seconds / range).clamp(0.0, 1.0) as f32);
         let y = rect.center().y;
-        let rail = |to| Rect::from_min_max(pos2(left, y - 2.0), pos2(to, y + 2.0));
-        ui.painter().rect_filled(rail(right), 2, p.border);
-        if value > 0.0 {
-            ui.painter().rect_filled(rail(x_at(value)), 2, p.accent);
-        }
+        slider::paint_rail(ui, rect, (left, x_at(value)), p.accent);
         if let Some(bounds) = bounds.filter(|b| b.a < b.b && end > 0.0) {
             let ink = bounds.appearance.line_color(p);
             let [a, b] = [x_at(bounds.a), x_at(bounds.b)];
@@ -77,9 +59,11 @@ pub(super) fn show(
             }
         }
         if end > 0.0 {
-            ui.painter().circle_filled(
-                pos2(x_at(value), y),
-                if response.hovered() { 6.0 } else { 5.0 },
+            slider::paint_knob(
+                ui,
+                rect,
+                x_at(value),
+                response.hovered(),
                 if requested.is_some() {
                     p.marker
                 } else if enabled {

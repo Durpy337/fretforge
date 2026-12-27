@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::{
     Display,
     follow::Follow,
+    glow::{Frame, Glow},
     layout::{Hit, Layout, Mode, Options},
     loop_view::{Boundary, LoopView},
     paint::{Overlay, Scene},
@@ -119,6 +120,8 @@ pub(super) struct Viewport {
     pub suspended: bool,
     pub reveal: bool,
     pub loop_view: Option<LoopView>,
+    /// A count-in or loop rest holds the music while the transport is playing.
+    pub waiting: bool,
     pub select_loop: bool,
     pub select_sync: bool,
     pub sync_selection: Option<Tick>,
@@ -129,6 +132,8 @@ pub(super) struct Viewport {
     offset: Vec2,
     rect: Option<Rect>,
     follow: Follow,
+    glow: Glow,
+    glow_score: Option<ScoreKey>,
     scrollbar_drag: bool,
     #[cfg(all(windows, feature = "webview2"))]
     drawn_cursor: Option<(f64, Pos2)>,
@@ -142,6 +147,7 @@ impl Viewport {
         self.preview_playback = None;
         self.scrollbar_drag = false;
         self.follow = Follow::default();
+        self.glow.clear();
         self.rect = None;
     }
 
@@ -241,6 +247,11 @@ impl Viewport {
                 options = cached;
             }
         }
+        let glow_score = self.cache.score.as_ref().map(|(key, _)| *key);
+        if self.glow_score != glow_score {
+            self.glow_score = glow_score;
+            self.glow.clear();
+        }
         let previous = self
             .cache
             .layout
@@ -295,6 +306,18 @@ impl Viewport {
             }
             (input.time, wheel || self.scrollbar_drag, interacting)
         });
+        let glow = self.glow.advance(
+            &score.spans,
+            Frame {
+                tick: follow_pos
+                    .filter(|_| playing && !self.waiting)
+                    .map(|pos| pos.tick),
+                milli_bpm: follow_pos.map_or(120_000, |pos| pos.milli_bpm),
+                jump: discontinuity,
+                now,
+                fade: ui.style().animation_time > 0.0,
+            },
+        );
         let resumed = playing && !self.follow.was_playing;
         self.follow.was_playing = playing;
         let jump = follow_pos.is_some_and(|pos| {
@@ -564,6 +587,7 @@ impl Viewport {
                     }),
                     recording_position: recording_position.map(|pos| pos.tick),
                     anchors: &self.anchors,
+                    glow: &glow,
                     loop_view: visual,
                     cursor: display.cursor_color(ui),
                     thickness: display.thickness,
@@ -698,7 +722,7 @@ impl Viewport {
                     _ => None,
                 });
                 if let Some(text) = text {
-                    response.clone().on_hover_text(text);
+                    response.clone().on_hover_text_at_pointer(text);
                 }
             }
             if self.boundary_drag.is_some() {
@@ -922,6 +946,170 @@ mod interaction_tests {
                     && rect.rect.contains(pos2(points[0].x, center.y)))
             }));
         }
+    }
+
+    #[test]
+    fn only_sounding_notes_glow_and_only_the_active_measure_is_tinted() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let timeline = Timeline::new(&project.song);
+        for (mode, theme) in [
+            (Mode::Wrapped, crate::ui::preferences::Theme::Dark),
+            (Mode::Horizontal, crate::ui::preferences::Theme::Light),
+        ] {
+            let mut viewport = Viewport::default();
+            assert!(viewport.cache.interpret(
+                0,
+                &project.song,
+                &project.song.tracks[0],
+                &timeline,
+                false
+            ));
+            let context = egui::Context::default();
+            crate::ui::design::initialize(&context, theme, false);
+            let palette = crate::ui::design::Palette::for_theme(theme);
+            let display = Display {
+                mode,
+                ..Display::default()
+            };
+            // Returns glowing glyph boxes, and glyph boxes filled with the measure color.
+            let draw = |viewport: &mut Viewport, tick: f64, playing: bool, time: f64| {
+                let output = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                        time: Some(time),
+                        ..egui::RawInput::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            viewport.show(ui, &display, timeline.position(tick), playing, false);
+                        });
+                    },
+                );
+                let rects: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) => Some(rect.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let rings = rects
+                    .iter()
+                    .filter(|rect| rect.stroke.width == 1.5)
+                    .map(|rect| rect.stroke.color)
+                    .collect::<Vec<_>>();
+                let tinted = rects
+                    .iter()
+                    .filter(|rect| rect.fill == palette.measure && rect.rect.height() < 40.0)
+                    .map(|rect| rect.rect)
+                    .collect::<Vec<_>>();
+                let active = rects
+                    .iter()
+                    .filter(|rect| rect.fill == palette.measure && rect.rect.height() >= 40.0)
+                    .map(|rect| rect.rect)
+                    .collect::<Vec<_>>();
+                (rings, tinted, active)
+            };
+            let track = &project.song.tracks[0];
+            let (tick, end, chord) = track
+                .events
+                .iter()
+                .find_map(|event| match &event.kind {
+                    fretforge::music::EventKind::Chord(notes) => {
+                        let start = timeline.starts()[event.measure as usize]
+                            + Tick::from(event.offset_ticks);
+                        Some((start, start + Tick::from(event.duration_ticks), notes.len()))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(draw(&mut viewport, tick as f64, false, 1.0).0.is_empty());
+            let (rings, tinted, active) = draw(&mut viewport, tick as f64, true, 1.01);
+            assert!(rings.len() >= chord);
+            assert!(rings.iter().all(|&color| color == palette.playback));
+            assert_eq!(active.len(), 1);
+            assert!(!tinted.is_empty());
+            assert!(tinted.iter().all(|rect| active[0].contains(rect.center())));
+            // A count-in holds the position without sounding it.
+            viewport.waiting = true;
+            assert!(draw(&mut viewport, tick as f64, true, 1.02).0.is_empty());
+            viewport.waiting = false;
+            draw(&mut viewport, end as f64 - 1.0, true, 1.03);
+            let (rings, _, _) = draw(&mut viewport, end as f64, true, 1.04);
+            assert!(rings.len() >= chord);
+            let (rings, _, _) = draw(&mut viewport, end as f64 + 1.0, true, 1.09);
+            assert!(rings.iter().any(|&color| color != palette.playback));
+            // Stopping and parking the project leave nothing lit.
+            assert!(
+                draw(&mut viewport, end as f64 + 1.0, false, 1.10)
+                    .0
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn note_details_open_beside_the_pointer() {
+        let project = fretforge::project::Project::from_bytes(include_bytes!(
+            "../../../assets/copper-switchyard.ffsong"
+        ))
+        .unwrap();
+        let timeline = Timeline::new(&project.song);
+        let mut viewport = Viewport::default();
+        assert!(viewport.cache.interpret(
+            0,
+            &project.song,
+            &project.song.tracks[0],
+            &timeline,
+            false
+        ));
+        let context = egui::Context::default();
+        crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, true);
+        let display = Display::default();
+        let mut texts = |time: f64, events| {
+            let output = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0))),
+                    time: Some(time),
+                    events,
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        viewport.show(ui, &display, timeline.position(0.0), false, false);
+                    });
+                },
+            );
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => {
+                        Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let note = texts(1.0, vec![])
+            .into_iter()
+            .find(|(text, _)| text == "12")
+            .unwrap()
+            .1
+            .center();
+        texts(1.1, vec![egui::Event::PointerMoved(note)]);
+        let mut shown = Vec::new();
+        for frame in 0..8 {
+            shown = texts(2.0 + f64::from(frame) * 0.1, vec![]);
+        }
+        let (_, details) = shown
+            .iter()
+            .find(|(text, _)| text.contains("fret 12\nMeasure 1 · Beat 3\nEighth note"))
+            .expect("note details");
+        assert!(details.distance_to_pos(note) < 40.0, "{details:?} {note:?}");
     }
 
     #[test]

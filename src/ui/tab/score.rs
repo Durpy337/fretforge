@@ -2,18 +2,22 @@
 use std::collections::{BTreeMap, HashMap};
 
 use fretforge::{
-    engraving::{Notation, grace_link},
-    music::{Articulation, EventKind, Note, Song, Tick, Track, Tuplet, WrittenValue},
+    engraving::{Notation, Rhythm, grace_link},
+    music::{Articulation, EventKind, Note, Song, Tick, Track, Tuplet, TupletRatio, WrittenValue},
     transport::Timeline,
 };
 use uuid::Uuid;
 
-use super::symbols::{Mark, Symbol, note_mark, span_mark};
+use super::{
+    glow::Spans,
+    symbols::{Mark, Symbol, note_mark, span_mark},
+};
 
 pub(super) struct TabScore {
     pub strings: Vec<String>,
     pub measures: Vec<MeasureData>,
     pub links: Vec<Link>,
+    pub spans: Spans,
     pub note_count: usize,
     pub unresolved: usize,
 }
@@ -137,6 +141,7 @@ impl TabScore {
             .collect();
         let mut ticks = HashMap::new();
         let mut pending = Vec::new();
+        let mut spans = Vec::new();
         let mut note_count = 0;
         let mut unresolved = 0;
         let mut tempos = song.tempos.iter().peekable();
@@ -191,9 +196,12 @@ impl TabScore {
                     tuplet: membership.get(&(event.voice, written.offset)).copied(),
                     notes: Vec::new(),
                 };
+                let beat_ticks = measure.meter.beat_ticks().unwrap_or(480);
+                let estimate = track.performance.is_some();
                 if let EventKind::Chord(notes) = &event.kind {
                     for note in notes {
                         note_count += 1;
+                        spans.push((onset, onset + Tick::from(event.duration_ticks), note.id));
                         let valid = note.fingering.filter(|f| {
                             tuning.and_then(|t| t.pitch_at(*f).ok()) == Some(note.pitch)
                         });
@@ -260,12 +268,33 @@ impl TabScore {
                             ));
                         }
                         ticks.insert(note.id, (tick, note.pitch));
+                        // A principal keeps its written beat when a grace note delays its attack.
+                        let position = if grace.is_some() {
+                            position_name(index, event.offset_ticks, beat_ticks)
+                        } else {
+                            position_name(index, written.offset, beat_ticks)
+                        };
                         let mut description = describe(
                             note,
                             valid,
-                            event.duration_ticks,
+                            &position,
+                            &if grace.is_some() {
+                                duration_name(event.duration_ticks, None, estimate)
+                            } else {
+                                let member = tuplets
+                                    .iter()
+                                    .filter(|group| group.voice == event.voice)
+                                    .find_map(|group| {
+                                        group
+                                            .members
+                                            .iter()
+                                            .find(|member| member.offset == written.offset)
+                                            .map(|member| (member.value, group.ratio))
+                                    });
+                                duration_name(written.duration, member, estimate)
+                            },
                             event.voice,
-                            tuning.is_some(),
+                            tuning.map(|tuning| tuning.open_strings().len()),
                         );
                         if track.performance.is_some() {
                             description.push_str(&format!("\nMIDI onset: tick {onset}"));
@@ -431,6 +460,7 @@ impl TabScore {
             strings,
             measures,
             links,
+            spans: Spans::new(spans),
             note_count,
             unresolved,
         })
@@ -482,25 +512,102 @@ fn can_group(a: &ColumnData, b: &ColumnData, beat: u32) -> bool {
     })
 }
 
+/// Beats count from 1. Offbeats use at most two decimals, such as beat 2.5.
+fn position_name(measure: usize, offset: u32, beat_ticks: u32) -> String {
+    let beat = 1.0 + f64::from(offset) / f64::from(beat_ticks.max(1));
+    let beat = format!("{beat:.2}");
+    let beat = beat.trim_end_matches('0').trim_end_matches('.');
+    format!("Measure {} · Beat {beat}", measure + 1)
+}
+
+/// Names a note value. Lengths without an exact value keep their ticks.
+fn duration_name(
+    ticks: u32,
+    tuplet: Option<(WrittenValue, TupletRatio)>,
+    estimate: bool,
+) -> String {
+    if let Some((value, ratio)) = tuplet {
+        let group = if (ratio.actual, ratio.normal) == (3, 2) {
+            "triplet".into()
+        } else {
+            format!("{}:{} tuplet", ratio.actual, ratio.normal)
+        };
+        return format!("{}, {group}", value_name(value));
+    }
+    if let Some(value) = written_value(ticks) {
+        return value_name(value);
+    }
+    match nearby_midi_value(ticks)
+        .filter(|_| estimate)
+        .and_then(written_value)
+    {
+        Some(value) => format!("≈ {} ({ticks} ticks)", value_name(value)),
+        None => format!("{ticks} ticks"),
+    }
+}
+
+/// The exact value at 480 PPQ, matching the values the engraver recognizes.
+fn written_value(ticks: u32) -> Option<WrittenValue> {
+    if !Rhythm::from_ticks(ticks).exact {
+        return None;
+    }
+    (0..=7_i8).find_map(|power| {
+        let base = 1920 >> power;
+        [base, base * 3 / 2, base * 7 / 4]
+            .iter()
+            .position(|&length| length == ticks)
+            .map(|dots| WrittenValue {
+                power,
+                dots: dots as u8,
+            })
+    })
+}
+
+fn value_name(value: WrittenValue) -> String {
+    let base = match value.power {
+        -2 => "quadruple whole".into(),
+        -1 => "double whole".into(),
+        0 => "whole".into(),
+        1 => "half".into(),
+        2 => "quarter".into(),
+        3 => "eighth".into(),
+        // 32nd is the only supported value that does not end in "th".
+        5 => "32nd".into(),
+        power => format!("{}th", 1_u32 << power.clamp(0, 8)),
+    };
+    let dots = match value.dots {
+        0 => "",
+        1 => "dotted ",
+        2 => "double-dotted ",
+        _ => "triple-dotted ",
+    };
+    let name = format!("{dots}{base} note");
+    name[..1].to_uppercase() + &name[1..]
+}
+
 fn describe(
     note: &Note,
     fingering: Option<fretforge::music::Fingering>,
-    duration: u32,
+    position: &str,
+    duration: &str,
     voice: u16,
-    fretted: bool,
+    strings: Option<usize>,
 ) -> String {
     let location = fingering.map_or_else(
         || {
-            if fretted {
+            if strings.is_some() {
                 "Unresolved fingering".into()
             } else {
                 format!("MIDI key {}", note.pitch.0)
             }
         },
-        |f| format!("String {} · fret {}", f.string + 1, f.fret),
+        |f| {
+            let string = super::practice_ui::string_number(strings.unwrap_or(0), f.string as usize);
+            format!("String {string} · fret {}", f.fret)
+        },
     );
     let mut text = format!(
-        "{} · {location}\n{duration} ticks · voice {} · velocity {}",
+        "{} · {location}\n{position}\n{duration} · voice {} · velocity {}",
         note.pitch,
         u32::from(voice) + 1,
         note.velocity
@@ -515,4 +622,40 @@ fn describe(
         text.push_str("\nTie to next linked note");
     }
     text
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn note_details_name_beats_and_note_values() {
+        assert_eq!(position_name(2, 0, 480), "Measure 3 · Beat 1");
+        assert_eq!(position_name(0, 720, 480), "Measure 1 · Beat 2.5");
+        assert_eq!(position_name(0, 640, 480), "Measure 1 · Beat 2.33");
+        assert_eq!(position_name(0, 4320, 480), "Measure 1 · Beat 10");
+        for (ticks, name) in [
+            (1920, "Whole note"),
+            (720, "Dotted quarter note"),
+            (840, "Double-dotted quarter note"),
+            (240, "Eighth note"),
+            (120, "16th note"),
+            (60, "32nd note"),
+            (30, "64th note"),
+            (470, "470 ticks"),
+        ] {
+            assert_eq!(duration_name(ticks, None, false), name);
+        }
+        assert_eq!(duration_name(470, None, true), "≈ Quarter note (470 ticks)");
+        let eighth = WrittenValue { power: 3, dots: 0 };
+        let ratio = |actual, normal| TupletRatio { actual, normal };
+        assert_eq!(
+            duration_name(160, Some((eighth, ratio(3, 2))), false),
+            "Eighth note, triplet"
+        );
+        assert_eq!(
+            duration_name(192, Some((eighth, ratio(5, 4))), false),
+            "Eighth note, 5:4 tuplet"
+        );
+    }
 }

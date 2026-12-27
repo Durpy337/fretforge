@@ -200,11 +200,14 @@ pub(super) struct Panel {
 impl Panel {
     #[cfg(all(windows, feature = "webview2"))]
     pub(super) fn diagnostic_settings(&mut self, ui: &mut Ui) {
-        ui.strong("Synchronization diagnostics");
         let mut enabled = self.runtime.trace_path().is_some();
-        if ui
-            .checkbox(&mut enabled, "Record local sync trace")
-            .changed()
+        if crate::ui::design::switch_row(
+            ui,
+            &mut enabled,
+            "Record local sync trace",
+            "Save player timing to a file on this computer.",
+        )
+        .changed()
         {
             self.runtime
                 .toggle_trace(enabled, self.player.as_ref().map(|player| &player.host));
@@ -212,7 +215,8 @@ impl Panel {
         ui.small("In Practice Sync, open Recording and diagnostics, then Trace a matched beat. Tracing ends when FretForge closes.");
         if let Some(path) = self.runtime.trace_path() {
             let path = path.display().to_string();
-            if ui.button("Copy trace file path").clicked() {
+            let width = ui.available_width();
+            if crate::ui::design::wide_button(ui, "Copy trace file path", width).clicked() {
                 ui.ctx().copy_text(path.clone());
             }
             ui.small(path);

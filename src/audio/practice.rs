@@ -39,7 +39,11 @@ pub struct Options {
     pub count_preferred: u8,
     pub count_start: bool,
     pub count_resume: bool,
+    /// Read from older projects only. `normalized` moves it into `loop_measures`.
+    #[serde(skip_serializing)]
     pub count_loop: bool,
+    /// Measures counted before each A–B repeat, for every playback source.
+    pub loop_measures: u8,
     pub count_seek: bool,
     pub rest_seconds: f64,
 }
@@ -55,6 +59,7 @@ impl Default for Options {
             count_start: true,
             count_resume: false,
             count_loop: false,
+            loop_measures: 1,
             count_seek: true,
             rest_seconds: 0.0,
         }
@@ -65,6 +70,10 @@ impl Options {
     pub fn normalized(mut self) -> Self {
         self.click_volume = self.click_volume.min(100);
         self.count_measures = self.count_length();
+        if std::mem::take(&mut self.count_loop) && self.count_length() > 0 {
+            self.loop_measures = self.count_length();
+        }
+        self.loop_measures = self.loop_length();
         self.count_preferred = match (self.count_measures, self.count_preferred) {
             (2 | 4, _) => self.count_measures,
             (0, 2 | 4) => self.count_preferred,
@@ -79,10 +88,11 @@ impl Options {
     }
 
     pub fn count_length(self) -> u8 {
-        match self.count_measures {
-            1 | 2 | 4 => self.count_measures,
-            _ => 0,
-        }
+        supported(self.count_measures)
+    }
+
+    pub fn loop_length(self) -> u8 {
+        supported(self.loop_measures)
     }
 
     pub fn set_count_length(&mut self, length: u8) {
@@ -101,6 +111,13 @@ impl Options {
                 _ => 1,
             });
         }
+    }
+}
+
+fn supported(measures: u8) -> u8 {
+    match measures {
+        1 | 2 | 4 => measures,
+        _ => 0,
     }
 }
 

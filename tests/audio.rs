@@ -949,6 +949,7 @@ fn loops_across_tempo_and_meter_without_cumulative_rounding_drift() -> TestResul
     let mut renderer = Renderer::new(sequence, bank::load(None)?, 8000, &[], 0.8)?;
     renderer.command(Command::Practice(Options {
         metronome: true,
+        loop_measures: 0,
         ..Options::default()
     }));
     renderer.command(Command::Loop(Some(range)));
@@ -1113,8 +1114,45 @@ fn seeking_during_synthesis_replaces_the_sample_clock_count_in() -> TestResult {
 }
 
 #[test]
+fn a_loop_stops_at_b_and_counts_one_measure_at_a_by_default() -> TestResult {
+    use fretforge::audio::practice::{LoopRange, Options};
+
+    let mut renderer = Renderer::new(
+        Arc::new(Sequence::new(&Song::blank())?),
+        bank::load(None)?,
+        8000,
+        &[],
+        0.85,
+    )?;
+    renderer.command(Command::Loop(LoopRange::new(0.5, 1.0, 2.0)));
+    renderer.command(Command::Play {
+        seconds: 0.5,
+        speed: 1.0,
+        revision: 1,
+    });
+    renderer.render(4000, |_, _| {});
+    assert!(renderer.position() <= 1.0 && !renderer.waiting().0);
+    // Four beats at 120 BPM, clicked in Synth, with the playhead already back at A.
+    assert!(render_peak(&mut renderer, 160).0 > 0.025);
+    assert_eq!(renderer.waiting(), (true, 4));
+    assert_eq!(renderer.position(), 0.5);
+    renderer.render(15_800, |_, _| {});
+    assert_eq!(renderer.waiting(), (true, 1));
+    renderer.render(80, |_, _| {});
+    assert!(!renderer.waiting().0 && renderer.position() > 0.5);
+
+    let old: Options = serde_json::from_str(r#"{"count_measures":2,"count_loop":true}"#)?;
+    assert_eq!(old.normalized().loop_length(), 2);
+    let plain: Options = serde_json::from_str(r#"{"count_measures":2}"#)?;
+    assert_eq!(plain.normalized().loop_length(), 1);
+    let off: Options = serde_json::from_str(r#"{"loop_measures":0}"#)?;
+    assert_eq!(off.normalized().loop_length(), 0);
+    Ok(())
+}
+
+#[test]
 fn trainer_discards_partial_passes_clamps_and_stops_at_target() -> TestResult {
-    use fretforge::audio::practice::{LoopRange, Trainer};
+    use fretforge::audio::practice::{LoopRange, Options, Trainer};
 
     let song = practice_fixture();
     let mut renderer = Renderer::new(
@@ -1124,6 +1162,10 @@ fn trainer_discards_partial_passes_clamps_and_stops_at_target() -> TestResult {
         &[],
         0.8,
     )?;
+    renderer.command(Command::Practice(Options {
+        loop_measures: 0,
+        ..Options::default()
+    }));
     renderer.command(Command::Loop(LoopRange::new(0.1, 0.2, 8.0)));
     renderer.command(Command::Train(Some(Trainer {
         start_percent: 75,
@@ -1183,7 +1225,7 @@ fn measure_practice_buffers() -> TestResult {
         metronome: true,
         subdivisions: true,
         count_measures: 1,
-        count_loop: true,
+        loop_measures: 1,
         rest_seconds: 0.05,
         ..Options::default()
     }));

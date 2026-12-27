@@ -7,7 +7,7 @@ use fretforge::{
     recording::{
         Milliseconds, Recording,
         clock::{Clock, PlaybackState::*},
-        practice::{Action, Frame, MediaLoop, Run, progression},
+        practice::{Action, CountIn, Frame, MediaLoop, Run, progression},
         reference::ReferenceMap,
         sync::{SyncMarker, SyncPosition, SyncScore},
     },
@@ -100,6 +100,48 @@ fn a_thousand_passes_always_seek_the_immutable_boundary_and_count_one_confirmed_
     println!(
         "1,000 passes, fixed A 2000 ms, simulated overshoot ≤{worst_overshoot} ms, zero target drift"
     );
+}
+
+#[test]
+fn a_loop_acts_when_the_estimate_reaches_b_then_counts_in_at_a() {
+    let (mut run, mut player) = playing_run();
+    let position = Timeline::new(&Song::blank()).position(0.0).unwrap();
+    run.repeat_count = CountIn::new(position, 1);
+    for at in (2250..=3750).step_by(250) {
+        assert_eq!(player.report(&mut run, 250, at, Playing, false), None);
+    }
+    assert_eq!(run.hold_at(Playing), Some(3999));
+    let frame = |player: &Player| Frame {
+        now: player.now,
+        observation: player.clock.latest(),
+        pending: false,
+        failed: false,
+    };
+    assert_eq!(
+        run.until_end(frame(&player)),
+        Some(Duration::from_millis(250))
+    );
+    player.now += Duration::from_millis(240);
+    assert_eq!(player.poll(&mut run, false, false), None);
+    // No new report is needed. The next one could be a quarter of a second past B.
+    player.now += Duration::from_millis(10);
+    assert_eq!(player.poll(&mut run, false, false), Some(Action::Pause));
+    assert_eq!(run.hold_at(Paused), Some(3999));
+    assert_eq!(
+        player.report(&mut run, 60, 4040, Paused, false),
+        Some(Action::Seek(2000))
+    );
+    assert_eq!(player.report(&mut run, 100, 2000, Paused, true), None);
+    assert_eq!(run.pulses(player.now), Some(4));
+    assert_eq!(player.report(&mut run, 1100, 2000, Paused, false), None);
+    assert_eq!(run.pulses(player.now), Some(2));
+    assert_eq!(run.total, 0);
+    assert_eq!(
+        player.report(&mut run, 900, 2000, Paused, false),
+        Some(Action::Play)
+    );
+    assert_eq!(player.report(&mut run, 100, 2000, Playing, false), None);
+    assert_eq!((run.total, run.pulses(player.now)), (1, None));
 }
 
 #[test]

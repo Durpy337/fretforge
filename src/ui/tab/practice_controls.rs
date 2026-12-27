@@ -338,11 +338,8 @@ pub(super) fn loop_panel(
     selecting: &mut bool,
     now: Instant,
 ) {
-    use super::{
-        loop_view::{Boundary, move_boundary},
-        practice_ui,
-    };
-    use crate::ui::design::{self, Type};
+    use super::{loop_view::move_boundary, practice_ui};
+    use crate::ui::design;
 
     let end = playback.timeline().end();
     let selected = selected.unwrap_or(cursor);
@@ -369,126 +366,114 @@ pub(super) fn loop_panel(
             )
         },
     );
-    practice_ui::loop_summary(
-        ui,
-        &labels.0,
-        &labels.1,
-        region.map(|r| r.end - r.start),
-        None,
-        playback.speed(),
-    );
     let mut enabled = playback.enabled;
-    if design::switch(
-        ui,
-        &mut enabled,
-        "Enable A–B loop",
-        "Repeat from A up to the exclusive B boundary.",
-    )
-    .changed()
-    {
+    let switched = design::group(ui, "", |ui| {
+        design::switch_row(
+            ui,
+            &mut enabled,
+            "A–B loop",
+            "Repeat from A up to the exclusive B boundary.",
+        )
+        .changed()
+    });
+    if switched {
         playback.toggle_loop(now);
         bounds = playback.bounds;
     }
-    ui.horizontal_wrapped(|ui| {
-            if ui.toggle_value(selecting, "Select on tab").on_hover_text("Drag across the tab or click A, then B. Notes and beats snap to musical positions.").changed() && *selecting {
-                ui.close();
-            }
-            for edge in [Boundary::A, Boundary::B] {
-                if ui.button(format!("Set {}", edge.label())).clicked()
-                    && let Some(changed) = move_boundary(bounds, edge, selected, end)
-                {
-                    bounds = changed;
-                }
-            }
-            if ui.button("Loop measure").clicked()
-                && let Some(p) = playback.timeline().position(selected as f64)
-            {
+    let lengths = practice_ui::Lengths {
+        authored: region.map(|range| range.end - range.start),
+        media: None,
+        speed: playback.speed(),
+    };
+    let mut pick = None;
+    design::group(ui, "Range", |ui| {
+        if let Some(edge) = practice_ui::loop_range(ui, &labels.0, &labels.1, &lengths)
+            && let Some(changed) = move_boundary(bounds, edge, selected, end)
+        {
+            bounds = changed;
+        }
+        pick = practice_ui::loop_picker(ui, song, playback.timeline(), selecting);
+        ui.collapsing("Advanced · written ticks", |ui| {
+            practice_ui::advanced_tick(
+                ui,
+                "A",
+                &mut bounds.0,
+                0..=bounds.1.unwrap_or(end).saturating_sub(1),
+            );
+            practice_ui::advanced_tick(
+                ui,
+                "B",
+                &mut bounds.1,
+                bounds.0.unwrap_or(0).saturating_add(1)..=end,
+            );
+        });
+    });
+    match pick {
+        Some(practice_ui::Pick::OnTab) => ui.close(),
+        Some(practice_ui::Pick::Measure) => {
+            if let Some(p) = playback.timeline().position(selected as f64) {
                 let starts = playback.timeline().starts();
                 bounds = (Some(starts[p.measure]), Some(starts[p.measure + 1]));
                 playback.set_bounds(bounds, true, now);
             }
-
-            if ui.button("Loop song").clicked() { playback.set_bounds((Some(0), Some(end)), true, now); bounds = playback.bounds; }
-            if ui.button("Clear").clicked() { playback.set_bounds((None, None), false, now); bounds = playback.bounds; }
-        });
-    ui.collapsing("Loop section", |ui| {
-        let starts = playback.timeline().starts();
-        let mut sections = song
-            .measures
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| Some((i, m.section.as_deref()?)))
-            .peekable();
-        while let Some((i, name)) = sections.next() {
-            if ui.button(format!("{name} · M{}", i + 1)).clicked() {
-                bounds = (
-                    Some(starts[i]),
-                    Some(sections.peek().map_or(end, |(j, _)| starts[*j])),
-                );
-                ui.close();
-                break;
-            }
         }
-    });
-    ui.collapsing("Advanced · written ticks", |ui| {
-        practice_ui::advanced_tick(
-            ui,
-            "A",
-            &mut bounds.0,
-            0..=bounds.1.unwrap_or(end).saturating_sub(1),
-        );
-        practice_ui::advanced_tick(
-            ui,
-            "B",
-            &mut bounds.1,
-            bounds.0.unwrap_or(0).saturating_add(1)..=end,
-        );
-    });
+        Some(practice_ui::Pick::Song) => {
+            playback.set_bounds((Some(0), Some(end)), true, now);
+            bounds = playback.bounds;
+        }
+        Some(practice_ui::Pick::Clear) => {
+            playback.set_bounds((None, None), false, now);
+            bounds = playback.bounds;
+        }
+        Some(practice_ui::Pick::Range(a, b)) => {
+            bounds = (Some(a), Some(b));
+            ui.close();
+        }
+        None => {}
+    }
     if bounds != playback.bounds {
         playback.set_bounds(bounds, true, now);
     }
     if playback.bounds.0.zip(playback.bounds.1).is_some() && !playback.loop_valid() {
         ui.small("Choose a playable A–B range at least 8 ms long.");
     }
-    if ui
-        .add(
-            egui::DragValue::new(&mut playback.options.rest_seconds)
-                .range(0.0..=30.0)
-                .speed(0.1)
-                .prefix("Rest between repetitions ")
-                .suffix(" s"),
-        )
-        .changed()
-    {
-        playback.apply_options();
-    }
-    ui.separator();
-    ui.label(Type::Section.text("Progressive speed training"));
-    ui.add_enabled_ui(playback.synthesized(), |ui| {
-        practice_ui::trainer_fields(ui, &mut playback.trainer);
-        if ui
-            .add_enabled(
-                playback.enabled,
-                egui::Button::new(if playback.training {
-                    "Restart trainer"
-                } else {
-                    "Start trainer"
-                }),
-            )
-            .clicked()
-        {
-            playback.start_training(now);
-        }
-        if playback.training {
-            ui.small(local_training_label(playback));
-            if ui.button("Stop training").clicked() {
-                playback.cancel_training();
-            }
+    design::group(ui, "Between repeats", |ui| {
+        let counted = practice_ui::repeat_count(ui, &mut playback.options.loop_measures);
+        if practice_ui::rest_field(ui, &mut playback.options.rest_seconds) || counted {
+            playback.apply_options();
         }
     });
-    if !playback.synthesized() {
-        ui.small("Progressive speed training requires synthesized playback.");
-    }
+    design::group(ui, "Progressive speed training", |ui| {
+        ui.add_enabled_ui(playback.synthesized(), |ui| {
+            practice_ui::trainer_fields(ui, &mut playback.trainer);
+            let label = if playback.training {
+                "Restart trainer"
+            } else {
+                "Start trainer"
+            };
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled_ui(playback.enabled, |ui| {
+                        design::action(ui, label, design::Action::Primary)
+                    })
+                    .inner
+                    .on_disabled_hover_text("Turn on the A–B loop first.")
+                    .clicked()
+                {
+                    playback.start_training(now);
+                }
+                if playback.training && ui.button("Stop training").clicked() {
+                    playback.cancel_training();
+                }
+            });
+            if playback.training {
+                ui.small(local_training_label(playback));
+            }
+        });
+        if !playback.synthesized() {
+            ui.small("Progressive speed training requires synthesized playback.");
+        }
+    });
 }
 
 pub(in crate::ui) fn local_training_label(playback: &Audition) -> String {
@@ -507,75 +492,89 @@ pub(super) fn click_panel(
     playback: &mut Audition,
     mut recording: Option<&mut fretforge::recording::practice::Settings>,
 ) {
+    use super::practice_ui;
+    use crate::ui::design::{self, Unit};
     let previous = playback.options;
-    use crate::ui::design::{self, Type};
     let synth = recording.is_none() && playback.synthesized();
-    ui.add_enabled_ui(synth, |ui| {
-        design::switch(
-            ui,
-            &mut playback.options.metronome,
-            "Metronome",
-            "Play an audible click in Synth.",
-        );
-
-        ui.add(egui::Slider::new(&mut playback.options.click_volume, 0..=100).text("Click volume"));
-        design::checkbox(ui, &mut playback.options.subdivisions, "Play subdivisions");
+    let recorded = recording.is_some();
+    design::group(ui, "Click", |ui| {
+        ui.add_enabled_ui(synth, |ui| {
+            let options = &mut playback.options;
+            design::switch_row(
+                ui,
+                &mut options.metronome,
+                "Metronome",
+                "Play an audible click in Synth.",
+            );
+            design::switch_row(
+                ui,
+                &mut options.subdivisions,
+                "Play subdivisions",
+                "Add quieter clicks between the beats.",
+            );
+            design::slider(
+                ui,
+                "Click volume",
+                &mut options.click_volume,
+                0..=100,
+                Unit::Percent,
+            );
+        });
     });
-    ui.separator();
-    ui.label(Type::Section.text("Count-in"));
-    ui.horizontal_wrapped(|ui| {
-        let current = recording
+    design::group(ui, "Count-in", |ui| {
+        let mut length = recording
             .as_ref()
             .map_or(playback.options.count_length(), |settings| {
                 settings.count_in
             });
-        for (length, label) in [
-            (0, "Off"),
-            (1, "1 measure"),
-            (2, "2 measures"),
-            (4, "4 measures"),
-        ] {
-            if ui.selectable_label(current == length, label).clicked() {
-                if let Some(settings) = &mut recording {
-                    settings.count_in = length;
-                } else {
-                    playback.options.set_count_length(length);
-                }
+        if design::choices(ui, &mut length, &practice_ui::MEASURES) {
+            if let Some(settings) = &mut recording {
+                settings.count_in = length;
+            } else {
+                playback.options.set_count_length(length);
             }
         }
+        ui.add_enabled_ui(synth, |ui| {
+            // Recording practice always counts before Play from A, and never on resume.
+            let (mut start, mut resume) = (true, false);
+            let (start, resume) = if recorded {
+                (&mut start, &mut resume)
+            } else {
+                let options = &mut playback.options;
+                (&mut options.count_start, &mut options.count_resume)
+            };
+            design::switch_row(
+                ui,
+                start,
+                "Before starting",
+                "Count in when playback starts.",
+            );
+            design::switch_row(
+                ui,
+                resume,
+                "Before resuming",
+                "Count in when playback continues after a pause.",
+            );
+        });
+        design::switch_row(
+            ui,
+            recording.map_or(&mut playback.options.count_seek, |settings| {
+                &mut settings.count_seek
+            }),
+            "After seeking during playback",
+            "Count in after jumping to another position while playing.",
+        );
     });
-    ui.add_enabled_ui(synth, |ui| {
-        // Recording practice always counts before Play from A, and never on resume or repeats.
-        let (mut start, mut resume, mut each) = (true, false, false);
-        let (start, resume, each) = if recording.is_some() {
-            (&mut start, &mut resume, &mut each)
-        } else {
-            let options = &mut playback.options;
-            (
-                &mut options.count_start,
-                &mut options.count_resume,
-                &mut options.count_loop,
-            )
-        };
-        design::checkbox(ui, start, "Before starting");
-        design::checkbox(ui, resume, "Before resuming");
-        design::checkbox(ui, each, "Before each loop repetition");
+    design::group(ui, "A–B loop", |ui| {
+        practice_ui::repeat_count(ui, &mut playback.options.loop_measures);
     });
-    let recorded = recording.is_some();
-    design::checkbox(
-        ui,
-        recording.map_or(&mut playback.options.count_seek, |settings| {
-            &mut settings.count_seek
-        }),
-        "After seeking during playback",
-    );
     if previous != playback.options {
         playback.apply_options();
     }
     if recorded {
-        ui.label("YouTube shows a visual count-in before Play from A and after seeking. Audible clicks and the other count-ins require Synth.");
+        ui.small("YouTube shows a visual count-in before Play from A, after seeking and before each loop repeat. Audible clicks and the other count-ins require Synth.");
     } else if !synth {
-        ui.label("Silent playback shows a visual count-in after seeking. Audible clicks and the other count-ins require Synth.");
+        ui.small("Silent playback shows a visual count-in after seeking and before each loop repeat. Audible clicks and the other count-ins require Synth.");
     }
 }
 
@@ -598,24 +597,30 @@ pub(super) fn navigation(
     playback: &mut Audition,
     now: Instant,
 ) -> Option<Navigation> {
+    use crate::ui::design;
     let mut navigation = None;
     let filter_id = ui.make_persistent_id("practice_location_filter");
     let mut filter = ui
         .ctx()
         .data(|data| data.get_temp::<String>(filter_id))
         .unwrap_or_default();
-    if ui
-        .horizontal(|ui| {
-            let label = ui.label("Filter");
+    let search = ui
+        .scope(|ui| {
+            design::outlined(ui);
             ui.add(
-                crate::ui::design::search(&mut filter, "Sections and bookmarks")
-                    .desired_width(ui.available_width()),
+                design::search(&mut filter, "Filter sections and bookmarks")
+                    .margin(egui::vec2(8.0, 4.0))
+                    .desired_width(f32::INFINITY),
             )
-            .labelled_by(label.id)
         })
-        .inner
-        .changed()
-    {
+        .inner;
+    let text = filter.clone();
+    search.widget_info(|| {
+        let mut info = egui::WidgetInfo::text_edit(true, &text, &text, "");
+        info.label = Some("Filter".into());
+        info
+    });
+    if search.changed() {
         ui.ctx()
             .data_mut(|data| data.insert_temp(filter_id, filter.clone()));
     }
@@ -634,22 +639,24 @@ pub(super) fn navigation(
     if recording {
         ui.small("Choose a section or bookmark within the synchronized range to seek the recording. Bookmark speed and loop settings apply to local playback.");
     }
-    ui.label(crate::ui::design::Type::Section.text("Song sections"));
-    let mut matches = false;
-    for (index, measure) in song.measures.iter().enumerate() {
-        if let Some(name) = &measure.section {
-            let label = format!("{name} · Measure {} · Beat 1", index + 1);
+    design::group(ui, "Song sections", |ui| {
+        let mut matches = false;
+        for (index, measure) in song.measures.iter().enumerate() {
+            let Some(name) = &measure.section else {
+                continue;
+            };
+            let mut label = format!("{name} · Measure {} · Beat 1", index + 1);
             if !location_matches(&label, &filter) {
                 continue;
             }
             matches = true;
             let here = current_section == Some(index);
-            let label = if here {
-                format!("{label} · Current section")
-            } else {
-                label
-            };
-            if ui.selectable_label(here, label).clicked() {
+            let mut detail = format!("Measure {}", index + 1);
+            if here {
+                label.push_str(" · Current section");
+                detail.insert_str(0, "Now · ");
+            }
+            if design::list_row(ui, here, name, &detail, &label).clicked() {
                 let tick = playback.timeline().starts()[index];
                 if !recording {
                     playback.seek(tick, now);
@@ -657,20 +664,52 @@ pub(super) fn navigation(
                 navigation = Some(Navigation { tick, track: None });
             }
         }
-    }
-    if !matches {
-        ui.weak("No matching sections");
-    }
-    ui.separator();
-    ui.label(crate::ui::design::Type::Section.text("Personal bookmarks"));
-    if ui
-        .add_enabled(
-            !matches!(position, NavigationPosition::Recording(None)),
-            egui::Button::new("Bookmark current position"),
-        )
-        .on_disabled_hover_text("Wait for a position within synchronization coverage.")
-        .clicked()
-    {
+        if !matches {
+            ui.weak("No matching sections");
+        }
+    });
+    let mut add = false;
+    let mut remove = None;
+    design::group(ui, "Personal bookmarks", |ui| {
+        let width = ui.available_width();
+        add = ui
+            .add_enabled_ui(
+                !matches!(position, NavigationPosition::Recording(None)),
+                |ui| design::wide_button(ui, "Bookmark current position", width),
+            )
+            .inner
+            .on_disabled_hover_text("Wait for a position within synchronization coverage.")
+            .clicked();
+        if personal.bookmarks.is_empty() {
+            ui.weak("Saved places appear here.");
+        }
+        for (index, bookmark) in personal.bookmarks.iter_mut().enumerate() {
+            ui.push_id(index, |ui| {
+                let (go, delete) = bookmark_entry(ui, bookmark, song, playback, &filter);
+                if delete {
+                    remove = Some(index);
+                }
+                if let Some(tick) = go {
+                    if !recording {
+                        playback.seek(tick, now);
+                        playback.set_speed(bookmark.speed, now);
+                        playback.set_bounds(
+                            bookmark
+                                .range
+                                .map_or((None, None), |(a, b)| (Some(a), Some(b))),
+                            bookmark.range.is_some(),
+                            now,
+                        );
+                    }
+                    let track = bookmark
+                        .track
+                        .filter(|id| song.tracks.iter().any(|track| track.id == *id));
+                    navigation = Some(Navigation { tick, track });
+                }
+            });
+        }
+    });
+    if add {
         let (_, tick) = playback.occurrence(now);
         let range = (playback.enabled && !recording)
             .then(|| playback.bounds.0.zip(playback.bounds.1))
@@ -695,92 +734,110 @@ pub(super) fn navigation(
             note,
         });
     }
-    let mut remove = None;
-    for (index, bookmark) in personal.bookmarks.iter_mut().enumerate() {
-        ui.push_id(index, |ui| {
-            let name = if bookmark.name.trim().is_empty() {
-                "Untitled bookmark".to_owned()
-            } else {
-                bookmark.name.clone()
-            };
-            let location = bookmark.destination(song, playback.timeline()).map_or_else(
-                || "Unavailable".to_owned(),
-                |tick| super::practice_ui::written_label(playback.timeline(), tick),
-            );
-            let heading = format!("{name} · {location}");
-            if !location_matches(&heading, &filter) && !location_matches(&bookmark.notes, &filter) {
-                return;
-            }
-            ui.collapsing(heading, |ui| {
-                let destination = bookmark.destination(song, playback.timeline());
-                if let Some(tick) = destination
-                    && let Some(p) = playback.timeline().position(tick as f64)
-                {
-                    ui.label(format!("Measure {} · beat {}", p.measure + 1, p.beat + 1));
-                }
-                ui.add(egui::TextEdit::singleline(&mut bookmark.name).hint_text("Bookmark name"));
-                ui.add(egui::TextEdit::multiline(&mut bookmark.notes).hint_text("Practice notes"));
-                let track_label = song
-                    .tracks
-                    .iter()
-                    .find(|t| Some(t.id) == bookmark.track)
-                    .map_or("Current track", |t| &t.name);
-                ui.collapsing(format!("Track · {track_label}"), |ui| {
-                    ui.selectable_value(&mut bookmark.track, None, "Current track");
-                    for track in &song.tracks {
-                        ui.selectable_value(&mut bookmark.track, Some(track.id), &track.name);
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    let mut speed = bookmark.speed * 100.0;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut speed)
-                                .range(25.0..=200.0)
-                                .prefix("Speed ")
-                                .suffix("%"),
-                        )
-                        .changed()
-                    {
-                        bookmark.speed = speed / 100.0;
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(destination.is_some(), egui::Button::new("Go to bookmark"))
-                        .clicked()
-                        && let Some(tick) = destination
-                    {
-                        if !recording {
-                            playback.seek(tick, now);
-                            playback.set_speed(bookmark.speed, now);
-                            playback.set_bounds(
-                                bookmark
-                                    .range
-                                    .map_or((None, None), |(a, b)| (Some(a), Some(b))),
-                                bookmark.range.is_some(),
-                                now,
-                            );
-                        }
-                        let track = bookmark
-                            .track
-                            .filter(|id| song.tracks.iter().any(|track| track.id == *id));
-                        navigation = Some(Navigation { tick, track });
-                    }
-                    if ui.button("Delete bookmark").clicked() {
-                        remove = Some(index);
-                    }
-                    if destination.is_none() {
-                        ui.label("The saved position is unavailable in this score.");
-                    }
-                });
-            });
-        });
-    }
     if let Some(index) = remove {
         personal.bookmarks.remove(index);
     }
     navigation
+}
+
+/// One saved place. The row goes there and **Edit** opens its details below.
+fn bookmark_entry(
+    ui: &mut Ui,
+    bookmark: &mut Bookmark,
+    song: &Song,
+    playback: &Audition,
+    filter: &str,
+) -> (Option<Tick>, bool) {
+    use crate::ui::design;
+    let name = if bookmark.name.trim().is_empty() {
+        "Untitled bookmark".to_owned()
+    } else {
+        bookmark.name.clone()
+    };
+    let destination = bookmark.destination(song, playback.timeline());
+    let location = destination.map_or_else(
+        || "Unavailable".to_owned(),
+        |tick| super::practice_ui::written_label(playback.timeline(), tick),
+    );
+    let heading = format!("{name} · {location}");
+    if !location_matches(&heading, filter) && !location_matches(&bookmark.notes, filter) {
+        return (None, false);
+    }
+    let open_id = ui.id().with("bookmark details");
+    let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+    let mut go = None;
+    ui.horizontal(|ui| {
+        let edit = 44.0;
+        let width = ui.available_width() - edit - ui.spacing().item_spacing.x;
+        ui.allocate_ui(egui::vec2(width, design::spacing::CONTROL), |ui| {
+            ui.add_enabled_ui(destination.is_some(), |ui| {
+                let row = design::list_row(
+                    ui,
+                    false,
+                    &name,
+                    &location,
+                    &format!("Go to bookmark {heading}"),
+                )
+                .on_hover_text("Go to bookmark")
+                .on_disabled_hover_text("The saved position is unavailable in this score.");
+                if row.clicked() {
+                    go = destination;
+                }
+            });
+        });
+        let button = ui.add_sized(
+            [edit, design::spacing::COMPACT_CONTROL],
+            egui::Button::new("Edit").selected(open),
+        );
+        if button
+            .on_hover_text("Name, notes, track and speed")
+            .clicked()
+        {
+            open = !open;
+            ui.data_mut(|data| data.insert_temp(open_id, open));
+        }
+    });
+    let mut delete = false;
+    if open {
+        ui.indent("bookmark details", |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut bookmark.name)
+                    .hint_text("Bookmark name")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut bookmark.notes)
+                    .hint_text("Practice notes")
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY),
+            );
+            let track_label = song
+                .tracks
+                .iter()
+                .find(|t| Some(t.id) == bookmark.track)
+                .map_or("Current track", |t| &t.name);
+            ui.collapsing(format!("Track · {track_label}"), |ui| {
+                ui.selectable_value(&mut bookmark.track, None, "Current track");
+                for track in &song.tracks {
+                    ui.selectable_value(&mut bookmark.track, Some(track.id), &track.name);
+                }
+            });
+            let mut speed = bookmark.speed * 100.0;
+            let changed = design::field_row(ui, "Speed", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut speed)
+                        .range(25.0..=200.0)
+                        .suffix("%"),
+                )
+            })
+            .changed();
+            if changed {
+                bookmark.speed = speed / 100.0;
+            }
+            delete = design::action(ui, "Delete bookmark", design::Action::Destructive).clicked();
+        });
+    }
+    (go, delete)
 }
 
 fn location_matches(text: &str, filter: &str) -> bool {
@@ -859,7 +916,7 @@ mod tests {
             "4 measures",
             "Before starting",
             "Before resuming",
-            "Before each loop repetition",
+            "Count-in before each repeat",
             "After seeking during playback",
         ] {
             assert!(local.iter().any(|text| text == expected), "{expected}");

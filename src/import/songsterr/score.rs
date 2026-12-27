@@ -542,6 +542,7 @@ pub(super) fn instrument(
     let bank = if drums { 128 } else { 0 };
     let preset = program.map(|program| format!("gm:{bank}:{program}"));
     let instrument = Instrument {
+        sound: None,
         library: None,
         name: nonempty(revision.instrument.as_ref())
             .unwrap_or(name)

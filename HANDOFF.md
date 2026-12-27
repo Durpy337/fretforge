@@ -4,23 +4,26 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit holds the Edge Sweep scope and button outlines. `ba83d8d` before it holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
+- Branch `ui-modernization`. The latest local commit holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-capsules.exe`
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-capsules-offline.exe` (browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-guitar.exe`
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-guitar-offline.exe` (browser disabled)
 
 ## Next step
 
-Steps 1 and 2 are done and in the latest local commit. Step 3 is next. Tests pass: 354 default and 340 offline.
+**008-D.3-E guitar sound** is implemented and in the latest local commit, approved by the user. Nothing is pushed. Ask the user which milestone comes next and give a summary review before starting it.
 
-1. **Edge Sweep scope (done):** it runs only on icon buttons and buttons with backgrounds. The logo, text buttons, list options, links, check boxes and switches opt out.
-2. **Outlines (done):** the user chose version 2. Backgrounds of sidebar, toolbar, playback bar and selected segment buttons have a 1 px neutral outline, accented on hover. The test build is `target/ui-menus/FretForge-008-D.3-outlines.exe`.
-3. **Guitar sound (next milestone):** the user chose the FreePats **FSBS Electric Guitar Direct** bank (raw signal, CC0, SF2 60 MiB, 208 MiB unpacked, https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html) played through a built-in amp and speaker effect, for clean and overdriven tones. The bundled bank already uses the small Clean #1 from that page. Start with short audio clips of current and new sounds, and compare real acoustic recordings for the acoustic tone. Trim the samples to limit app size, measure processing cost, and ask before downloading.
+- **Recording:** FreePats FSBS Direct (CC0), in `assets/libraries/fretforge-raw-guitar.sf2`, built by `examples/build_guitar_bank.py`. The recorded GM bank lost programs 27 to 30. Both total 23 MiB more than before.
+- **Engine:** `src/audio/amp.rs` holds the amp. `Electric` in `synth.rs` plays the raw guitar for programs 27 to 30 of the Recorded library only. Compact and custom SoundFonts behave as before. A new tone starts with the next note, so ringing notes do not change.
+- **Palm mutes:** the user picked B (Chug) for clean, overdrive and distortion, and C (Heavy) for distortion on a seven-string. The rule is seven or more strings with distortion. `ScheduledNote::mute` carries the full length. Other instruments keep the short, soft imitation.
+- **Sound choice:** `Instrument::sound` holds the user's pick and `preset` stays what the song says. `Settings::sound` decides what plays. Automatic turns steel (25) into nylon (24) and jazz (26) into clean (27), only in the Recorded library.
+- **User's taste:** nylon is liked, FluidR3 steel is "too robotic". A better steel recording could be looked for later.
+- **Checked:** formatting, locked check, strict Clippy, builds, and tests (359 default, 345 offline, ten opt-ins skipped in each). Optimized 45-second renders of two songs took 2 to 3% of one core at 48 kHz with 256-frame blocks (0.9 to 1.8% before), with no limiting or dropped notes. Mixer and Settings were driven live on Windows 10. The user has not yet given listening notes on the in-app sound. The open Advanced section in Settings was checked by its control list, not by screenshot.
 
 Also outstanding: measure render times again against the baseline below. The user postponed this.
 
@@ -57,16 +60,6 @@ Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and 
 - The metronome and count-in menu has one layout for Synth, Silent and YouTube. Unsupported controls stay visible but disabled. YouTube keeps its own count-in length and after-seeking setting. The count-in before each loop repeat is one shared setting (`Options::loop_measures`).
 - Strings are numbered from the thinnest, so the lowest string has the highest number.
 - Mixer and GM settings save in format 2. Practice settings, dock width, device and master volume stay local.
-
-## 008-D.3-C and 008-D.3-D committed locally
-
-- **Sync tools (C):** layouts S1B, S2A, S3A and S4 with every control kept. The S4 drawing showed 1 ms nudges that the app does not have, so they were not added.
-- **Themes (D):** `src/ui/design/look.rs`, saved in preferences. Older files load as Violet with soft gradients. Emerald and other green colors sit close to playback green.
-- **Effects (D):** `src/ui/design/surface.rs`. Edge Sweep is the chosen hover effect.
-- **Startup logo (D):** `src/ui/splash.rs` and `splash/windows.rs`. It sets per-monitor DPI awareness before winit does, because creating a window first would leave the main window blurry. It reads the saved theme from eframe's storage file, which is why `ron` is now a direct dependency (the version eframe already used).
-- **Frame pacing (D):** `src/ui/pace.rs` measures the display interval, then sleeps through most of the wait. The user asked to skip render-time measurements in this step, so its effect is unmeasured.
-
-Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 353 by default and 339 with `--offline --no-default-features`, with ten opt-ins skipped in each. Live on Windows 10 at 125%: all five themes, custom color and reset, bold and off gradients, light and dark, wrapped and horizontal, 1280 x 720 and 2020 x 1340, the logo in two themes and with reduced motion, Edge Sweep on buttons, icons and swatches, and Assisted Sync from selection through preview, apply and undo with a loaded video. Not tested live: 1366 x 768, reduced motion for Edge Sweep, the offline build beyond startup, Windows 11, other scales and a second display. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-C` and `008-D.3-D`.
 
 ## Render time baseline before 008-D.3-D
 

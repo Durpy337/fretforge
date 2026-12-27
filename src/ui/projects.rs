@@ -98,6 +98,7 @@ pub(super) struct Changes {
 pub(super) struct TrackSettings {
     mixer: fretforge::music::Mixer,
     preset: Option<String>,
+    sound: Option<String>,
     library: Option<String>,
 }
 
@@ -106,6 +107,7 @@ impl TrackSettings {
         Self {
             mixer: track.mixer.clone(),
             preset: track.instrument.preset.clone(),
+            sound: track.instrument.sound.clone(),
             library: track.instrument.library.clone(),
         }
     }
@@ -113,6 +115,7 @@ impl TrackSettings {
     fn matches(&self, track: &fretforge::music::Track) -> bool {
         self.mixer == track.mixer
             && self.preset == track.instrument.preset
+            && self.sound == track.instrument.sound
             && self.library == track.instrument.library
     }
 }

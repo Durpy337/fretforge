@@ -17,8 +17,10 @@ use rtrb::{Producer, RingBuffer};
 use rustysynth::SoundFont;
 use serde::{Deserialize, Serialize};
 
+use crate::music::Track;
+
 use super::{
-    bank::{BankSet, Library},
+    bank::{BankSet, Library, Preset},
     sequence::Sequence,
     synth::{Command, Renderer, TrackMix},
 };
@@ -85,6 +87,19 @@ impl Settings {
         } else {
             Library::Recorded
         })
+    }
+
+    /// The sound that plays a track: the user's pick, or the automatic choice.
+    pub fn sound(&self, track: &Track) -> Preset {
+        let library = self
+            .resolve_library(track.instrument.library.as_deref())
+            .unwrap_or(self.preferred_library());
+        match Preset::picked(track) {
+            Some(preset) => preset,
+            None if library == Library::Recorded => Preset::automatic(track, self.default_guitar),
+            // Other libraries bring their own recordings of the written instrument.
+            None => Preset::for_track(track, self.default_guitar),
+        }
     }
 
     pub fn library_key(&self, library: Library) -> Option<String> {

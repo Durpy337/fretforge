@@ -19,7 +19,17 @@ use crate::{
 
 pub const MAX_TRACKS: usize = 32;
 const MAX_NOTES: usize = 300_000;
+/// Sounds without a muted recording imitate a palm mute with a shorter and softer note.
+const MUTE_LENGTH: f64 = 0.50;
+const MUTE_VELOCITY: f32 = 0.73;
 const MAX_MODULATION_POINTS: usize = 1_000_000;
+
+/// A palm mute at its written length and strength, for sounds that damp the string themselves.
+#[derive(Clone, Copy, Debug)]
+pub struct PalmMute {
+    pub velocity: u8,
+    pub off: f64,
+}
 
 pub struct ScheduledNote {
     /// Written note that starts this attack. A tie chain uses the first note's ID.
@@ -33,6 +43,8 @@ pub struct ScheduledNote {
     /// Gate before the channel sustain pedal extends the sounding note.
     pub gate_tick: Tick,
     pub sounding_end_tick: Tick,
+    /// Set for a palm-muted note. `velocity` and `off` then hold the imitation.
+    pub mute: Option<PalmMute>,
     pub(super) short_grace_curve: bool,
     pub(super) modulation: Vec<Modulation>,
     performance: Option<Arc<Lane>>,
@@ -51,6 +63,11 @@ impl ScheduledNote {
             .fold(initial, |(pitch, gain), (offset, scale)| {
                 (pitch + offset, gain * scale)
             })
+    }
+
+    /// The last moment any sound may hold this note.
+    pub(super) fn last_off(&self) -> f64 {
+        self.mute.map_or(self.off, |mute| mute.off.max(self.off))
     }
 
     pub fn has_note_modulation(&self) -> bool {
@@ -74,6 +91,8 @@ pub struct Sequence {
     reference: Option<ReferenceMap>,
     pub skipped_pitches: usize,
     pub track_count: usize,
+    /// Tracks written for seven or more strings.
+    pub(super) extended: Vec<bool>,
     pub(super) has_short_grace_curves: bool,
 }
 
@@ -91,6 +110,7 @@ struct Draft {
     string: Option<u32>,
     key: u8,
     velocity: u8,
+    full_velocity: u8,
     on: Tick,
     off: Tick,
     attributes: Attributes,
@@ -245,15 +265,20 @@ impl Sequence {
                     }
                     index
                 } else {
-                    let velocity = (f32::from(n.note.velocity)
+                    let strike = f32::from(n.note.velocity)
                         * attributes.velocity_gain
                         * if soft_targets.contains(&n.note.id) {
                             0.62
                         } else {
                             1.0
-                        })
-                    .round()
-                    .clamp(1.0, 127.0) as u8;
+                        };
+                    let level = |value: f32| value.round().clamp(1.0, 127.0) as u8;
+                    let full_velocity = level(strike);
+                    let velocity = if attributes.muted {
+                        level(strike * MUTE_VELOCITY)
+                    } else {
+                        full_velocity
+                    };
                     let key = if attributes.harmonic && key <= 115 {
                         key + 12
                     } else {
@@ -276,6 +301,7 @@ impl Sequence {
                         string: n.note.fingering.map(|f| f.string),
                         key,
                         velocity,
+                        full_velocity,
                         on: n.on,
                         off: n.off,
                         attributes,
@@ -307,7 +333,7 @@ impl Sequence {
                         + (duration as f64 * draft.attributes.shorten)
                             .round()
                             .max(1.0) as Tick
-                } else if draft.attributes.let_ring {
+                } else if draft.attributes.let_ring && !draft.attributes.muted {
                     draft.off.max(next.min(draft.off + 960))
                 } else {
                     draft.off
@@ -327,9 +353,22 @@ impl Sequence {
                     } else {
                         off
                     };
-                    let sounding_end = performance
-                        .as_ref()
-                        .map_or(end, |lane| lane.sounding_end(end));
+                    let held = |end| {
+                        performance
+                            .as_ref()
+                            .map_or(end, |lane| lane.sounding_end(end))
+                    };
+                    let mute = draft.attributes.muted.then(|| PalmMute {
+                        velocity: draft.full_velocity,
+                        off: order.seconds_at_expanded(&timeline, held(end)),
+                    });
+                    let end = if mute.is_some() && !draft.tied {
+                        let length = (duration.min(step) as f64 * MUTE_LENGTH).round().max(1.0);
+                        end.min(on + length as Tick)
+                    } else {
+                        end
+                    };
+                    let sounding_end = held(end);
                     plans.push(ScheduledNote {
                         source_note: draft.source_note,
                         track: draft.track,
@@ -340,6 +379,7 @@ impl Sequence {
                         on_tick: on,
                         gate_tick: end,
                         sounding_end_tick: sounding_end,
+                        mute,
                         short_grace_curve: draft.short_grace_curve,
                         modulation: draft.attributes.notes.clone(),
                         performance: performance.clone(),
@@ -368,6 +408,17 @@ impl Sequence {
             reference: None,
             skipped_pitches,
             track_count: song.tracks.len(),
+            extended: song
+                .tracks
+                .iter()
+                .map(|track| {
+                    track
+                        .instrument
+                        .tuning
+                        .as_ref()
+                        .is_some_and(|tuning| tuning.open_strings().len() >= 7)
+                })
+                .collect(),
             has_short_grace_curves: false,
         };
         sequence.index_events()?;
@@ -391,6 +442,9 @@ impl Sequence {
             ) else {
                 return false;
             };
+            if let Some(mute) = &mut note.mute {
+                mute.off = map.recording_at(mute.off.min(*range.end())).unwrap_or(off);
+            }
             note.on = on;
             note.off = off;
             on < off
@@ -440,6 +494,13 @@ impl Sequence {
                 note: index,
                 attack: false,
             });
+            if note.last_off() > note.off {
+                events.push(Event {
+                    seconds: note.last_off(),
+                    note: index,
+                    attack: false,
+                });
+            }
         }
         events.sort_unstable_by(|a, b| {
             a.seconds
@@ -456,7 +517,7 @@ impl Sequence {
         let base = plans.len().next_power_of_two();
         let mut seek_tree = vec![0.0_f64; 2 * base];
         for (i, note) in plans.iter().enumerate() {
-            seek_tree[base + i] = note.off;
+            seek_tree[base + i] = note.last_off();
         }
         for index in (1..base).rev() {
             seek_tree[index] = seek_tree[2 * index].max(seek_tree[2 * index + 1]);

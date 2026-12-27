@@ -176,3 +176,8 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Buttons with a background have a 1 px `outline` edge at rest and an `accent` edge under the pointer. `Chrome::Icon` shows it only while its background is visible, `Chrome::Filled` always shows it, and `Chrome::Row` and `Chrome::Text` never do.
 - Fret numbers use the chosen Graphite Capsule style: one width for one and two digits, the same height, and digits centered by their ink. Capsules stay neutral in every theme. Only a sounding note tints them.
 - The startup logo (`src/ui/splash.rs`) measures distance from the logo outline, so the glow follows its shape. It runs in a separate click-through window on Windows only and never delays loading.
+
+## 008-D.3-E Sound choice
+
+- A track shows one Sound list: Automatic first with the sound it chose, then five named sounds with play buttons. The list stays open while sounds are tried.
+- Technical instrument choices belong under Advanced. Do not show program numbers, libraries or SoundFonts in the simple view.

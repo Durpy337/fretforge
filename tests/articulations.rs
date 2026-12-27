@@ -42,6 +42,7 @@ fn study() -> (Project, Uuid) {
         id: Uuid::new_v4(),
         name: "Articulation study".into(),
         instrument: Instrument {
+            sound: None,
             library: None,
             name: "Guitar".into(),
             preset: None,

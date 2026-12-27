@@ -116,6 +116,7 @@ pub fn phrase(ornament: Ornament) -> Song {
         id: Uuid::from_u128(10),
         name: "Distortion guitar".into(),
         instrument: Instrument {
+            sound: None,
             library: None,
             name: "Distortion guitar".into(),
             preset: Some("gm:0:30".into()),

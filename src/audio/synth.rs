@@ -4,6 +4,7 @@ use std::sync::Arc;
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
 use super::{
+    amp::{Amp, Tone},
     bank::{BankSet, Library, Preset},
     sequence::{ScheduledNote, Sequence},
 };
@@ -13,6 +14,8 @@ const QUANTUM: usize = 64;
 const SYNTH_BLOCK: usize = 8;
 const MIDI_CHANNELS: usize = 16;
 const DRUM_CHANNEL: usize = 9;
+/// The channel volume every voice has unless a palm mute raises it.
+const FULL: i32 = 100;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct TrackMix {
@@ -158,6 +161,18 @@ impl Layer {
     }
 
     fn attack(&mut self, id: usize, note: &ScheduledNote, tick: f64, seek: bool) -> bool {
+        self.strike(id, note, note.velocity, FULL, tick, seek)
+    }
+
+    fn strike(
+        &mut self,
+        id: usize,
+        note: &ScheduledNote,
+        velocity: u8,
+        volume: i32,
+        tick: f64,
+        seek: bool,
+    ) -> bool {
         let key = usize::from(note.key);
         if self.preset.bank == 128 {
             if seek {
@@ -168,7 +183,7 @@ impl Layer {
                 self.synth.note_off(DRUM_CHANNEL as i32, key as i32);
             }
             self.synth
-                .note_on(DRUM_CHANNEL as i32, key as i32, i32::from(note.velocity));
+                .note_on(DRUM_CHANNEL as i32, key as i32, i32::from(velocity));
             return false;
         }
 
@@ -186,6 +201,7 @@ impl Layer {
         self.control(channel, 100, 0);
         self.control(channel, 6, 48);
         self.control(channel, 38, 0);
+        self.control(channel, 7, volume);
         self.age = self.age.wrapping_add(1);
         self.voices[channel] = Voice {
             id: Some(id),
@@ -196,9 +212,9 @@ impl Layer {
         };
         self.modulate(channel, note, tick);
         let velocity = if seek {
-            (i32::from(note.velocity) * 3 / 4).max(1)
+            (i32::from(velocity) * 3 / 4).max(1)
         } else {
-            i32::from(note.velocity)
+            i32::from(velocity)
         };
         self.synth.note_on(channel as i32, key as i32, velocity);
         stolen
@@ -247,8 +263,78 @@ impl Layer {
     }
 }
 
+/// The raw guitar and the amplifier it plays through.
+struct Electric {
+    layer: Layer,
+    amp: Amp,
+    /// What the amplifier is set to now.
+    voiced: Tone,
+    /// The routed tone. It takes effect on the next attack, so ringing notes do not change.
+    tone: Option<Tone>,
+    /// Every note is muted, as in the General MIDI muted guitar.
+    always_muted: bool,
+    extended: bool,
+    second_take: [bool; 128],
+}
+
+impl Electric {
+    fn new(bank: &Arc<SoundFont>, rate: u32, extended: bool) -> Result<Self, String> {
+        Ok(Self {
+            layer: Layer::new(bank, rate)?,
+            amp: Amp::new(Tone::Clean, rate),
+            voiced: Tone::Clean,
+            tone: None,
+            always_muted: false,
+            extended,
+            second_take: [false; 128],
+        })
+    }
+
+    fn route(&mut self, tone: Option<Tone>, preset: Preset) {
+        self.tone = tone;
+        self.always_muted = preset.program == 28;
+    }
+
+    fn reset(&mut self) {
+        self.layer.reset();
+        self.amp.reset();
+        self.second_take.fill(false);
+    }
+
+    fn attack(&mut self, id: usize, note: &ScheduledNote, tick: f64, seek: bool) -> bool {
+        if let Some(tone) = self.tone.filter(|&tone| tone != self.voiced) {
+            self.amp.set_tone(tone);
+            self.voiced = tone;
+        }
+        // Presets hold two takes each of open notes, the punchy mute and the looser heavy mute.
+        let heavy = self.extended && self.voiced == Tone::Distortion;
+        let (style, volume) = match (note.mute.is_some() || self.always_muted, heavy) {
+            (false, _) => (0, FULL),
+            // Damped strings lose energy, so the pick needs a little more to drive the amplifier.
+            (true, false) => (1, 122),
+            (true, true) => (2, 112),
+        };
+        // Alternating takes keeps repeated notes from sounding identical.
+        let second = &mut self.second_take[usize::from(note.key)];
+        self.layer.preset = Preset {
+            bank: 0,
+            program: 2 * style + u8::from(*second),
+        };
+        *second = !*second;
+        let velocity = note.mute.map_or(note.velocity, |mute| mute.velocity);
+        self.layer.strike(id, note, velocity, volume, tick, seek)
+    }
+
+    /// Adds the amplified signal. An idle guitar does no work.
+    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.layer.synth.render(left, right);
+        self.amp.process(left, right);
+    }
+}
+
 struct Part {
     layers: [Option<Layer>; 3],
+    electric: Option<Electric>,
     mix: TrackMix,
     gain: (f32, f32),
     library: Library,
@@ -256,7 +342,7 @@ struct Part {
 }
 
 impl Part {
-    fn new(banks: &BankSet, rate: u32, mix: TrackMix) -> Result<Self, String> {
+    fn new(banks: &BankSet, rate: u32, mix: TrackMix, extended: bool) -> Result<Self, String> {
         let mut layers = [None, None, None];
         for library in Library::ALL {
             if let Some(bank) = banks.bank(library) {
@@ -265,6 +351,10 @@ impl Part {
         }
         let mut part = Self {
             layers,
+            electric: banks
+                .guitar()
+                .map(|bank| Electric::new(bank, rate, extended))
+                .transpose()?,
             mix,
             gain: (0.0, 0.0),
             library: Library::Recorded,
@@ -277,6 +367,9 @@ impl Part {
     fn route(&mut self, banks: &BankSet) {
         let (library, preset) = banks.resolve(self.preferred, self.mix.preset);
         self.library = library;
+        if let Some(electric) = &mut self.electric {
+            electric.route(banks.tone(library, preset), preset);
+        }
         if let Some(layer) = &mut self.layers[library as usize] {
             layer.preset = preset;
         }
@@ -287,22 +380,45 @@ impl Part {
         for layer in self.layers.iter_mut().flatten() {
             layer.reset();
         }
+        if let Some(electric) = &mut self.electric {
+            electric.reset();
+        }
+    }
+
+    fn amplified(&mut self) -> Option<&mut Electric> {
+        self.electric
+            .as_mut()
+            .filter(|electric| electric.tone.is_some())
     }
 
     fn attack(&mut self, id: usize, note: &ScheduledNote, tick: f64, seek: bool) -> bool {
+        if let Some(electric) = self.amplified() {
+            return electric.attack(id, note, tick, seek);
+        }
         self.layers[self.library as usize]
             .as_mut()
             .is_some_and(|layer| layer.attack(id, note, tick, seek))
     }
 
-    fn release(&mut self, id: usize, note: &ScheduledNote, grace_end: Option<f64>) {
+    /// A palm mute has two releases. The guitar ignores the early one made for other sounds.
+    fn release(&mut self, id: usize, note: &ScheduledNote, seconds: f64, grace_end: Option<f64>) {
         for layer in self.layers.iter_mut().flatten() {
             layer.release(id, note, grace_end);
+        }
+        if let Some(electric) = &mut self.electric
+            && seconds >= note.last_off()
+        {
+            electric.layer.release(id, note, grace_end);
         }
     }
 
     fn active(&self) -> usize {
-        self.layers.iter().flatten().map(Layer::active).sum()
+        self.layers
+            .iter()
+            .flatten()
+            .chain(self.electric.iter().map(|electric| &electric.layer))
+            .map(Layer::active)
+            .sum()
     }
 }
 use super::practice::{LoopRange, Options, Training, count_parameters, pulse_grid};
@@ -383,7 +499,8 @@ impl Renderer {
         let parts = mixes
             .iter()
             .copied()
-            .map(|mix| Part::new(&banks, rate, mix))
+            .zip(&sequence.extended)
+            .map(|(mix, &extended)| Part::new(&banks, rate, mix, extended))
             .collect::<Result<_, _>>()?;
         Ok(Self {
             banks,
@@ -562,7 +679,9 @@ impl Renderer {
             let note = &sequence.notes[index];
             // Retain the newest sustained notes when seeking into an overfull track.
             let part = &mut parts[note.track];
-            if part.active() < MIDI_CHANNELS - 1 {
+            // An imitated palm mute has already ended, although the guitar would still hold it.
+            let ended = position >= note.off && part.amplified().is_none();
+            if !ended && part.active() < MIDI_CHANNELS - 1 {
                 part.attack(index, note, tick, true);
             }
         });
@@ -743,7 +862,7 @@ impl Renderer {
                         let grace_end = note
                             .short_grace_curve
                             .then(|| self.sequence.expanded_tick_at(event.seconds).round());
-                        part.release(event.note, note, grace_end);
+                        part.release(event.note, note, event.seconds, grace_end);
                     }
                     self.event += 1;
                 }
@@ -787,7 +906,12 @@ impl Renderer {
                 && self
                     .parts
                     .iter()
-                    .flat_map(|part| part.layers.iter().flatten())
+                    .flat_map(|part| {
+                        part.layers
+                            .iter()
+                            .flatten()
+                            .chain(part.electric.iter().map(|electric| &electric.layer))
+                    })
                     .flat_map(|layer| &layer.voices)
                     .any(|voice| {
                         voice
@@ -809,6 +933,22 @@ impl Renderer {
                         }
                     }
                     layer.synth.render(&mut track_l[..len], &mut track_r[..len]);
+                    for i in 0..len {
+                        part_l[i] += track_l[i];
+                        part_r[i] += track_r[i];
+                    }
+                }
+                // Sounds keep ringing after a change of instrument, so render until both are quiet.
+                if let Some(electric) = &mut part.electric
+                    && (electric.tone.is_some() || !electric.amp.resting())
+                {
+                    for channel in 0..MIDI_CHANNELS {
+                        if let Some(index) = electric.layer.voices[channel].id {
+                            let note = &self.sequence.notes[index];
+                            electric.layer.modulate(channel, note, tick);
+                        }
+                    }
+                    electric.render(&mut track_l[..len], &mut track_r[..len]);
                     for i in 0..len {
                         part_l[i] += track_l[i];
                         part_r[i] += track_r[i];

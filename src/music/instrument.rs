@@ -137,8 +137,12 @@ pub struct Instrument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
     pub name: String,
+    /// The instrument named by the song.
     #[serde(default)]
     pub preset: Option<String>,
+    /// The sound the user picked instead, as a `gm:bank:program` key. None means automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
     #[serde(default)]
     pub tuning: Option<Tuning>,
 }

@@ -401,6 +401,7 @@ fn convert_track(
         id: Uuid::new_v4(),
         name: name.clone(),
         instrument: Instrument {
+            sound: None,
             name,
             preset: Some(preset),
             library: None,

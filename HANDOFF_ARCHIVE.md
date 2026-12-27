@@ -652,3 +652,13 @@ Formatting, locked check, strict Clippy and locked builds passed for both config
 ## 008-D.3-B2 Remaining menus ready for visual review
 
 Built from the chosen layouts 1B, 2A, 3A, 4A, 5A and 6A with every control kept. Checks passed as above, with 340 default and 326 offline tests. All six menus were captured live in dark at 2020 x 1340 and 1280 x 720 and in light at 2020 x 1340. Playback menus now stay open until a click outside.
+
+## 008-D.3-C and 008-D.3-D committed locally
+
+- **Sync tools (C):** layouts S1B, S2A, S3A and S4 with every control kept. The S4 drawing showed 1 ms nudges that the app does not have, so they were not added.
+- **Themes (D):** `src/ui/design/look.rs`, saved in preferences. Older files load as Violet with soft gradients. Emerald and other green colors sit close to playback green.
+- **Effects (D):** `src/ui/design/surface.rs`. Edge Sweep is the chosen hover effect.
+- **Startup logo (D):** `src/ui/splash.rs` and `splash/windows.rs`. It sets per-monitor DPI awareness before winit does, because creating a window first would leave the main window blurry. It reads the saved theme from eframe's storage file, which is why `ron` is now a direct dependency (the version eframe already used).
+- **Frame pacing (D):** `src/ui/pace.rs` measures the display interval, then sleeps through most of the wait. The user asked to skip render-time measurements in this step, so its effect is unmeasured.
+
+Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 353 by default and 339 with `--offline --no-default-features`, with ten opt-ins skipped in each. Live on Windows 10 at 125%: all five themes, custom color and reset, bold and off gradients, light and dark, wrapped and horizontal, 1280 x 720 and 2020 x 1340, the logo in two themes and with reduced motion, Edge Sweep on buttons, icons and swatches, and Assisted Sync from selection through preview, apply and undo with a loaded video. Not tested live: 1366 x 768, reduced motion for Edge Sweep, the offline build beyond startup, Windows 11, other scales and a second display. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-C` and `008-D.3-D`.

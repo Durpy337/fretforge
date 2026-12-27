@@ -423,6 +423,7 @@ fn make_track(
         id: Uuid::new_v4(),
         name,
         instrument: Instrument {
+            sound: None,
             library: None,
             name: instrument_name,
             preset: Some(format!("gm:{bank}:{}", settings.program)),

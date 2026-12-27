@@ -71,6 +71,7 @@ pub(super) struct Attributes {
     pub notes: Vec<Modulation>,
     pub velocity_gain: f32,
     pub shorten: f64,
+    pub muted: bool,
     pub subdivision: Option<u32>,
     pub let_ring: bool,
     pub harmonic: bool,
@@ -127,10 +128,7 @@ impl Attributes {
                 },
             ),
             A::TremoloPicking { subdivision_ticks } => self.subdivision = Some(*subdivision_ticks),
-            A::PalmMute => {
-                self.shorten = self.shorten.min(0.50);
-                self.velocity_gain *= 0.73;
-            }
+            A::PalmMute => self.muted = true,
             A::DeadNote => {
                 self.shorten = self.shorten.min(0.12);
                 self.velocity_gain *= 0.44;
@@ -192,10 +190,7 @@ impl Attributes {
                     depth: *depth_percent,
                 },
             ),
-            S::PalmMute if start <= onset => {
-                self.shorten = self.shorten.min(0.50);
-                self.velocity_gain *= 0.73;
-            }
+            S::PalmMute if start <= onset => self.muted = true,
             S::TremoloPicking { subdivision_ticks } if start <= onset => {
                 self.subdivision.get_or_insert(*subdivision_ticks);
             }

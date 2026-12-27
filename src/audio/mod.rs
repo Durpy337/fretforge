@@ -2,6 +2,7 @@
 mod performance;
 pub mod repeats;
 
+pub mod amp;
 mod articulation;
 pub mod bank;
 pub mod device;

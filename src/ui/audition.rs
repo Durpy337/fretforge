@@ -11,7 +11,7 @@ use std::{
 
 use fretforge::{
     audio::{
-        bank::{BankSet, Library, Preset},
+        bank::{BankSet, Library},
         device::{Output, Settings},
         practice::{LoopRange, Options, Trainer, count_parameters},
         sequence::Sequence,
@@ -92,7 +92,7 @@ impl Audition {
         self.mixes = song.map_or_else(Vec::new, |song| {
             song.tracks
                 .iter()
-                .map(|track| track_mix(track, self.settings.default_guitar))
+                .map(|track| track_mix(track, &self.settings))
                 .collect()
         });
         self.routes = song.map_or_else(Vec::new, |song| {
@@ -737,7 +737,7 @@ impl Audition {
     }
 
     pub fn mix_track(&mut self, index: usize, track: &Track) {
-        let mix = track_mix(track, self.settings.default_guitar);
+        let mix = track_mix(track, &self.settings);
         let route = self
             .settings
             .resolve_library(track.instrument.library.as_deref());
@@ -894,7 +894,7 @@ pub(super) fn prepare_sequence(
     let mixes = song
         .tracks
         .iter()
-        .map(|track| track_mix(track, settings.default_guitar))
+        .map(|track| track_mix(track, settings))
         .collect::<Vec<_>>();
     if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
         return Err("Audio setup was canceled.".into());
@@ -908,10 +908,10 @@ pub(super) fn prepare_sequence(
     })
 }
 
-pub(super) fn track_mix(track: &Track, default_guitar: u8) -> TrackMix {
+pub(super) fn track_mix(track: &Track, settings: &Settings) -> TrackMix {
     TrackMix {
         mixer: (&track.mixer).into(),
-        preset: Preset::for_track(track, default_guitar),
+        preset: settings.sound(track),
     }
 }
 

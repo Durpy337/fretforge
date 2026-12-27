@@ -223,18 +223,7 @@ fn recorded_bank_is_valid_through_the_external_loader() -> TestResult {
     let bank = bank::load(Some(Path::new(
         "assets/libraries/fretforge-recorded-gm.sf2",
     )))?;
-    for (bank_number, program) in [
-        (0, 0),
-        (0, 24),
-        (0, 25),
-        (0, 27),
-        (0, 28),
-        (0, 29),
-        (0, 30),
-        (0, 33),
-        (0, 34),
-        (128, 0),
-    ] {
+    for (bank_number, program) in [(0, 0), (0, 24), (0, 25), (0, 33), (0, 34), (128, 0)] {
         assert!(
             bank.get_presets()
                 .iter()
@@ -242,7 +231,16 @@ fn recorded_bank_is_valid_through_the_external_loader() -> TestResult {
             "missing {bank_number}:{program}"
         );
     }
-    assert!(bank.get_presets().len() >= 129);
+    // Programs 27 to 30 play through the amplifier from their own file.
+    assert!(bank.get_presets().len() >= 125);
+    let guitar = bank::parse(bank::RAW_GUITAR)?;
+    let mut takes: Vec<_> = guitar
+        .get_presets()
+        .iter()
+        .map(|p| (p.get_bank_number(), p.get_patch_number()))
+        .collect();
+    takes.sort_unstable();
+    assert_eq!(takes, (0..6).map(|take| (0, take)).collect::<Vec<_>>());
     Ok(())
 }
 
@@ -308,6 +306,90 @@ fn recorded_guitar_programs_render_distinct_original_phrases() -> TestResult {
         }
         samples.push(pcm);
     }
+    Ok(())
+}
+
+/// Four even eighth notes on the low string at 120 beats per minute, muted or open.
+fn eighths(muted: bool, strings: Option<Vec<i16>>) -> Song {
+    use fretforge::music::{Articulation, Tuning};
+    let mut song = preview::comparison(sound(30), None);
+    song.tempos[0].milli_bpm = 120_000;
+    let track = &mut song.tracks[0];
+    let mut event = track.events[0].clone();
+    event.duration_ticks = 240;
+    track.events = (0..4)
+        .map(|i| {
+            let mut event = event.clone();
+            event.offset_ticks = i * 240;
+            if let EventKind::Chord(notes) = &mut event.kind {
+                notes[0].id = uuid::Uuid::from_u128(900 + u128::from(i));
+                notes[0].pitch = Pitch(40);
+                notes[0].velocity = 100;
+                if muted {
+                    notes[0].articulations.push(Articulation::PalmMute);
+                }
+            }
+            event
+        })
+        .collect();
+    track.instrument.tuning = strings
+        .map(|open| Tuning::new(open.into_iter().map(Pitch).collect(), 24).expect("valid tuning"));
+    song
+}
+
+fn level(pcm: &[f32]) -> f32 {
+    20.0 * (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len() as f32)
+        .sqrt()
+        .max(1e-9)
+        .log10()
+}
+
+#[test]
+fn guitar_palm_mutes_last_their_written_length_and_stay_strong() -> TestResult {
+    let banks = recorded()?;
+    let play_song = |song: &Song, program: u8, library: Library| -> Result<Vec<f32>, String> {
+        let mix = [TrackMix {
+            mixer: tracks(song)[0].mixer,
+            preset: sound(program),
+        }];
+        let seq = Arc::new(Sequence::new(song)?);
+        let mut engine = Renderer::with_banks(seq, banks.clone(), 48000, &mix, 0.65)?;
+        engine.command(Command::Route {
+            track: 0,
+            library: Some(library),
+        });
+        play(&mut engine);
+        Ok(render(&mut engine, 48_000))
+    };
+    // Each eighth note is 12,000 samples long.
+    let start = |pcm: &[f32]| level(&pcm[12_000..15_000]);
+    let end = |pcm: &[f32]| level(&pcm[21_000..23_500]);
+    for program in [27, 29, 30] {
+        let open = play_song(&eighths(false, None), program, Library::Recorded)?;
+        let muted = play_song(&eighths(true, None), program, Library::Recorded)?;
+        assert!(start(&muted) > start(&open) - 9.0, "{program} starts weak");
+        assert!(end(&muted) < end(&open) - 1.0, "{program} is not damped");
+        assert!(end(&muted) > -65.0, "{program} stops early");
+    }
+    // Seven strings use the looser mute with distortion only.
+    let seven = || Some(vec![64, 59, 55, 50, 45, 40, 35]);
+    let six = play_song(&eighths(true, None), 30, Library::Recorded)?;
+    let heavy = play_song(&eighths(true, seven()), 30, Library::Recorded)?;
+    assert!(end(&heavy) > end(&six) + 1.0);
+    assert_eq!(
+        play_song(&eighths(true, None), 29, Library::Recorded)?,
+        play_song(&eighths(true, seven()), 29, Library::Recorded)?
+    );
+    // Repeated notes alternate between two recorded takes.
+    let same = six[..11_000]
+        .iter()
+        .zip(&six[12_000..23_000])
+        .filter(|(a, b)| (*a - *b).abs() < 1e-4)
+        .count();
+    assert!(same < 5_500, "{same}");
+    // Other libraries keep the shorter imitation.
+    let compact = play_song(&eighths(true, None), 30, Library::Compact)?;
+    assert!(end(&compact) < start(&compact) - 20.0);
     Ok(())
 }
 
@@ -450,5 +532,61 @@ fn compare_bank_cost() -> TestResult {
         );
         assert!(peak > 0.01);
     }
+    Ok(())
+}
+
+#[test]
+fn automatic_sound_follows_the_song_until_the_user_picks_one() -> TestResult {
+    use fretforge::audio::device::Settings;
+    let mut song = preview::comparison(sound(30), None);
+    let track = &mut song.tracks[0];
+    track.instrument.sound = None;
+    let mut settings = Settings::default();
+    // Written program and the sound Automatic plays in its place.
+    for (written, played) in [
+        (30, 30),
+        (29, 29),
+        (27, 27),
+        (26, 27),
+        (25, 24),
+        (24, 24),
+        (33, 33),
+        (0, 0),
+        (48, 48),
+    ] {
+        track.instrument.preset = Some(sound(written).project_key());
+        assert_eq!(settings.sound(track), sound(played), "program {written}");
+        // Export and notation keep the written instrument.
+        assert_eq!(Preset::for_track(track, 27), sound(written));
+    }
+    // Steel stays available as a choice, for one track or for every acoustic track.
+    track.instrument.preset = Some("gm:0:25".into());
+    settings.default_guitar = 25;
+    assert_eq!(settings.sound(track), sound(25));
+    settings.default_guitar = 27;
+    track.instrument.sound = Some("gm:0:25".into());
+    assert_eq!(settings.sound(track), sound(25));
+    // Another library plays its own version of the written instrument.
+    track.instrument.sound = None;
+    settings.default_library = Some(Library::Compact);
+    assert_eq!(settings.sound(track), sound(25));
+    settings.default_library = None;
+    // A damaged choice falls back to Automatic.
+    track.instrument.sound = Some("gm:0:900".into());
+    assert_eq!(settings.sound(track), sound(24));
+    // The choice survives saving, and older projects without it still open.
+    track.instrument.sound = Some("gm:0:30".into());
+    let saved = serde_json::to_string(&track.instrument)?;
+    assert_eq!(
+        serde_json::from_str::<fretforge::music::Instrument>(&saved)?,
+        track.instrument
+    );
+    track.instrument.sound = None;
+    let saved = serde_json::to_string(&track.instrument)?;
+    assert!(!saved.contains("sound"));
+    assert_eq!(
+        serde_json::from_str::<fretforge::music::Instrument>(&saved)?.sound,
+        None
+    );
     Ok(())
 }

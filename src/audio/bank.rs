@@ -8,6 +8,7 @@ use std::{
 
 use rustysynth::SoundFont;
 
+use super::amp::Tone;
 use crate::music::Track;
 
 const MAX_BYTES: u64 = 448 * 1024 * 1024;
@@ -15,13 +16,19 @@ pub const BUILTIN_NAME: &str = "FretForge Compact GM";
 pub const RECORDED_NAME: &str = "FretForge Recorded GM";
 const BUILTIN: &[u8] = include_bytes!("../../assets/fretforge-compact-gm.sf2");
 pub const RECORDED: &[u8] = include_bytes!("../../assets/libraries/fretforge-recorded-gm.sf2");
+pub const RAW_GUITAR: &[u8] = include_bytes!("../../assets/libraries/fretforge-raw-guitar.sf2");
 pub const COMPACT_BYTES: usize = BUILTIN.len();
 // Immutable embedded banks are shared across project and reference output owners.
 static RECORDED_CACHE: OnceLock<Result<Arc<SoundFont>, String>> = OnceLock::new();
+static GUITAR_CACHE: OnceLock<Result<Arc<SoundFont>, String>> = OnceLock::new();
 static COMPACT_CACHE: OnceLock<Result<Arc<SoundFont>, String>> = OnceLock::new();
 
 fn recorded() -> Result<Arc<SoundFont>, String> {
     RECORDED_CACHE.get_or_init(|| parse(RECORDED)).clone()
+}
+
+fn raw_guitar() -> Result<Arc<SoundFont>, String> {
+    GUITAR_CACHE.get_or_init(|| parse(RAW_GUITAR)).clone()
 }
 
 pub struct LibraryInfo {
@@ -74,6 +81,8 @@ impl Library {
 
 pub struct BankSet {
     banks: [Option<Arc<SoundFont>>; 3],
+    /// Unamplified electric guitar. It belongs to the recorded library.
+    guitar: Option<Arc<SoundFont>>,
     default: Library,
 }
 
@@ -81,6 +90,7 @@ impl BankSet {
     pub fn single(bank: Arc<SoundFont>) -> Self {
         Self {
             banks: [Some(bank), None, None],
+            guitar: None,
             default: Library::Recorded,
         }
     }
@@ -93,6 +103,13 @@ impl BankSet {
                 warning.push_str(&format!("Recorded GM is unavailable: {error} "));
             })
             .ok();
+        let guitar = raw_guitar()
+            .map_err(|error| {
+                warning.push_str(&format!(
+                    "Recorded electric guitar is unavailable: {error} "
+                ));
+            })
+            .ok();
         let custom = path.and_then(|path| {
             load(Some(path))
                 .map_err(|error| {
@@ -103,6 +120,7 @@ impl BankSet {
         Ok((
             Self {
                 banks: [recorded, Some(compact), custom],
+                guitar,
                 default,
             },
             warning,
@@ -113,6 +131,17 @@ impl BankSet {
         self.banks[library as usize].as_ref()
     }
 
+    pub(super) fn guitar(&self) -> Option<&Arc<SoundFont>> {
+        self.guitar.as_ref()
+    }
+
+    /// The amplifier for a sound that the recorded library plays with the raw guitar.
+    pub(super) fn tone(&self, library: Library, preset: Preset) -> Option<Tone> {
+        (library == Library::Recorded && self.guitar.is_some())
+            .then(|| Tone::for_preset(preset))
+            .flatten()
+    }
+
     /// Resolve exact patches before applying the configured fallback order.
     pub fn resolve(&self, preferred: Option<Library>, preset: Preset) -> (Library, Preset) {
         for library in [
@@ -121,6 +150,9 @@ impl BankSet {
             Library::Recorded,
             Library::Compact,
         ] {
+            if self.tone(library, preset).is_some() {
+                return (library, preset);
+            }
             if let Some(bank) = self.bank(library) {
                 if bank.get_presets().iter().any(|p| {
                     p.get_bank_number() == i32::from(preset.bank)
@@ -173,20 +205,57 @@ pub const GUITARS: &[(&str, u8)] = &[
     ("Nylon-string acoustic", 24),
 ];
 
+/// The short list offered for every track. The full General MIDI set stays under Advanced.
+pub const SOUNDS: &[(&str, u8)] = &[
+    ("Clean", 27),
+    ("Overdrive", 29),
+    ("Distortion", 30),
+    ("Nylon acoustic", 24),
+    ("Bass", 33),
+];
+
 impl Preset {
+    fn from_key(key: &str) -> Option<Self> {
+        let (bank, program) = key.strip_prefix("gm:")?.split_once(':')?;
+        let preset = Self {
+            bank: bank.parse().ok()?,
+            program: program.parse().ok()?,
+        };
+        (preset.bank <= 128 && preset.program <= 127).then_some(preset)
+    }
+
+    /// The sound the user picked for this track, if any.
+    pub fn picked(track: &Track) -> Option<Self> {
+        track.instrument.sound.as_deref().and_then(Self::from_key)
+    }
+
+    /// The best bundled sound for a track that is set to Automatic.
+    ///
+    /// The recorded nylon guitar is far more convincing than the steel one, and the amplified
+    /// clean guitar covers jazz guitars.
+    pub fn automatic(track: &Track, default_guitar: u8) -> Self {
+        let written = Self::written(track, default_guitar);
+        match (written.bank, written.program) {
+            (0, 25) if default_guitar != 25 => Self {
+                program: 24,
+                ..written
+            },
+            (0, 26) => Self {
+                program: 27,
+                ..written
+            },
+            _ => written,
+        }
+    }
+
     pub fn for_track(track: &Track, default_guitar: u8) -> Self {
-        if let Some((bank, program)) = track
-            .instrument
-            .preset
-            .as_deref()
-            .and_then(|value| value.strip_prefix("gm:"))
-            .and_then(|value| value.split_once(':'))
-            .and_then(|(bank, program)| {
-                Some((bank.parse::<u8>().ok()?, program.parse::<u8>().ok()?))
-            })
-            .filter(|(bank, program)| *bank <= 128 && *program <= 127)
-        {
-            return Self { bank, program };
+        Self::picked(track).unwrap_or_else(|| Self::written(track, default_guitar))
+    }
+
+    /// What the song itself says about the instrument.
+    fn written(track: &Track, default_guitar: u8) -> Self {
+        if let Some(preset) = track.instrument.preset.as_deref().and_then(Self::from_key) {
+            return preset;
         }
         let label = format!(
             "{} {} {}",

@@ -42,6 +42,7 @@ fn fixture() -> Song {
         id: Uuid::new_v4(),
         name: name.into(),
         instrument: Instrument {
+            sound: None,
             library: None,
             name: name.into(),
             preset: None,

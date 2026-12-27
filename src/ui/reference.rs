@@ -452,7 +452,7 @@ impl FretForge {
         self.reference.route.resize(count, None);
         for (index, track) in project.song.tracks.iter().enumerate() {
             let mix = scoped_mix(
-                audition::track_mix(track, settings.default_guitar),
+                audition::track_mix(track, settings),
                 prefs.selected_only,
                 index == selected,
             );

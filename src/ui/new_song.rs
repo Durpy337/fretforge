@@ -145,6 +145,7 @@ impl InstrumentConfiguration {
         let tuning =
             Tuning::new(pitches, self.frets).map_err(|error| ValidationError(error.to_string()))?;
         Ok(Instrument {
+            sound: None,
             library: None,
             name: self.preset.label().into(),
             preset: Some(self.preset.key().into()),

@@ -8,7 +8,7 @@ use std::{
 use eframe::egui::{self, ComboBox, Ui};
 use fretforge::{
     audio::{
-        bank::{self, GUITARS, Library, LibraryInfo, Preset},
+        bank::{self, GUITARS, Library, LibraryInfo, Preset, SOUNDS},
         device::{self, DeviceChoice, Settings},
         preview,
     },
@@ -19,7 +19,7 @@ use fretforge::{
 use super::{
     FretForge,
     audition::Audition,
-    design::{self, Type, Unit, slider},
+    design::{self, Icon, Type, Unit, slider},
     preferences::Workspace,
 };
 
@@ -38,6 +38,8 @@ pub(super) struct AudioPanel {
     preview_library: Option<Library>,
     preview_armed: bool,
     preview_error: String,
+    /// The program that is playing or about to play.
+    previewing: Option<u8>,
 }
 
 impl AudioPanel {
@@ -86,7 +88,7 @@ impl AudioPanel {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if workspace != Workspace::Settings {
+        if !matches!(workspace, Workspace::Settings | Workspace::Mixer) {
             if self.preview_settings.take().is_some() {
                 self.preview = Audition::default();
                 self.preview_armed = false;
@@ -113,23 +115,40 @@ impl AudioPanel {
         }
     }
 
+    pub(super) fn stop_preview(&mut self) {
+        self.preview_armed = false;
+        self.preview.stop();
+    }
+
+    /// The sound being tried now, if any.
+    fn trying(&self) -> Option<u8> {
+        self.previewing
+            .filter(|_| self.preview_armed || self.preview.state() == State::Playing)
+    }
+
+    /// Starts a sound, or stops it when it is already playing.
+    fn toggle(&mut self, settings: &Settings, program: u8) {
+        if self.trying() == Some(program) {
+            self.stop_preview();
+        } else {
+            self.audition(settings, program, None);
+        }
+    }
+
     pub(super) fn release_preview(&mut self) {
         self.preview = Audition::default();
         self.preview_armed = false;
         self.preview_settings = None;
     }
 
-    fn audition(&mut self, draft: &Settings) {
+    fn audition(&mut self, draft: &Settings, program: u8, library: Option<Library>) {
         let mut settings = draft.clone();
         settings.silent = false;
         let song = preview::comparison(
-            Preset {
-                bank: 0,
-                program: self.preview_program.unwrap_or(27),
-            },
-            self.preview_library
-                .and_then(|library| settings.library_key(library)),
+            Preset { bank: 0, program },
+            library.and_then(|library| settings.library_key(library)),
         );
+        self.previewing = Some(program);
         self.preview_error.clear();
         self.preview.stop();
         if self.preview_settings.as_ref() != Some(&settings) || !self.preview.synthesized() {
@@ -265,13 +284,45 @@ impl FretForge {
                 "Positive offsets move the cursor ahead of estimated audio presentation.",
             );
         });
+        let mut play = None;
+        design::group(ui, "Sounds", |ui| {
+            ui.label("FretForge picks a sound for every track from its song. Try the sounds here, or change one track in the Mixer.");
+            for &(name, program) in SOUNDS {
+                design::field_row(ui, name, |ui| {
+                    play_button(
+                        ui,
+                        name,
+                        panel.trying() == Some(program),
+                        can_audition,
+                        || {
+                            play = Some(program);
+                        },
+                    )
+                });
+            }
+            preview_status(ui, panel);
+        });
+        if let Some(program) = play {
+            self.session.playback.pause(Instant::now());
+            panel.toggle(&draft, program);
+        }
+        egui::CollapsingHeader::new("Advanced sound options")
+            .id_salt("advanced_sounds")
+            .show_unindented(ui, |ui| {
         design::group(ui, "Instrument libraries", |ui| {
-            ui.collapsing("FretForge Recorded GM 1.0", |ui| {
-                ui.label(format!("{:.1} MiB · General MIDI instruments, variations and drum kits · MIT / CC0", bank::RECORDED.len() as f64 / 1048576.0));
-                ui.label("FluidR3 GM with FreePats recorded electric guitars, classical guitar, and electric bass.");
-                crate::ui::design::flat(ui.hyperlink_to("FluidR3 source and license", "https://github.com/pianobooster/fluid-soundfont"));
-                crate::ui::design::flat(ui.hyperlink_to("Full-size FreePats clean guitar", "https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html"));
-                crate::ui::design::flat(ui.hyperlink_to("Full-size FreePats distorted guitar", "https://freepats.zenvoid.org/ElectricGuitar/distorted-electric-guitar.html"));
+            ui.collapsing("FretForge Recorded GM 1.1", |ui| {
+                ui.label(format!(
+                    "{:.1} MiB · General MIDI instruments, variations and drum kits · MIT / CC0",
+                    (bank::RECORDED.len() + bank::RAW_GUITAR.len()) as f64 / 1048576.0
+                ));
+                ui.label("FluidR3 GM with FreePats recordings of a raw electric guitar, classical guitar and electric bass. The electric guitar plays through a built-in amplifier.");
+                for (name, url) in [
+                    ("FluidR3 source and license", "https://github.com/pianobooster/fluid-soundfont"),
+                    ("Full-size FreePats electric guitars", "https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html"),
+                    ("Full-size FreePats distorted guitar", "https://freepats.zenvoid.org/ElectricGuitar/distorted-electric-guitar.html"),
+                ] {
+                    crate::ui::design::flat(ui.hyperlink_to(name, url));
+                }
             });
             ui.collapsing("FretForge Compact GM 1.0", |ui| {
                 ui.label(format!(
@@ -392,19 +443,6 @@ impl FretForge {
                 }
             });
         });
-        let width = ui.available_width();
-        if design::action_sized(ui, "Apply Audio Settings", design::Action::Primary, width)
-            .on_hover_text("Use the audio output and instrument library settings above.")
-            .clicked()
-        {
-            draft.normalize();
-            self.preferences.audio = draft.clone();
-            self.session.playback.reconfigure(
-                draft.clone(),
-                self.session.document.as_ref().map(|doc| &doc.project.song),
-            );
-        }
-        ui.add_space(design::spacing::XS);
         design::group(ui, "Try a sound", |ui| {
             let sounds = || {
                 GUITARS
@@ -465,26 +503,36 @@ impl FretForge {
                     .clicked()
                 {
                     self.session.playback.pause(Instant::now());
-                    panel.audition(&draft);
+                    let library = panel.preview_library;
+                    panel.audition(&draft, program, library);
                 }
                 if design::wide_button(ui, "Stop Audition", width).clicked() {
-                    panel.preview_armed = false;
-                    panel.preview.stop();
+                    panel.stop_preview();
                 }
             });
-            if panel.preview_armed {
-                ui.label("Preparing instrument audition…");
-            } else if panel.preview.state() == State::Playing {
-                ui.label("Audition playing");
-            }
-            if !panel.preview_error.is_empty() {
-                ui.label(&panel.preview_error);
-            }
+            preview_status(ui, panel);
         });
+            });
+        ui.add_space(design::spacing::XS);
+        let width = ui.available_width();
+        if design::action_sized(ui, "Apply Audio Settings", design::Action::Primary, width)
+            .on_hover_text("Use the audio output and instrument library settings above.")
+            .clicked()
+        {
+            draft.normalize();
+            self.preferences.audio = draft.clone();
+            self.session.playback.reconfigure(
+                draft.clone(),
+                self.session.document.as_ref().map(|doc| &doc.project.song),
+            );
+        }
         panel.draft = Some(draft);
     }
 
     pub(super) fn mix_workspace(&mut self, ui: &mut Ui) {
+        let can_audition = self.session.source != super::PlaybackSource::YouTube;
+        let trying = self.audio_panel.trying();
+        let mut play = None;
         design::group(ui, "Master", |ui| {
             if slider(
                 ui,
@@ -508,7 +556,10 @@ impl FretForge {
             for (index, track) in document.project.song.tracks.iter_mut().enumerate() {
                 let before = super::projects::TrackSettings::read(track);
                 ui.push_id(track.id, |ui| {
-                    design::group(ui, "", |ui| track_strip(ui, track, &self.preferences.audio));
+                    design::group(ui, "", |ui| {
+                        let settings = &self.preferences.audio;
+                        track_strip(ui, track, settings, trying, can_audition, &mut play);
+                    });
                 });
                 if document
                     .changes
@@ -520,12 +571,125 @@ impl FretForge {
         } else {
             ui.label("Open a project to mix its tracks.");
         }
+        if let Some(program) = play {
+            self.session.playback.pause(Instant::now());
+            self.audio_panel.toggle(&self.preferences.audio, program);
+        }
+        if !self.audio_panel.preview_error.is_empty() {
+            ui.label(&self.audio_panel.preview_error);
+        }
         design::group(ui, "", |ui| diagnostics(ui, &self.session.playback));
     }
 }
 
-/// One track's name, mute and solo, levels and instrument.
-fn track_strip(ui: &mut Ui, track: &mut Track, settings: &Settings) {
+fn preview_status(ui: &mut Ui, panel: &AudioPanel) {
+    if panel.preview_armed {
+        ui.label("Preparing the sound…");
+    }
+    if !panel.preview_error.is_empty() {
+        ui.label(&panel.preview_error);
+    }
+}
+
+/// Plays a short phrase with one sound, or stops it.
+fn play_button(
+    ui: &mut Ui,
+    name: &str,
+    playing: bool,
+    enabled: bool,
+    mut pressed: impl FnMut(),
+) -> egui::Response {
+    let (icon, label) = if playing {
+        (Icon::Stop, format!("Stop {name}"))
+    } else {
+        (Icon::Play, format!("Play {name}"))
+    };
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            design::icon_button(ui, icon, &label, &label, 32.0, None)
+        })
+        .inner
+        .on_disabled_hover_text("Choose Synthesized playback or Silent practice to try sounds.");
+    if response.clicked() {
+        pressed();
+    }
+    response
+}
+
+/// A plain name for a sound, or None for the less common General MIDI instruments.
+fn sound_name(preset: Preset) -> Option<&'static str> {
+    if preset.bank == 128 {
+        return Some("Drums");
+    }
+    SOUNDS
+        .iter()
+        .chain(GUITARS)
+        .chain(&[("Picked bass", 34), ("Acoustic grand piano", 0)])
+        .find(|(_, program)| *program == preset.program)
+        .map(|(name, _)| *name)
+}
+
+/// Automatic, or one of a few sounds. Each has a play button.
+fn sound_row(
+    ui: &mut Ui,
+    track: &mut Track,
+    settings: &Settings,
+    trying: Option<u8>,
+    can_audition: bool,
+    play: &mut Option<u8>,
+) {
+    let current = settings.sound(track);
+    let name = sound_name(current).unwrap_or("Song instrument");
+    let picked = Preset::picked(track);
+    let selected = if picked.is_some() {
+        name.to_owned()
+    } else {
+        format!("Automatic · {name}")
+    };
+    design::field_row(ui, "Sound", |ui| {
+        ComboBox::from_id_salt("Track sound")
+            .selected_text(selected)
+            .width(ui.available_width().min(240.0))
+            .truncate()
+            .height(400.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                if design::flat(ui.selectable_label(picked.is_none(), "Automatic")).clicked() {
+                    track.instrument.sound = None;
+                    ui.close();
+                }
+                for &(name, program) in SOUNDS {
+                    let preset = Preset { bank: 0, program };
+                    let size = egui::vec2(ui.available_width(), design::spacing::COMPACT_CONTROL);
+                    let row = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.allocate_ui_with_layout(size, row, |ui| {
+                        play_button(ui, name, trying == Some(program), can_audition, || {
+                            *play = Some(program);
+                        });
+                        let choice = egui::Layout::top_down_justified(egui::Align::Min);
+                        ui.with_layout(choice, |ui| {
+                            let label = ui.selectable_label(picked == Some(preset), name);
+                            if design::flat(label).clicked() {
+                                track.instrument.sound = Some(preset.project_key());
+                                ui.close();
+                            }
+                        });
+                    });
+                }
+            })
+            .response
+    });
+}
+
+/// One track's name, mute and solo, levels and sound.
+fn track_strip(
+    ui: &mut Ui,
+    track: &mut Track,
+    settings: &Settings,
+    trying: Option<u8>,
+    can_audition: bool,
+    play: &mut Option<u8>,
+) {
     ui.horizontal(|ui| {
         let size = egui::vec2(32.0, design::spacing::COMPACT_CONTROL);
         let names = (ui.available_width() - 2.0 * (size.x + design::spacing::DEFAULT)).max(40.0);
@@ -563,8 +727,6 @@ fn track_strip(ui: &mut Ui, track: &mut Track, settings: &Settings) {
     if ui.available_width() < 520.0 {
         levels(ui, track, false);
         levels(ui, track, true);
-        preset_row(ui, track, settings.default_guitar);
-        library_row(ui, track, settings);
     } else {
         let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, design::spacing::XL);
         ui.columns(2, |columns| {
@@ -573,14 +735,20 @@ fn track_strip(ui: &mut Ui, track: &mut Track, settings: &Settings) {
             }
             levels(&mut columns[0], track, false);
             levels(&mut columns[1], track, true);
-            preset_row(&mut columns[0], track, settings.default_guitar);
-            library_row(&mut columns[1], track, settings);
         });
+        ui.spacing_mut().item_spacing.x = gap;
     }
+    sound_row(ui, track, settings, trying, can_audition, play);
+    egui::CollapsingHeader::new("Advanced")
+        .id_salt("track_sound")
+        .show(ui, |ui| {
+            preset_row(ui, track, settings);
+            library_row(ui, track, settings);
+        });
 }
 
-fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) {
-    let mut preset = Preset::for_track(track, guitar);
+fn preset_row(ui: &mut Ui, track: &mut Track, settings: &Settings) {
+    let mut preset = settings.sound(track);
     let previous = preset;
     let name = if preset.bank == 128 {
         "Drum kit"
@@ -613,7 +781,7 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) {
             .width(width)
             .truncate()
             .show_ui(ui, |ui| {
-                if ui.button("Use track default").clicked() {
+                if ui.button("Automatic").clicked() {
                     automatic = true;
                     ui.close();
                 }
@@ -639,16 +807,10 @@ fn preset_row(ui: &mut Ui, track: &mut Track, guitar: u8) {
 }
 
 fn apply_preset_choice(track: &mut Track, preset: Preset, automatic: bool, explicit: bool) {
-    if automatic
-        && track
-            .instrument
-            .preset
-            .as_deref()
-            .is_some_and(|key| key.starts_with("gm:"))
-    {
-        track.instrument.preset = None;
+    if automatic {
+        track.instrument.sound = None;
     } else if explicit && !automatic {
-        track.instrument.preset = Some(preset.project_key());
+        track.instrument.sound = Some(preset.project_key());
     }
 }
 

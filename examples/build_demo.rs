@@ -276,6 +276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             id: Uuid::from_u128(3 + part),
             name: name.into(),
             instrument: Instrument {
+                sound: None,
                 library: None,
                 name: preset.label().into(),
                 preset: Some(format!("gm:0:{}", [27, 25, 33][part as usize])),

@@ -173,6 +173,7 @@ fn preset_track(preset: InstrumentPreset) -> Track {
         tuplets: Vec::new(),
         performance: None,
         instrument: Instrument {
+            sound: None,
             library: None,
             name: preset.label().into(),
             preset: Some(preset.key().into()),

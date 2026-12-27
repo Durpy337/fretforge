@@ -297,6 +297,7 @@ pub(super) fn track(
             id: Uuid::new_v4(),
             name,
             instrument: Instrument {
+                sound: None,
                 name: instrument_name,
                 library: None,
                 tuning,

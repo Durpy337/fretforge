@@ -21,6 +21,7 @@ fn polyphonic(count: usize) -> Song {
         name: "Test guitar".into(),
         mixer: Mixer::default(),
         instrument: Instrument {
+            sound: None,
             library: None,
             name: "Test guitar".into(),
             preset: None,

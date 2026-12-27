@@ -2,6 +2,16 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.3-E — Guitar sound
+
+- Clean, overdriven and distorted electric guitars now use a raw guitar recording played through a built-in amplifier and speaker.
+- Palm mutes on those guitars last their full written length and stay strong. Distorted guitars with seven or more strings use a heavier mute.
+- Repeated notes alternate between two recordings.
+- Tracks choose their sound automatically from the song. Acoustic tracks use the nylon-string recording and jazz guitar tracks use the clean electric.
+- **Sound** in the Mixer offers Automatic, Clean, Overdrive, Distortion, Nylon acoustic and Bass, each with a play button. Settings has the same play buttons under Sounds.
+- The General MIDI instrument, library and SoundFont controls are kept and now fold under Advanced. Steel-string acoustic is available there.
+- An instrument chosen in an earlier version is treated as the song's own instrument.
+
 ### Milestone 008-D.3-D — Color themes, Edge Sweep and startup logo
 
 - Settings has five color themes (Violet, Ocean, Emerald, Sunset and Rose), a custom primary color, and gradient strength (Off, Soft or Bold). Each works in dark and light. Shades adjust so text stays readable, and playback, recording and warning colors never change.

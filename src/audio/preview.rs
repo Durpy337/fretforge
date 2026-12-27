@@ -129,6 +129,7 @@ pub fn comparison(preset: Preset, library: Option<String>) -> Song {
         id: Uuid::from_u128(3),
         name: "Instrument audition".into(),
         instrument: Instrument {
+            sound: Some(preset.project_key()),
             library,
             name: "Instrument comparison".into(),
             preset: Some(preset.project_key()),

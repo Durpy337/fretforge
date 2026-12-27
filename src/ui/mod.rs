@@ -218,6 +218,9 @@ impl eframe::App for FretForge {
             self.preferences.reduced_motion,
         );
         self.audio_panel.pick_soundfont(frame);
+        if self.session.playback.state() == State::Playing {
+            self.audio_panel.stop_preview();
+        }
         self.audio_panel.update(context, self.preferences.workspace);
         self.header_menu(context);
         if !self.session.video.focus_recording_drawn() {

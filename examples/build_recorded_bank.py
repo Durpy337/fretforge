@@ -116,59 +116,7 @@ class Bank:
         old.update({b"phdr": phdr, b"pbag": pbag, b"pgen": pgen + [(0, 0)],
                     b"pmod": pmod + [(0, 0, 0, 0, 0)]})
 
-    def distortion(self, source):
-        headers = source.tables[b"shdr"][:-1]
-        variants = {
-            (row[6], b"_soft_" in row[0]): row
-            for row in reversed(headers) if b"_01_L" in row[0]
-        }
-        for program, label in [(29, "FSBS Overdrive"), (30, "FSBS Distortion")]:
-            roots = sorted(root for root, soft in variants if soft == (program == 29))
-            t = self.tables
-            t[b"phdr"].append((name(label), program, 0, len(t[b"pbag"]), 0, 0, 0))
-            t[b"pbag"].append((len(t[b"pgen"]), len(t[b"pmod"])))
-            t[b"pgen"].append((41, len(t[b"inst"])))
-            t[b"inst"].append((name(label), len(t[b"ibag"])))
-            for i, root in enumerate(roots):
-                low = (roots[i-1] + root) // 2 + 1 if i else 28
-                high = (roots[i+1] + root) // 2 if i + 1 < len(roots) else 96
-                _, start, end, _, _, rate, _, correction, _, _ = variants[root, program == 29]
-                data = source.read_sample(start, min(end, start + rate * 7), 2)
-                # Taper the end of long clips cut from the original recordings.
-                if end - start > rate * 7:
-                    fade = min(len(data), rate // 16)
-                    for j in range(fade):
-                        data[len(data)-fade+j] = int(data[len(data)-fade+j] * (fade-1-j) / fade)
-                offset = len(self.wave) // 2
-                self.wave.extend(data.tobytes())
-                self.wave.extend(bytes(92))
-                t[b"ibag"].append((len(t[b"igen"]), len(t[b"imod"])))
-                t[b"igen"].extend([(43, low | high << 8), (33, -11500 & 65535), (38, -2500 & 65535),
-                                   (48, 25 if program == 29 else 10), (53, len(t[b"shdr"]))])
-                t[b"shdr"].append((name(f"FSBS {program} {root}"), offset, offset+len(data),
-                    offset+8, offset+len(data)-8, rate//2, root, correction, 0, 1))
-
-    def muted_clean(self, clean_program=27):
-        t = self.tables
-        header = next(row for row in t[b"phdr"] if row[1:3] == (clean_program, 0))
-        first_gen = t[b"pbag"][header[3]][0]
-        instrument = next(value for op, value in t[b"pgen"][first_gen:] if op == 41)
-        _, bag = t[b"inst"][instrument]
-        end_bag = t[b"inst"][instrument+1][1] if instrument+1 < len(t[b"inst"]) else len(t[b"ibag"])
-        t[b"phdr"].append((name("FSBS Muted Clean"), 28, 0, len(t[b"pbag"]), 0, 0, 0))
-        t[b"pbag"].append((len(t[b"pgen"]), len(t[b"pmod"])))
-        t[b"pgen"].append((41, len(t[b"inst"])))
-        t[b"inst"].append((name("FSBS Muted Clean"), len(t[b"ibag"])))
-        for index in range(bag, end_bag):
-            start = t[b"ibag"][index][0]
-            end = t[b"ibag"][index+1][0]
-            source = [(op, value) for op, value in t[b"igen"][start:end] if op not in (8, 36, 37, 38)]
-            if source and source[-1][0] == 53:
-                source[-1:-1] = [(8, 8700), (36, -1200 & 65535), (37, 720), (38, -3400 & 65535)]
-            t[b"ibag"].append((len(t[b"igen"]), len(t[b"imod"])))
-            t[b"igen"].extend(source)
-
-    def write(self, output):
+    def write(self, output, title, notice):
         t = self.tables
         t[b"phdr"].append((name("EOP"), 0, 0, len(t[b"pbag"]), 0, 0, 0))
         t[b"inst"].append((name("EOI"), len(t[b"ibag"])))
@@ -183,8 +131,8 @@ class Bank:
             data = text(s)
             return data + bytes(len(data) % 2)
         info = listing(b"INFO", [chunk(b"ifil", pack("HH",2,1)), chunk(b"isng", even("EMU8000")),
-            chunk(b"INAM", even("FretForge Recorded GM 1.0")),
-            chunk(b"ICOP", even("FluidR3 MIT and FreePats CC0; see accompanying notices"))])
+            chunk(b"INAM", even(title)),
+            chunk(b"ICOP", even(notice))])
         pdta = listing(b"pdta", [chunk(tag, b"".join(pack(FORMATS[tag], *row) for row in t[tag])) for tag in ORDER])
         with output.open("wb") as file:
             file.write(b"RIFF" + pack("I", 4 + len(info) + 20 + len(self.wave) + len(pdta)) + b"sfbk")
@@ -194,6 +142,7 @@ class Bank:
             file.write(pdta)
 
 
+# Programs 27 to 30 come from build_guitar_bank.py and are played through the built-in amplifier.
 OVERRIDES = {24, 27, 28, 29, 30, 33, 34}
 
 
@@ -214,12 +163,10 @@ def main():
         out.append(bank, 3)
     use(args.sources / "FluidR3_GM.sf2", fluid)
     for folder, program, factor, floor in [
-        ("clean", 27, 1, (35,28)), ("bass", 33, 1, None), ("picked",34,1,None), ("nylon",24,2,None),
+        ("bass", 33, 1, None), ("picked",34,1,None), ("nylon",24,2,None),
     ]:
         use(next((args.sources / folder).rglob("*.sf2")), lambda bank: out.append(bank, factor, program, floor))
-    use(next((args.sources / "dist").rglob("*.sf2")), out.distortion)
-    out.muted_clean()
-    out.write(args.output)
+    out.write(args.output, "FretForge Recorded GM 1.1", "FluidR3 MIT and FreePats CC0; see accompanying notices")
 
 
 if __name__ == "__main__":

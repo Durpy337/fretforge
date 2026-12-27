@@ -1,7 +1,7 @@
 //! Practice workflow for previewing a confirmed recording alignment.
 use std::time::Instant;
 
-use eframe::egui::{self, Button, Ui};
+use eframe::egui::{Button, Ui};
 use fretforge::{
     music::Tick,
     recording::{
@@ -14,6 +14,7 @@ use fretforge::{
 };
 
 use super::{FretForge, editor::time_label};
+use crate::ui::design::{self, Action, Mark};
 
 type Capture = (Milliseconds, u64);
 
@@ -116,20 +117,30 @@ impl Panel {
         true
     }
 
+    /// The chosen beat, once any repeat has been resolved.
+    fn picked(&self, score: &SyncScore<'_>, timeline: &Timeline) -> Option<SyncPosition> {
+        let tick = self.selected?;
+        let pos = timeline.position(tick as f64)?;
+        let occurrence = match score.occurrences(pos.measure as u32).len() {
+            0 => return None,
+            1 => 0,
+            _ => self.occurrence?,
+        };
+        Some(SyncPosition {
+            measure: pos.measure as u32,
+            offset_ticks: (tick - timeline.starts()[pos.measure]) as u32,
+            occurrence,
+        })
+    }
+
     fn select_position(
         &mut self,
         ui: &mut Ui,
         score: &SyncScore<'_>,
         timeline: &Timeline,
     ) -> Option<SyncPosition> {
-        let tick = self.selected?;
-        let pos = timeline.position(tick as f64)?;
+        let pos = timeline.position(self.selected? as f64)?;
         let count = score.occurrences(pos.measure as u32).len();
-        ui.label(format!(
-            "Selected · Measure {} · Beat {}",
-            pos.measure + 1,
-            pos.beat + 1
-        ));
         if count == 0 {
             ui.small(
                 "This measure is skipped in the expanded playback order. Select another position.",
@@ -138,114 +149,143 @@ impl Panel {
         }
         if count > 1 {
             let before = self.occurrence;
-            ui.horizontal_wrapped(|ui| {
-                let label = ui.label("Playback occurrence");
-                if count <= 4 {
-                    for pass in 0..count as u32 {
-                        ui.radio_value(
-                            &mut self.occurrence,
-                            Some(pass),
-                            format!("Pass {}", pass + 1),
-                        );
-                    }
-                } else {
-                    let mut number = self.occurrence.map_or(0, |pass| pass + 1);
-                    ui.add(
-                        egui::DragValue::new(&mut number)
-                            .range(0..=count as u32)
-                            .custom_formatter(|value, _| {
-                                if value == 0.0 {
-                                    "Choose".into()
-                                } else {
-                                    format!("{value:.0}")
-                                }
-                            }),
-                    )
-                    .labelled_by(label.id);
-                    ui.label(format!("of {count}"));
-                    self.occurrence = number.checked_sub(1);
-                }
-            });
+            if count <= 4 {
+                ui.label("Playback occurrence");
+                let names: Vec<_> = (1..=count).map(|pass| format!("Pass {pass}")).collect();
+                let options: Vec<_> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(pass, name)| (Some(pass as u32), name.as_str()))
+                    .collect();
+                design::choices(ui, &mut self.occurrence, &options);
+            } else {
+                let mut number = self.occurrence.map_or(0, |pass| pass + 1);
+                super::editor::occurrence_entry(ui, "Playback occurrence", &mut number, count);
+                self.occurrence = number.checked_sub(1);
+            }
             if before != self.occurrence {
                 self.preview = None;
                 self.message = None;
             }
         }
-        Some(SyncPosition {
-            measure: pos.measure as u32,
-            offset_ticks: (tick - timeline.starts()[pos.measure]) as u32,
-            occurrence: if count == 1 { 0 } else { self.occurrence? },
-        })
+        self.picked(score, timeline)
     }
 
     fn show(&mut self, ui: &mut Ui, recording: &mut Recording, context: &Timing<'_>) -> bool {
-        ui.small("Pause at a beat you recognize. Select the matching position on the tab, then preview the alignment. Selecting on the tab will not seek.");
-        if let Some((time, _)) = context.capture {
-            ui.label(format!("Confirmed video time {}", time_label(time)));
-        } else {
-            ui.small("Pause and wait for a confirmed video time.");
-        }
-        if !self.active {
-            let mut changed = false;
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Select on tablature").clicked() {
-                    self.start();
+        let time = context.capture.map(|(time, _)| time_label(time));
+        let mark = |done, number| if done { Mark::Done } else { Mark::Step(number) };
+        design::section(
+            ui,
+            mark(time.is_some(), 1),
+            "Pause at a beat you recognize",
+            time.as_deref().unwrap_or_default(),
+            |ui| {
+                if time.is_none() {
+                    ui.small("Waiting for a paused video time.");
                 }
-                if let Some(undo) = &self.undo {
-                    let can_undo = undo.can_undo(recording);
-                    if ui
-                        .add_enabled(can_undo, Button::new("Undo Last Correction"))
-                        .on_disabled_hover_text(
-                            "The recording's alignment has been edited since this correction.",
-                        )
-                        .clicked()
-                        && undo.undo(recording)
-                    {
-                        self.undo = None;
-                        changed = true;
+            },
+        );
+        let place = self
+            .selected
+            .filter(|_| self.active)
+            .and_then(|tick| context.timeline.position(tick as f64))
+            .map(|pos| format!("Measure {} · Beat {}", pos.measure + 1, pos.beat + 1));
+        let picked = self.active && self.picked(&context.score, context.timeline).is_some();
+        let selected = design::section(
+            ui,
+            mark(picked, 2),
+            "Select that beat on the tab",
+            place.as_deref().unwrap_or_default(),
+            |ui| {
+                if self.active {
+                    if self.selected.is_none() {
+                        ui.small("Click the matching beat. The video will not move.");
                     }
+                    self.select_position(ui, &context.score, context.timeline)
+                } else {
+                    if design::button_row(ui, &["Select on tablature"]).is_some() {
+                        self.start();
+                    }
+                    None
                 }
-            });
-            return changed;
+            },
+        );
+        let mut changed = design::section(ui, Mark::Step(3), "Check and apply", "", |ui| {
+            self.check(ui, recording, context, selected)
+        });
+        if let Some(undo) = &self.undo {
+            let can_undo = undo.can_undo(recording);
+            let width = ui.available_width();
+            if ui
+                .add_enabled_ui(can_undo, |ui| {
+                    design::wide_button(ui, "Undo Last Correction", width)
+                })
+                .inner
+                .on_disabled_hover_text(
+                    "The recording's alignment has been edited since this correction.",
+                )
+                .clicked()
+                && undo.undo(recording)
+            {
+                self.undo = None;
+                self.preview = None;
+                changed = true;
+            }
         }
-        self.edit(ui, recording, context)
+        changed
     }
 
-    fn edit(&mut self, ui: &mut Ui, recording: &mut Recording, context: &Timing<'_>) -> bool {
-        ui.scope(|ui| {
-            let selected = self.select_position(ui, &context.score, context.timeline);
-            let mut changed = false;
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        selected.is_some() && context.capture.is_some(),
-                        Button::new("Preview alignment"),
-                    )
-                    .on_disabled_hover_text(
-                        "Wait for a confirmed paused video time and select a score position.",
-                    )
-                    .clicked()
-                    && let Some((position, capture)) = selected.zip(context.capture)
-                {
-                    self.preview_alignment(recording, context, position, capture);
-                }
-                if ui.button("Cancel").clicked() {
-                    self.cancel();
-                }
-            });
-            if self
-                .preview
-                .as_mut()
-                .is_some_and(|preview| preview.show(ui, context))
+    fn check(
+        &mut self,
+        ui: &mut Ui,
+        recording: &mut Recording,
+        context: &Timing<'_>,
+        selected: Option<SyncPosition>,
+    ) -> bool {
+        let ready = selected.zip(context.capture);
+        let width = ui.available_width();
+        if ui
+            .add_enabled_ui(ready.is_some(), |ui| {
+                design::wide_button(ui, "Preview alignment", width)
+            })
+            .inner
+            .on_disabled_hover_text(
+                "Wait for a confirmed paused video time and select a score position.",
+            )
+            .clicked()
+            && let Some((position, capture)) = ready
+        {
+            self.preview_alignment(recording, context, position, capture);
+        }
+        let valid = self
+            .preview
+            .as_mut()
+            .is_some_and(|preview| preview.show(ui, context));
+        let mut changed = false;
+        let half = design::share(ui, 2);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled_ui(self.active, |ui| design::wide_button(ui, "Cancel", half))
+                .inner
+                .clicked()
+            {
+                self.cancel();
+            }
+            if ui
+                .add_enabled_ui(valid, |ui| {
+                    design::action_sized(ui, "Apply correction", Action::Primary, half)
+                })
+                .inner
+                .on_disabled_hover_text("Preview the alignment first.")
+                .clicked()
             {
                 changed = self.apply_preview(recording, context);
             }
-            if let Some(message) = &self.message {
-                ui.colored_label(ui.visuals().error_fg_color, message);
-            }
-            changed
-        })
-        .inner
+        });
+        if let Some(message) = &self.message {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+        changed
     }
 }
 
@@ -262,59 +302,60 @@ impl Preview {
         Some(self.capture) == context.capture && self.generation == context.generation
     }
 
+    /// Describes the change. Returns whether it can be applied as shown.
     fn show(&mut self, ui: &mut Ui, context: &Timing<'_>) -> bool {
         let valid = self.current(context);
         let correction = &self.correction;
-        ui.separator();
-        ui.strong("Alignment preview");
-        if let Some(point) = correction.mapped {
+        let mapped = correction.mapped.and_then(|point| {
             let occurrence = &context.score.order().occurrences()[point.occurrence_index];
             let end = (occurrence.written_start + occurrence.length) as f64;
-            if let Some(pos) = context
+            let pos = context
                 .timeline
-                .position(point.written_tick.min(end.next_down()))
-            {
-                let pass = context
-                    .score
-                    .occurrences(pos.measure as u32)
-                    .partition_point(|&index| index < point.occurrence_index)
-                    + 1;
-                ui.label(format!(
-                    "Currently mapped · Measure {} · Beat {} · Occurrence {pass}",
-                    pos.measure + 1,
-                    pos.beat + 1
-                ));
+                .position(point.written_tick.min(end.next_down()))?;
+            let passes = context.score.occurrences(pos.measure as u32);
+            let pass = passes.partition_point(|&index| index < point.occurrence_index) + 1;
+            Some(format!(
+                "M{} · Beat {} · Pass {pass}",
+                pos.measure + 1,
+                pos.beat + 1
+            ))
+        });
+        match mapped {
+            Some(place) => design::fact(ui, "Currently mapped", &place),
+            None => {
+                ui.small("The current map has no score position at this video time.");
             }
-        } else {
-            ui.label("The current map has no score position at this video time.");
         }
         if let Some(shift) = correction.shift_ms {
-            ui.label(format!(
-                "Selected position moves {:+.3} s on the video timeline",
-                shift / 1000.0
-            ));
+            design::fact(ui, "Position moves", &format!("{:+.3} s", shift / 1000.0));
         } else {
-            ui.label("This selection is outside current synchronization coverage or the current map is unavailable.");
+            ui.small("This selection is outside current synchronization coverage or the current map is unavailable.");
         }
         let result = correction.result();
         let settings = result.sync_settings();
-        let summary = match settings.mode {
+        let (summary, note) = match settings.mode {
             SyncMode::Quick => match settings.quick.transform(&context.score, context.timeline) {
-                Some((_, scale)) if settings.quick.drift.is_some() => format!(
-                    "Quick Sync · two points · {:+.3}% timing scale adjustment",
-                    (scale - 1.0) * 100.0
+                Some((_, scale)) if settings.quick.drift.is_some() => (
+                    format!("Quick Sync · two points · {:+.3}%", (scale - 1.0) * 100.0),
+                    "The percentage is the timing scale adjustment.",
                 ),
-                _ => format!(
-                    "Quick Sync · offset {:+.3} s",
-                    settings.quick.offset_ms as f64 / 1000.0
+                _ => (
+                    format!(
+                        "Quick Sync · offset {:+.3} s",
+                        settings.quick.offset_ms as f64 / 1000.0
+                    ),
+                    "",
                 ),
             },
-            SyncMode::Advanced => format!(
-                "Advanced Sync · {} points · coverage between the first and last points",
-                result.sync_markers.len()
+            SyncMode::Advanced => (
+                format!("Advanced Sync · {} points", result.sync_markers.len()),
+                "Covers the music between the first and last points.",
             ),
         };
-        ui.label(summary);
+        design::fact(ui, "Result", &summary);
+        if !note.is_empty() {
+            ui.small(note);
+        }
         if let Some(previous) = correction.replaced {
             ui.small(format!(
                 "Updates the point previously at {}. Other confirmed points keep their times.",
@@ -325,9 +366,11 @@ impl Preview {
         }
         if correction.replaces_unlocated_offset {
             ui.small("The earlier Quick Sync offset has no saved score position to keep as an additional point.");
-            ui.checkbox(
+            design::switch_row(
+                ui,
                 &mut self.replace_unlocated,
                 "Replace the earlier Quick Sync offset",
+                "Required before this correction can be applied.",
             );
         }
         if !valid {
@@ -335,18 +378,7 @@ impl Preview {
                 "The video time or score timing changed. Pause and preview the alignment again.",
             );
         }
-        ui.add_enabled_ui(
-            valid && (!correction.replaces_unlocated_offset || self.replace_unlocated),
-            |ui| {
-                crate::ui::design::action(
-                    ui,
-                    "Apply correction",
-                    crate::ui::design::Action::Primary,
-                )
-            },
-        )
-        .inner
-        .clicked()
+        valid && (!self.correction.replaces_unlocated_offset || self.replace_unlocated)
     }
 }
 
@@ -389,6 +421,7 @@ impl FretForge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui;
     use fretforge::{audio::repeats::PlaybackMap, music::Song, project::Project};
 
     #[test]
@@ -413,6 +446,7 @@ mod tests {
         panel.start();
         panel.pick(0);
         let ctx = egui::Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
         let selection = |panel: &mut Panel| {
             let mut position = None;
             let _ = ctx.run(egui::RawInput::default(), |ctx| {

@@ -1,8 +1,8 @@
 //! Styled widgets composed from egui controls and accessible pointer responses.
 
 use eframe::egui::{
-    Align2, Button, Color32, ComboBox, DragValue, Frame, Rect, Response, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, WidgetInfo, WidgetText, WidgetType, vec2,
+    Align2, Button, Color32, ComboBox, DragValue, Frame, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, TextEdit, Ui, WidgetInfo, WidgetText, WidgetType, vec2,
 };
 
 use super::{Icon, Palette, Type, spacing, tooltips};
@@ -66,17 +66,36 @@ pub(crate) fn action_sized(
                 }
             }
         }
-        if enabled && matches!(kind, Action::Primary) {
-            visuals.widgets.hovered.weak_bg_fill =
-                palette.primary.lerp_to_gamma(palette.text, 0.11);
-            visuals.widgets.active.weak_bg_fill = palette.primary.lerp_to_gamma(palette.text, 0.17);
+        let mut button = Button::new(label).min_size(vec2(0.0, spacing::CONTROL));
+        // The gradient takes the place of the fill, below the label egui draws.
+        let gradient = enabled && matches!(kind, Action::Primary);
+        let below = ui.painter().add(Shape::Noop);
+        if gradient {
+            button = button.fill(Color32::TRANSPARENT);
         }
-        let button = Button::new(label).min_size(vec2(0.0, spacing::CONTROL));
-        if width > 0.0 {
+        let response = if width > 0.0 {
             ui.add_sized([width, spacing::CONTROL], button)
         } else {
             ui.add(button)
+        };
+        if gradient {
+            let lift = if response.is_pointer_button_down_on() {
+                0.17
+            } else if response.hovered() {
+                0.11
+            } else {
+                0.0
+            };
+            let shade = |color: Color32| color.lerp_to_gamma(palette.text, lift);
+            let fill = super::gradient(
+                response.rect.shrink(0.5),
+                f32::from(spacing::CONTROL_RADIUS),
+                shade(palette.primary),
+                shade(palette.primary_end),
+            );
+            ui.painter().set(below, fill);
         }
+        response
     })
     .inner
 }
@@ -202,6 +221,7 @@ pub(crate) fn switch_row(ui: &mut Ui, checked: &mut bool, label: &str, help: &st
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::Checkbox, response.enabled(), *checked, label)
     });
+    super::no_sweep(&response);
     if ui.is_rect_visible(rect) {
         let ink = if response.enabled() {
             p.text
@@ -350,6 +370,72 @@ pub(crate) fn tile(
     response
 }
 
+/// A color theme, shown as its gradient with its name below.
+pub(crate) fn swatch(
+    ui: &mut Ui,
+    selected: bool,
+    name: &str,
+    colors: [Color32; 2],
+    width: f32,
+) -> Response {
+    let p = Palette::of(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 60.0), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::RadioButton, response.enabled(), selected, name)
+    });
+    if ui.is_rect_visible(rect) {
+        let edge = if selected {
+            Stroke::new(spacing::FOCUS, p.accent)
+        } else {
+            Stroke::new(spacing::BORDER, p.border)
+        };
+        let paint = ui.painter();
+        paint.rect(
+            rect,
+            spacing::CONTROL_RADIUS,
+            p.raised,
+            edge,
+            StrokeKind::Inside,
+        );
+        let mut sample = rect.shrink(5.0);
+        sample.set_height(30.0);
+        paint.add(super::gradient(sample, 4.0, colors[0], colors[1]));
+        paint.text(
+            rect.center_bottom() - vec2(0.0, 12.0),
+            Align2::CENTER_CENTER,
+            name,
+            Type::Secondary.font(),
+            p.text,
+        );
+        if response.has_focus() {
+            focus(ui, rect);
+        }
+    }
+    response
+}
+
+/// Shows a color and opens a picker. Returns the new color while it changes.
+pub(crate) fn color_button(
+    ui: &mut Ui,
+    label: &str,
+    mut color: Color32,
+) -> (Response, Option<Color32>) {
+    let response = ui.add_sized([64.0, spacing::CONTROL], Button::new("").fill(color));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::ColorButton, ui.is_enabled(), label));
+    let picked = eframe::egui::Popup::menu(&response)
+        .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().slider_width = 200.0;
+            eframe::egui::color_picker::color_picker_color32(
+                ui,
+                &mut color,
+                eframe::egui::color_picker::Alpha::Opaque,
+            )
+        })
+        .is_some_and(|popup| popup.inner);
+    (response, picked.then_some(color))
+}
+
 /// Keeps settings pages narrow enough to read a label and its control together.
 pub(crate) fn page(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     // The page's scroll area keeps the full width, so its bar stays at the window edge.
@@ -385,8 +471,8 @@ pub(crate) fn outlined(ui: &mut Ui) {
 /// A titled group inside a popover.
 pub(crate) fn group<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -> R) -> R {
     let p = Palette::of(ui);
-    let inner = Frame::new()
-        .fill(p.card)
+    let below = ui.painter().add(Shape::Noop);
+    let framed = Frame::new()
         .stroke(Stroke::new(spacing::BORDER, p.subtle_divider))
         .corner_radius(spacing::CONTROL_RADIUS)
         .inner_margin(spacing::MEDIUM)
@@ -397,10 +483,104 @@ pub(crate) fn group<R>(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui) -
             }
             outlined(ui);
             content(ui)
-        })
-        .inner;
+        });
+    let rect = framed.response.rect.shrink(0.5);
+    let radius = f32::from(spacing::CONTROL_RADIUS);
+    ui.painter()
+        .set(below, super::gradient(rect, radius, p.card_glow, p.card));
     ui.add_space(spacing::XS);
-    inner
+    framed.inner
+}
+
+/// How a group introduces itself.
+#[derive(Clone, Copy)]
+pub(crate) enum Mark {
+    None,
+    Step(u8),
+    Done,
+}
+
+/// A group whose header shows an optional step marker on the left and a status on the right.
+pub(crate) fn section<R>(
+    ui: &mut Ui,
+    mark: Mark,
+    title: &str,
+    detail: &str,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    group(ui, "", |ui| {
+        let p = Palette::of(ui);
+        let size = vec2(ui.available_width(), spacing::COMPACT_CONTROL);
+        ui.allocate_ui_with_layout(
+            size,
+            eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+            |ui| {
+                ui.set_min_height(size.y);
+                if !matches!(mark, Mark::None) {
+                    let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    let paint = ui.painter();
+                    if let Mark::Step(number) = mark {
+                        paint.circle_filled(rect.center(), 11.0, p.selected);
+                        paint.text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            number,
+                            Type::Secondary.font(),
+                            p.text,
+                        );
+                    } else {
+                        paint.circle_filled(rect.center(), 11.0, p.playback_tint);
+                        Icon::Check.paint(paint, rect.center(), spacing::ICON_SMALL, p.success);
+                    }
+                }
+                let ink = if matches!(mark, Mark::None) {
+                    p.secondary
+                } else {
+                    p.text
+                };
+                ui.label(Type::Button.text(title).color(ink));
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            eframe::egui::Label::new(
+                                Type::Secondary.text(detail).color(p.secondary),
+                            )
+                            .truncate(),
+                        )
+                    },
+                );
+            },
+        );
+        content(ui)
+    })
+}
+
+/// A quiet label with its value on the right.
+pub(crate) fn fact(ui: &mut Ui, label: &str, value: &str) {
+    let p = Palette::of(ui);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(Type::Body.text(label).color(p.secondary));
+        ui.with_layout(
+            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+            |ui| ui.label(Type::Button.text(value)),
+        );
+    });
+}
+
+/// Buttons that share one row equally. Returns the index of the clicked one.
+pub(crate) fn button_row(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
+    let width = share(ui, labels.len());
+    ui.horizontal(|ui| {
+        let mut clicked = None;
+        for (index, label) in labels.iter().enumerate() {
+            if wide_button(ui, label, width).clicked() {
+                clicked = Some(index);
+            }
+        }
+        clicked
+    })
+    .inner
 }
 
 /// Exclusive choices that share the full width equally.
@@ -434,7 +614,14 @@ pub(crate) fn choices<T: Copy + PartialEq>(
             _ if response.hovered() => (p.raised, p.text),
             _ => (Color32::TRANSPARENT, p.text),
         };
-        ui.painter().rect_filled(slot, spacing::SMALL_RADIUS, fill);
+        super::sweep_radius(&response, f32::from(spacing::SMALL_RADIUS));
+        if selected && response.enabled() {
+            let radius = f32::from(spacing::SMALL_RADIUS);
+            ui.painter()
+                .add(super::gradient(slot, radius, p.primary, p.primary_end));
+        } else {
+            ui.painter().rect_filled(slot, spacing::SMALL_RADIUS, fill);
+        }
         ui.painter().text(
             slot.center(),
             Align2::CENTER_CENTER,
@@ -467,6 +654,7 @@ pub(crate) fn list_row(
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::Button, response.enabled(), selected, label)
     });
+    super::sweep_radius(&response, f32::from(spacing::SMALL_RADIUS));
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             p.selected
@@ -712,6 +900,7 @@ pub(crate) fn chrome_button(
         None => WidgetInfo::labeled(WidgetType::Button, response.enabled(), label),
     });
     consume_keyboard_activation(&response);
+    super::sweep_radius(&response, f32::from(spacing::NAV_RADIUS));
     if ui.is_rect_visible(rect) {
         let p = Palette::of(ui);
         let active = selected == Some(true);
@@ -786,5 +975,44 @@ mod tests {
                 });
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+    use eframe::egui::{self, Event, PointerButton, pos2};
+
+    #[test]
+    fn the_color_button_opens_its_picker() {
+        let ctx = egui::Context::default();
+        super::super::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
+        let mut center = pos2(0.0, 0.0);
+        let mut frame = |events: Vec<Event>, time: f64| {
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, _) = color_button(ui, "Primary color", Color32::RED);
+                    center = response.rect.center();
+                });
+            });
+            (center, egui::Popup::is_any_open(&ctx))
+        };
+        let (pos, open) = frame(vec![], 0.0);
+        assert!(!open);
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![Event::PointerMoved(pos)], 0.1);
+        frame(vec![click(true)], 0.2);
+        frame(vec![click(false)], 0.3);
+        assert!(frame(vec![], 0.4).1);
     }
 }

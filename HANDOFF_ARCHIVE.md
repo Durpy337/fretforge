@@ -627,3 +627,28 @@ Verification passed `cargo fmt`, `cargo check --locked`, `cargo clippy --all-tar
 Windows smoke runs used the native UI in an isolated executable compiled from the same app code. They imported BCFS and BCFZ in the file picker, switched between six- and eight-string tracks, checked wrapped and horizontal notation, observed moving horizontal positions at 50% speed, and exercised synthesized playback, loop, mixer, fretboard, count-in, metronome toggle, and native save/reopen. Legacy GP3, GP4 and GP5 opened through the picker. A truncated GPX error left the legacy score active. The captures were inspected for grouped graces and ties. This verification combines UI automation, screenshot inspection and offline PCM. Human listening was outside these runs.
 
 The Windows executable for both milestones is `C:/RustProjects/fretforge/target/gpx/debug/fretforge.exe`. Local traces and captures are under `target/gpx-smoke/`. Milestone 006-B.2 covers GP7/8 ZIP handling and dialect extensions. Milestone 006-B.3 covers explicit tuplet grouping, pickup lengths, alternate endings, and finer timing and notation. Multi-staff source tracks, proprietary effects, and certain ornament placements have documented limitations.
+
+## 008-D.3-A Sounding-note glow and note details ready for visual review
+
+Covers steps 1 to 3 of the approved 008-D.3 summary. Step 4 (transitions) has not started.
+
+- **Tint fix:** only the active measure's fret numbers get the current-measure background. Previously every measure in the active row did.
+- **Glow:** `src/ui/tab/glow.rs` finds sounding notes from the playback position in Synth, Silent and YouTube. Each note uses its authored length and fades for 400 ms of real time after release, with no fade in. Seek, loop wrap, repeat jump, stop, pause, count-in, loop rest and project switch leave nothing lit. Reduced motion removes the fade. It does not affect playback timing.
+- **Note details:** the hover text adds measure and beat, and names the note value. Lengths with no exact value keep their ticks. MIDI estimates are marked with ≈.
+- **Placement fix:** note, marking and measure hover text opened at the bottom of the window over the Play button. It now opens at the pointer.
+
+Known behavior: a tied note passes its glow to the continuation glyph. Let ring and instrument decay do not extend the glow. Notes on muted tracks still glow.
+
+Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 336 by default and 322 with `--offline --no-default-features`, with ten opt-ins skipped in each. Reverting the tint fix makes its new test fail. Live checks on Windows 10 at 125% covered all three sources, dark wrapped and light horizontal layouts, 1280 x 720, 1366 x 768 and 2020 x 1340, count-in, reduced motion and the offline build. Glow against audible sound was not judged by ear. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-A`.
+
+## 008-D.3-B Loop count-in, practice menus and sliders ready for visual review
+
+- **Loop end:** YouTube only reacted to reports about 250 ms apart while the playhead kept moving, so it ran past B. The runner now acts on the estimated position and the playhead is clamped at B. Synth and Silent already wrapped on time, and their visual cursor offset is now clamped too.
+- **Loop count-in:** at B the playhead returns to A and waits, then counts in. Off, 1, 2 or 4 measures, on at 1 by default, in both the Metronome and Loop menus. YouTube and Silent count visually. Saved `count_loop` settings migrate.
+- **Menus and sliders:** shared pieces are in `src/ui/design/controls.rs` and `slider.rs`.
+
+Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 340 by default and 326 with `--offline --no-default-features`, with ten opt-ins skipped in each. Live on Windows 10 at 125%: YouTube counted in on 6 of 6 passes, paused 5 to 15 ms past B, and never drew the playhead in the next measure. The three menus were checked in both themes and layouts, all three sources and all three window sizes. On short windows their last group is reached by scrolling. Not tested: Windows 11, other scales and clicks by ear. YouTube briefly shows Seeking or Buffering between passes.
+
+## 008-D.3-B2 Remaining menus ready for visual review
+
+Built from the chosen layouts 1B, 2A, 3A, 4A, 5A and 6A with every control kept. Checks passed as above, with 340 default and 326 offline tests. All six menus were captured live in dark at 2020 x 1340 and 1280 x 720 and in light at 2020 x 1340. Playback menus now stay open until a click outside.

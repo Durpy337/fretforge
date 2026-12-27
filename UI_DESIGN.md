@@ -162,3 +162,15 @@ At B the playhead returns to A and waits there while the loop counts in. Strings
 ## 008-D.3-B2 Remaining menus
 
 The chosen layouts were 1B, 2A, 3A, 4A, 5A and 6A. Labels sit on the left and controls on the right. On or off settings use switches, choices of two to four use segments, and only the final action in a menu uses the primary color. Settings and Mixer keep a readable width of 720 px while their scroll bars stay at the window edge. Shared helpers (`page`, `tile`, `combo`, `share`, `action_sized`) are in `src/ui/design/controls.rs`. New menus should use them.
+
+## 008-D.3-C Sync tools
+
+The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` (number or check), values use `fact`, and paired actions use `button_row`, all in `src/ui/design/controls.rs`.
+
+## 008-D.3-D Themes and effects
+
+- `Look` (`src/ui/design/look.rs`) holds the preset, optional custom color and gradient strength, and derives a `Palette` from them. Get colors from `Palette::of(ui)`. `Palette::for_theme` is only the neutral starting point. Violet keeps the original hand-tuned shades. A test checks contrast for every preset, strength and several extreme custom colors.
+- Playback, recording, success, warning and error colors never follow the theme.
+- `src/ui/design/surface.rs` paints gradients as a few triangles. The header, transport, page corners, cards, primary buttons and selected segments use them.
+- Edge Sweep is drawn once per frame for the hovered control, so buttons need no extra code. It covers enabled controls that only sense clicks and are up to 64 px tall. Use `sweep_radius` for a different corner radius and `no_sweep` for a shape without an edge. It lasts 450 ms and then requests no frames.
+- The startup logo (`src/ui/splash.rs`) measures distance from the logo outline, so the glow follows its shape. It runs in a separate click-through window on Windows only and never delays loading.

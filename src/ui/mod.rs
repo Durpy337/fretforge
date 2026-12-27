@@ -6,6 +6,7 @@ mod header;
 mod import_dialog;
 mod navigation;
 mod new_song;
+mod pace;
 mod playback;
 mod preferences;
 mod project_tabs;
@@ -13,6 +14,7 @@ mod projects;
 mod reference;
 mod search;
 mod sessions;
+mod splash;
 mod tab;
 mod tempo;
 mod transport_bar;
@@ -29,9 +31,11 @@ use std::path::PathBuf;
 use preferences::{Preferences, Workspace};
 use sessions::{ProjectManager, Session, SessionId};
 
+pub(crate) use splash::Splash;
 pub(crate) use video::identify_process;
 
 const PREFERENCES_KEY: &str = "preferences_v1";
+pub(crate) const APP_ID: &str = "FretForge";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum PlaybackSource {
@@ -76,13 +80,21 @@ pub struct FretForge {
     reference: reference::Session,
     allow_close: bool,
     audio_panel: audio_ui::AudioPanel,
+    pace: pace::Pace,
+    splash: Splash,
     #[cfg(debug_assertions)]
     design_showcase: design::showcase::Showcase,
 }
 
 impl FretForge {
-    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
-        Self::with_catalog(context, fretforge::import::catalog::Coordinator::default())
+    pub fn new(context: &eframe::CreationContext<'_>, splash: Splash) -> Self {
+        // Reaching this point means the window and its graphics are ready.
+        splash.progress(0.7);
+        let mut app =
+            Self::with_catalog(context, fretforge::import::catalog::Coordinator::default());
+        splash.progress(0.85);
+        app.splash = splash;
+        app
     }
 
     pub(super) fn with_catalog(
@@ -100,6 +112,7 @@ impl FretForge {
             preferences.theme,
             preferences.reduced_motion,
         );
+        preferences.apply_look(&context.egui_ctx);
         Self {
             window: window_chrome::Chrome::new(context),
             preferences,
@@ -111,6 +124,7 @@ impl FretForge {
 
 impl eframe::App for FretForge {
     fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
+        self.pace.wait(frame.info().cpu_usage);
         let popup_was_open = egui::Popup::is_any_open(context);
         design::tooltips::update_input(context);
         self.prepare_active_audio();
@@ -168,6 +182,7 @@ impl eframe::App for FretForge {
                     }),
             )
             .show(context, |ui| {
+                design::paint_canvas(ui, ui.clip_rect());
                 sessions::project_scope(ui, self.session.id, |ui| {
                     if self.preferences.workspace == Workspace::Practice {
                         if !self.show_transport() && !self.notice.is_empty() {
@@ -199,6 +214,7 @@ impl eframe::App for FretForge {
         self.design_showcase.show(
             context,
             &mut self.preferences.theme,
+            self.preferences.look,
             self.preferences.reduced_motion,
         );
         self.audio_panel.pick_soundfont(frame);
@@ -258,6 +274,8 @@ impl eframe::App for FretForge {
                     ui.label(report);
                 });
         }
+        design::edge_sweep(context);
+        self.splash.finish();
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

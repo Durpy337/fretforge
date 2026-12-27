@@ -6,6 +6,8 @@ pub const TOOLTIP_IN: f32 = 0.100;
 pub const TOOLTIP_OUT: f32 = 0.075;
 pub const HOVER: f32 = 0.120;
 pub const PRESS: f32 = 0.080;
+/// One glint around the edge of a control the pointer enters.
+pub const EDGE_SWEEP: f32 = 0.450;
 pub const SELECTION: f32 = 0.150;
 pub const POPUP: f32 = TOOLTIP_IN;
 pub const SIDEBAR: f32 = 0.200;

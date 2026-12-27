@@ -1,6 +1,6 @@
 //! Shared semantic colors for the desktop shell and notation painting.
 
-use eframe::egui::{Color32, Ui};
+use eframe::egui::{Color32, Context, Id, Ui};
 
 use crate::ui::preferences::Theme;
 
@@ -32,6 +32,14 @@ pub(crate) struct Palette {
     pub warning: Color32,
     pub success: Color32,
     pub disabled: Color32,
+    /// Far end of the gradient on primary fills.
+    pub primary_end: Color32,
+    /// Strongest tints of the header, transport, page corners and cards.
+    pub bar_glow: Color32,
+    pub dock_glow: Color32,
+    pub canvas_glow: Color32,
+    pub canvas_low: Color32,
+    pub card_glow: Color32,
 }
 
 const fn rgb(value: u32) -> Color32 {
@@ -39,6 +47,7 @@ const fn rgb(value: u32) -> Color32 {
 }
 
 impl Palette {
+    /// The original Violet shades. Other looks start from these neutral surfaces.
     pub const fn for_theme(theme: Theme) -> Self {
         match theme {
             Theme::Dark => Self {
@@ -68,6 +77,12 @@ impl Palette {
                 warning: rgb(0xFFBF70),
                 success: rgb(0x65EAB1),
                 disabled: rgb(0x929BB1),
+                primary_end: rgb(0xAF8AFF),
+                bar_glow: rgb(0x1D212D),
+                dock_glow: rgb(0x1D212D),
+                canvas_glow: rgb(0x151821),
+                canvas_low: rgb(0x151821),
+                card_glow: rgb(0x202533),
             },
             Theme::Light => Self {
                 canvas: rgb(0xFAFBFE),
@@ -96,16 +111,29 @@ impl Palette {
                 warning: rgb(0x8E5304),
                 success: rgb(0x04764F),
                 disabled: rgb(0x5E6781),
+                primary_end: rgb(0x8252DA),
+                bar_glow: rgb(0xFFFFFF),
+                dock_glow: rgb(0xFFFFFF),
+                canvas_glow: rgb(0xFAFBFE),
+                canvas_low: rgb(0xFAFBFE),
+                card_glow: rgb(0xF2F3F8),
             },
         }
     }
 
+    /// The palette of the current look, computed once when the look changes.
     pub fn of(ui: &Ui) -> Self {
-        Self::for_theme(if ui.visuals().dark_mode {
-            Theme::Dark
-        } else {
-            Theme::Light
-        })
+        ui.ctx()
+            .data(|data| data.get_temp(Id::new("palette")))
+            .unwrap_or(Self::for_theme(if ui.visuals().dark_mode {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }))
+    }
+
+    pub(super) fn store(self, ctx: &Context) {
+        ctx.data_mut(|data| data.insert_temp(Id::new("palette"), self));
     }
 }
 

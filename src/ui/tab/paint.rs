@@ -50,6 +50,14 @@ struct Palette {
     measure: Color32,
     beat: Color32,
     playback: Color32,
+    /// Light falling on the top edge of a fret number, and the shade under it.
+    light: Color32,
+    shade: Color32,
+    raised: Color32,
+}
+
+fn chip_radius(rect: Rect) -> f32 {
+    (rect.height() * 0.32).min(6.0)
 }
 
 impl Palette {
@@ -73,7 +81,35 @@ impl Palette {
             measure: p.measure,
             beat: p.playback_tint,
             playback: p.playback,
+            light: if ui.visuals().dark_mode {
+                p.outline
+            } else {
+                Color32::WHITE
+            },
+            shade: if ui.visuals().dark_mode {
+                Color32::BLACK
+            } else {
+                p.outline
+            },
+            raised: p.raised,
         }
+    }
+
+    /// A softly raised key behind a fret number.
+    fn bevel(&self, painter: &Painter, rect: Rect, fill: Color32) {
+        let radius = chip_radius(rect);
+        let face = if fill == self.background {
+            fill.lerp_to_gamma(self.raised, 0.8)
+        } else {
+            fill
+        };
+        painter.rect_filled(rect, radius, face.lerp_to_gamma(self.shade, 0.45));
+        let mut lit = rect;
+        lit.max.y -= 1.5;
+        painter.rect_filled(lit, radius, face.lerp_to_gamma(self.light, 0.45));
+        let mut top = lit.shrink(1.0);
+        top.max.y += 0.5;
+        painter.rect_filled(top, radius - 1.0, face);
     }
 }
 
@@ -119,12 +155,6 @@ impl Scene<'_> {
             let system = &layout.systems[system_index];
             let staff_top = system.top + system.staff;
             let staff_bottom = staff_top + layout.staff_height;
-            painter.rect_filled(
-                Rect::from_min_size(self.at(0.0, system.top), vec2(system.width, system.height)),
-                8,
-                palette.background,
-            );
-
             let visible = layout.visible_measures(system, self.bounds);
             let mut beat_range = None;
             if let (Some(active), Some(pos)) = (active, overlay.position)
@@ -631,11 +661,16 @@ impl Scene<'_> {
                     palette.background
                 };
                 let glow = overlay.glow.get(&note.id).copied().unwrap_or(0.0);
-                painter.rect_filled(rect, 3, bg.lerp_to_gamma(palette.beat, glow));
+                let fill = bg.lerp_to_gamma(palette.beat, glow);
+                if full && note.harmonic {
+                    painter.rect_filled(rect, 3, fill);
+                } else {
+                    palette.bevel(painter, rect, fill);
+                }
                 if glow > 0.0 {
                     painter.rect_stroke(
                         rect,
-                        3,
+                        chip_radius(rect),
                         Stroke::new(1.5_f32, palette.playback.gamma_multiply(glow)),
                         StrokeKind::Outside,
                     );
@@ -678,7 +713,7 @@ impl Scene<'_> {
                 if selected || hovered {
                     painter.rect_stroke(
                         rect.expand(1.0),
-                        3,
+                        chip_radius(rect) + 1.0,
                         Stroke::new(if selected { 2.1 } else { 1.0_f32 }, palette.accent),
                         StrokeKind::Outside,
                     );

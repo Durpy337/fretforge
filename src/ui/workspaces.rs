@@ -195,25 +195,57 @@ impl FretForge {
 
     fn appearance_settings(&mut self, ui: &mut Ui) {
         design::group(ui, "Appearance", |ui| {
-            let previous = (self.preferences.theme, self.preferences.reduced_motion);
-            ui.label("Theme");
+            let prefs = &mut self.preferences;
+            let previous = (prefs.theme, prefs.look, prefs.reduced_motion);
+            ui.label("Color theme");
+            let width = design::share(ui, design::Preset::ALL.len());
+            ui.horizontal(|ui| {
+                for preset in design::Preset::ALL {
+                    let selected = prefs.look.custom.is_none() && prefs.look.preset == preset;
+                    if design::swatch(ui, selected, preset.label(), preset.colors(), width)
+                        .clicked()
+                    {
+                        prefs.look.preset = preset;
+                        prefs.look.custom = None;
+                    }
+                }
+            });
+            design::field_row(ui, "Primary color", |ui| {
+                let (response, picked) =
+                    design::color_button(ui, "Primary color", prefs.look.colors()[0]);
+                if let Some(color) = picked {
+                    prefs.look.custom = Some([color.r(), color.g(), color.b()]);
+                }
+                // Placed second so its arrival does not move the open picker's identity.
+                if prefs.look.custom.is_some() && ui.button("Use theme color").clicked() {
+                    prefs.look.custom = None;
+                }
+                response.on_hover_text("Pick any color. Shades adjust so text stays readable.")
+            });
+            ui.label("Gradients");
             design::choices(
                 ui,
-                &mut self.preferences.theme,
+                &mut prefs.look.gradients,
+                &[
+                    (design::Gradients::Off, "Off"),
+                    (design::Gradients::Soft, "Soft"),
+                    (design::Gradients::Bold, "Bold"),
+                ],
+            );
+            ui.label("Brightness");
+            design::choices(
+                ui,
+                &mut prefs.theme,
                 &[(Theme::Dark, "Dark"), (Theme::Light, "Light")],
             );
             design::switch_row(
                 ui,
-                &mut self.preferences.reduced_motion,
+                &mut prefs.reduced_motion,
                 "Reduced motion",
                 "Show tooltips without fades and reduce visual transitions.",
             );
-            if previous != (self.preferences.theme, self.preferences.reduced_motion) {
-                design::apply(
-                    ui.ctx(),
-                    self.preferences.theme,
-                    self.preferences.reduced_motion,
-                );
+            if previous != (prefs.theme, prefs.look, prefs.reduced_motion) {
+                prefs.apply_look(ui.ctx());
             }
             design::switch_row(
                 ui,

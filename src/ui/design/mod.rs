@@ -5,12 +5,14 @@
 mod controls;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod icons;
+mod look;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod motion;
 mod palette;
 pub(crate) mod slider;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod spacing;
+mod surface;
 pub(crate) mod tooltips;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod typography;
@@ -22,31 +24,36 @@ use eframe::egui::{self, Context, Margin, Stroke, Visuals, vec2};
 
 use super::preferences::Theme;
 pub(crate) use controls::{
-    Action, action, action_sized, card, choices, chrome_button, combo, consume_keyboard_activation,
-    dirty_dot, field_row, group, list_row, outlined, page, search, share, switch_row, tab_surface,
-    text_field, tile, wide_button,
+    Action, Mark, action, action_sized, button_row, card, choices, chrome_button, color_button,
+    combo, consume_keyboard_activation, dirty_dot, fact, field_row, group, list_row, outlined,
+    page, search, section, share, swatch, switch_row, tab_surface, text_field, tile, wide_button,
 };
 #[cfg(debug_assertions)]
 pub(crate) use controls::{
     Status, badge, checkbox, dark_light, icon_button, numeric, segments, switch,
 };
-pub(crate) use icons::{Icon, brand};
+pub(crate) use icons::{BRAND, Icon, brand};
+pub(crate) use look::{Gradients, Look, Preset};
 pub(crate) use palette::Palette;
 pub(crate) use slider::{Unit, slider};
+pub(crate) use surface::{
+    edge_sweep, gradient, no_sweep, paint_canvas, paint_dock, paint_header, sweep_radius,
+};
 pub(crate) use typography::Type;
 
 pub(super) fn initialize(ctx: &Context, theme: Theme, reduced_motion: bool) {
     typography::install(ctx);
-    apply(ctx, theme, reduced_motion);
+    apply(ctx, theme, Look::default(), reduced_motion);
 }
 
-pub(super) fn apply(ctx: &Context, theme: Theme, reduced_motion: bool) {
+pub(super) fn apply(ctx: &Context, theme: Theme, look: Look, reduced_motion: bool) {
     ctx.set_theme(match theme {
         Theme::Dark => egui::Theme::Dark,
         Theme::Light => egui::Theme::Light,
     });
 
-    let palette = Palette::for_theme(theme);
+    let palette = look.palette(theme);
+    palette.store(ctx);
     let mut style = (*ctx.style()).clone();
     let mut visuals = match theme {
         Theme::Dark => Visuals::dark(),
@@ -139,7 +146,7 @@ mod tests {
         assert!(ctx.style().visuals.dark_mode);
         let body = egui::TextStyle::Body.resolve(&ctx.style());
 
-        apply(&ctx, Theme::Light, true);
+        apply(&ctx, Theme::Light, Look::default(), true);
         let light = ctx.style();
         assert!(!light.visuals.dark_mode);
         assert_eq!(

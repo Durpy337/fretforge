@@ -7,7 +7,6 @@ use eframe::egui::{
 use super::{
     FretForge,
     design::{self, Icon, Palette, Type, spacing},
-    preferences::Theme,
     projects::{Action, Document},
     sessions::SessionId,
     video,
@@ -45,7 +44,6 @@ impl FretForge {
                     ui,
                     self.open_sessions(),
                     self.session.id,
-                    self.preferences.theme,
                     height,
                     &self.session.video,
                 )
@@ -135,7 +133,6 @@ impl Tabs {
         ui: &mut Ui,
         docs: impl Iterator<Item = (SessionId, &'a Document)>,
         active: Option<SessionId>,
-        theme: Theme,
         height: f32,
         video: &video::Panel,
     ) -> (Option<TabCommand>, f32) {
@@ -192,7 +189,6 @@ impl Tabs {
                                     doc,
                                     vec2(width, height),
                                     active == Some(id),
-                                    theme,
                                     (index, names[&id]),
                                 );
                                 strip = strip.union(rect);
@@ -240,7 +236,7 @@ impl Tabs {
                                             pos2(edge, strip.top() + 3.0),
                                             pos2(edge, strip.bottom() - 3.0),
                                         ],
-                                        Stroke::new(3.0_f32, Palette::for_theme(theme).accent),
+                                        Stroke::new(3.0_f32, Palette::of(ui).accent),
                                     );
                                     if released {
                                         command = Some(TabCommand::Move(id, boundary));
@@ -424,7 +420,6 @@ fn show_tab(
     doc: &Document,
     size: egui::Vec2,
     active: bool,
-    theme: Theme,
     position: (usize, TabName<'_>),
 ) -> (Rect, egui::Response, Option<TabCommand>) {
     let (index, name) = position;
@@ -470,7 +465,7 @@ fn show_tab(
         });
         design::consume_keyboard_activation(close);
     }
-    let palette = Palette::for_theme(theme);
+    let palette = Palette::of(ui);
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || close.as_ref().is_some_and(egui::Response::hovered);
         let fg = if active {
@@ -727,7 +722,7 @@ mod tests {
             (PointerButton::Primary, false, TabCommand::Activate(id)),
         ] {
             let ctx = egui::Context::default();
-            design::initialize(&ctx, Theme::Dark, false);
+            design::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
             let mut rect = Rect::NOTHING;
             let mut command = None;
             let mut frame = |events| {
@@ -744,7 +739,6 @@ mod tests {
                                 doc,
                                 vec2(160.0, 34.0),
                                 false,
-                                Theme::Dark,
                                 (
                                     0,
                                     TabName {

@@ -67,6 +67,7 @@ pub struct Preferences {
     pub workspace: Workspace,
     pub sidebar_collapsed: bool,
     pub theme: Theme,
+    pub look: super::design::Look,
     pub reduced_motion: bool,
     pub instrument: super::new_song::InstrumentConfiguration,
     pub practice_instrument: Option<super::tab::tuning::Settings>,
@@ -82,12 +83,34 @@ pub struct Preferences {
     pub personal: std::collections::BTreeMap<uuid::Uuid, super::tab::practice_controls::Personal>,
 }
 
+impl Preferences {
+    /// Reads saved preferences before eframe starts. Any problem just means the defaults.
+    pub(super) fn stored(path: Option<&std::path::Path>) -> Option<Self> {
+        let path = match path {
+            Some(path) => path.to_owned(),
+            None => eframe::storage_dir(super::APP_ID)?.join("app.ron"),
+        };
+        Self::from_storage(&std::fs::read_to_string(path).ok()?)
+    }
+
+    fn from_storage(text: &str) -> Option<Self> {
+        let values: std::collections::HashMap<String, String> = ron::from_str(text).ok()?;
+        ron::from_str(values.get(super::PREFERENCES_KEY)?).ok()
+    }
+
+    /// Applies the saved theme, colors and motion setting to every control.
+    pub(super) fn apply_look(&self, ctx: &eframe::egui::Context) {
+        super::design::apply(ctx, self.theme, self.look, self.reduced_motion);
+    }
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             sidebar_collapsed: true,
             workspace: Workspace::default(),
             theme: Theme::default(),
+            look: Default::default(),
             reduced_motion: false,
             instrument: Default::default(),
             practice_instrument: None,
@@ -109,12 +132,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_colors_are_readable_before_the_window_opens() {
+        let mut saved = Preferences::default();
+        saved.look.custom = Some([1, 200, 3]);
+        saved.reduced_motion = true;
+        let value = ron::to_string(&saved).unwrap();
+        let file = std::collections::HashMap::from([
+            ("egui", "()".to_owned()),
+            (super::super::PREFERENCES_KEY, value),
+        ]);
+        let read = Preferences::from_storage(&ron::to_string(&file).unwrap()).unwrap();
+        assert!(read.look == saved.look && read.reduced_motion);
+        assert!(Preferences::from_storage("damaged").is_none());
+    }
+
+    #[test]
     fn rail_defaults_to_collapsed_and_preserves_saved_expansion() {
         assert!(Preferences::default().sidebar_collapsed);
         let previous: Preferences = serde_json::from_str(r#"{"sidebar_collapsed":false}"#).unwrap();
         assert!(!previous.sidebar_collapsed);
         let older: Preferences = serde_json::from_str(r#"{"theme":"Light"}"#).unwrap();
         assert!(older.sidebar_collapsed);
+        assert!(older.look == Default::default());
     }
 
     #[test]

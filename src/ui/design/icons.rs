@@ -196,33 +196,36 @@ fn round_path(points: &[Pos2], radius: f32, color: Color32, mut emit: impl FnMut
     }
 }
 
+/// Outlines of the two letters in the logo.
+pub(crate) const BRAND: [[(f32, f32); 6]; 2] = [
+    [
+        (1.0, 21.0),
+        (7.0, 4.0),
+        (24.0, 4.0),
+        (22.0, 9.0),
+        (11.0, 9.0),
+        (7.0, 21.0),
+    ],
+    [
+        (9.0, 24.0),
+        (13.0, 12.0),
+        (22.0, 12.0),
+        (20.0, 17.0),
+        (16.5, 17.0),
+        (14.0, 24.0),
+    ],
+];
+
 /// Original vector based on the approved slanted double-F concept.
 pub(crate) fn brand(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     Icon::Brand.paint(painter, center, size, color);
 }
 
 fn brand_mesh(mesh: &mut Mesh, center: Pos2, scale: f32, color: Color32) {
-    for shape in [
-        &[
-            (1.0, 21.0),
-            (7.0, 4.0),
-            (24.0, 4.0),
-            (22.0, 9.0),
-            (11.0, 9.0),
-            (7.0, 21.0),
-        ][..],
-        &[
-            (9.0, 24.0),
-            (13.0, 12.0),
-            (22.0, 12.0),
-            (20.0, 17.0),
-            (16.5, 17.0),
-            (14.0, 24.0),
-        ][..],
-    ] {
+    for shape in BRAND {
         // Each angular F is concave. Use a small indexed mesh to preserve its notch.
         let start = mesh.vertices.len() as u32;
-        for &(x, y) in shape {
+        for (x, y) in shape {
             mesh.colored_vertex(center + vec2(x - 12.0, y - 13.0) * scale, color);
         }
         for [a, b, c] in [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4]] {

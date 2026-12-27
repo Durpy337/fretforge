@@ -60,25 +60,33 @@ impl FretForge {
         dock.set_clip_rect(rect.intersect(ui.clip_rect()));
         if !video.wants_video() || video.is_hidden() {
             let mut load = false;
-            dock.horizontal_wrapped(|ui| {
+            dock.horizontal(|ui| {
                 ui.label(Type::Section.text("Recording Sync"));
-                if mode.is_some() {
-                    let label = if video.is_hidden() {
-                        "Show video"
-                    } else if video.has_parked_recording() {
-                        "Restore player"
-                    } else {
-                        "Load YouTube player"
-                    };
-                    load = ui.button(label).clicked();
-                }
-                if ui.button("Close synchronization").clicked() {
-                    video.practice_tools = false;
-                    video.assisted.cancel();
-                    video.stop_marker_editing();
-                    ui.ctx().request_repaint();
-                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .button("Close")
+                        .on_hover_text("Close synchronization")
+                        .clicked()
+                    {
+                        video.practice_tools = false;
+                        video.assisted.cancel();
+                        video.stop_marker_editing();
+                        ui.ctx().request_repaint();
+                    }
+                });
             });
+            if mode.is_some() {
+                let label = if video.is_hidden() {
+                    "Show video"
+                } else if video.has_parked_recording() {
+                    "Restore player"
+                } else {
+                    "Load YouTube player"
+                };
+                let width = dock.available_width();
+                load = design::action_sized(&mut dock, label, design::Action::Primary, width)
+                    .clicked();
+            }
             if load {
                 if video.is_hidden() {
                     video.show_player();
@@ -88,26 +96,15 @@ impl FretForge {
                 ui.ctx().request_repaint();
             }
         }
-        dock.horizontal(|ui| {
-            let gap = design::spacing::XS;
-            ui.spacing_mut().item_spacing.x = gap;
-            let width = (ui.available_width() - 2.0 * gap) / 3.0;
-            for (tab, label) in [
+        design::choices(
+            &mut dock,
+            &mut next,
+            &[
                 (Tab::Quick, "Quick"),
                 (Tab::Assisted, "Assisted"),
                 (Tab::Advanced, "Advanced"),
-            ] {
-                if ui
-                    .add_sized(
-                        [width, design::spacing::COMPACT_CONTROL],
-                        Button::selectable(next == tab, label),
-                    )
-                    .clicked()
-                {
-                    next = tab;
-                }
-            }
-        });
+            ],
+        );
         if next != previous {
             let video = &mut self.session.video;
             video.practice_sync_tab = Some(next);
@@ -117,7 +114,6 @@ impl FretForge {
                 video.assisted.start();
             }
         }
-        dock.separator();
         let height = dock.available_height();
         egui::ScrollArea::vertical()
             .id_salt(next as u8)
@@ -125,24 +121,27 @@ impl FretForge {
             .auto_shrink([false, false])
             .show(&mut dock, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
+                // Keeps the floating scroll bar beside the cards instead of over them.
+                ui.set_max_width(ui.available_width() - design::spacing::DEFAULT);
                 if mode.is_some() {
                     match next {
                         Tab::Quick => self.practice_quick_sync(ui, now),
                         Tab::Assisted => self.assisted_practice_controls(ui, now),
                         Tab::Advanced => self.practice_advanced_sync(ui, now),
                     }
-                    ui.separator();
                     self.reference_controls(ui);
                 }
-                egui::CollapsingHeader::new("Recording and diagnostics")
-                    .id_salt(mode.is_some())
-                    .default_open(mode.is_none())
-                    .show(ui, |ui| {
-                        if let Some(projection) = projection {
-                            projection.show(ui);
-                        }
-                        self.recording_tools(ui, now);
-                    });
+                design::group(ui, "", |ui| {
+                    egui::CollapsingHeader::new("Recording and diagnostics")
+                        .id_salt(mode.is_some())
+                        .default_open(mode.is_none())
+                        .show(ui, |ui| {
+                            if let Some(projection) = projection {
+                                projection.show(ui);
+                            }
+                            self.recording_tools(ui, now);
+                        });
+                });
             });
     }
 
@@ -166,14 +165,26 @@ impl FretForge {
         let score = SyncScore::new(&document.project.song, order);
         let mut settings = recording.sync_settings();
         let mut changed = false;
-        ui.horizontal_wrapped(|ui| {
+        if settings.mode == SyncMode::Quick {
+            design::group(ui, "", |ui| {
+                ui.small("Quick Sync is active. Your markers are kept but not used.");
+                if design::button_row(ui, &["Use Advanced Sync"]).is_some() {
+                    settings.mode = SyncMode::Advanced;
+                    recording.synchronization = Some(settings);
+                    changed = true;
+                }
+            });
+        }
+        let parkable = video.wants_video() && !video.is_hidden();
+        let width = design::share(ui, 1 + usize::from(parkable));
+        ui.horizontal(|ui| {
             let label = if video.marker_editing {
                 "Done editing score"
             } else {
                 "Select on score"
             };
-            if ui
-                .add(Button::selectable(video.marker_editing, label))
+            let size = egui::vec2(width, ui.spacing().interact_size.y);
+            if design::tile(ui, video.marker_editing, label, label, size)
                 .on_hover_text(
                     "Click to select · Alt + click to seek · Drag the recording playhead to scrub",
                 )
@@ -185,10 +196,8 @@ impl FretForge {
                     video.marker_editing = true;
                 }
             }
-            if video.wants_video()
-                && !video.is_hidden()
-                && ui
-                    .button("Park video to edit")
+            if parkable
+                && design::wide_button(ui, "Park video to edit", width)
                     .on_hover_text("Pause at the confirmed cue and give the editor more space.")
                     .clicked()
             {
@@ -197,16 +206,6 @@ impl FretForge {
                 ui.ctx().request_repaint();
             }
         });
-        if settings.mode == SyncMode::Quick {
-            ui.horizontal_wrapped(|ui| {
-                ui.small("Quick Sync is active.");
-                if ui.button("Use Advanced Sync").clicked() {
-                    settings.mode = SyncMode::Advanced;
-                    recording.synchronization = Some(settings);
-                    changed = true;
-                }
-            });
-        }
         if let Some(message) = video.editor.preview_message {
             ui.small(message);
         }
@@ -326,10 +325,12 @@ impl FretForge {
         let settings = recording.sync_settings();
         let mut next = settings;
         if settings.mode == SyncMode::Advanced {
-            ui.small("This recording uses Advanced Sync. Switching keeps its saved markers.");
-            if design::action(ui, "Use Quick Sync", design::Action::Secondary).clicked() {
-                next.mode = SyncMode::Quick;
-            }
+            design::group(ui, "", |ui| {
+                ui.small("This recording uses Advanced Sync. Switching keeps its saved markers.");
+                if design::button_row(ui, &["Use Quick Sync"]).is_some() {
+                    next.mode = SyncMode::Quick;
+                }
+            });
         } else if let Some(order) = self.session.playback.sync_order() {
             video.quick_controls(
                 ui,

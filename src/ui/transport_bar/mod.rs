@@ -82,6 +82,7 @@ impl FretForge {
             )
             .show_separator_line(true)
             .show(ctx, |ui| {
+                design::paint_dock(ui, ui.clip_rect());
                 super::sessions::project_scope(ui, self.session.id, |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = GAP;
@@ -446,14 +447,19 @@ fn play_button(ui: &mut Ui, diameter: f32, playing: bool, action: Option<&str>) 
     });
     design::consume_keyboard_activation(&response);
     let p = Palette::of(ui);
-    let color = if response.hovered() || response.is_pointer_button_down_on() {
-        p.accent
-    } else {
-        p.primary
-    };
+    let bright = response.hovered() || response.is_pointer_button_down_on();
+    let lift = |color: egui::Color32| color.lerp_to_gamma(p.text, if bright { 0.12 } else { 0.0 });
     let center = rect.center();
     let radius = diameter / 2.0;
-    ui.painter().circle_filled(center, radius, color);
+    ui.painter().add(design::gradient(
+        rect,
+        radius,
+        lift(p.primary),
+        lift(p.primary_end),
+    ));
+    ui.painter()
+        .circle_stroke(center, radius - 0.5, (1.0_f32, lift(p.primary)));
+    design::sweep_radius(&response, radius);
     if response.has_focus() {
         ui.painter()
             .circle_stroke(center, radius - 3.0, (2.0_f32, p.on_primary));

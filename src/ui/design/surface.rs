@@ -1,0 +1,314 @@
+//! Inexpensive finishes: gradients as a few triangles, and a glint that crosses a button's edge.
+use eframe::egui::{
+    Color32, Context, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Ui,
+    collapsing_header::CollapsingState, pos2,
+};
+
+use super::{Palette, motion, spacing};
+
+/// Four corner colors, clockwise from the top left.
+fn quad(rect: Rect, colors: [Color32; 4]) -> Mesh {
+    let mut mesh = Mesh::default();
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ];
+    for (corner, color) in corners.into_iter().zip(colors) {
+        mesh.colored_vertex(corner, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    mesh
+}
+
+/// The header's color, fading toward the middle of the window.
+pub(crate) fn paint_header(ui: &Ui, rect: Rect) {
+    let p = Palette::of(ui);
+    let end = pos2(rect.left() + rect.width() * 0.6, rect.bottom());
+    let band = Rect::from_min_max(rect.min, end);
+    ui.painter()
+        .add(quad(band, [p.bar_glow, p.panel, p.panel, p.bar_glow]));
+}
+
+/// The transport's color, rising toward its right edge.
+pub(crate) fn paint_dock(ui: &Ui, rect: Rect) {
+    let p = Palette::of(ui);
+    let start = pos2(rect.left() + rect.width() * 0.4, rect.top());
+    let band = Rect::from_min_max(start, rect.max);
+    ui.painter()
+        .add(quad(band, [p.panel, p.dock_glow, p.dock_glow, p.panel]));
+}
+
+/// Page background: a little color in the top right and bottom left.
+pub(crate) fn paint_canvas(ui: &Ui, rect: Rect) {
+    let p = Palette::of(ui);
+    ui.painter().add(quad(
+        rect,
+        [p.canvas, p.canvas_glow, p.canvas, p.canvas_low],
+    ));
+}
+
+/// Fills a rounded shape with a horizontal gradient. Vertices follow the rounded outline, so no
+/// clipping or texture is needed.
+pub(crate) fn gradient(rect: Rect, radius: f32, from: Color32, to: Color32) -> Shape {
+    if from == to {
+        return Shape::rect_filled(rect, radius, from);
+    }
+    let shade = |point: Pos2| {
+        let share = ((point.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        from.lerp_to_gamma(to, share)
+    };
+    let solid = outline(rect.shrink(0.4), radius);
+    let feather = outline(rect.expand(0.4), radius + 0.8);
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.center(), shade(rect.center()));
+    for (&inner, &outer) in solid.iter().zip(&feather) {
+        mesh.colored_vertex(inner, shade(inner));
+        // Fading over the last pixel keeps the edge smooth.
+        mesh.colored_vertex(outer, Color32::TRANSPARENT);
+    }
+    let count = solid.len() as u32;
+    for index in 0..count {
+        let here = index * 2 + 1;
+        let next = (index + 1) % count * 2 + 1;
+        mesh.add_triangle(0, here, next);
+        mesh.add_triangle(here, here + 1, next + 1);
+        mesh.add_triangle(here, next + 1, next);
+    }
+    Shape::mesh(mesh)
+}
+
+/// Points around a rounded rectangle, clockwise from the left end of the top edge.
+fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
+    const ARC: usize = 6;
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let inner = rect.shrink(radius);
+    let corners = [
+        (inner.left_top(), 0.5),
+        (inner.right_top(), 0.75),
+        (inner.right_bottom(), 0.0),
+        (inner.left_bottom(), 0.25),
+    ];
+    let mut points = Vec::with_capacity(4 * (ARC + 1));
+    for (center, turn) in corners {
+        for index in 0..=ARC {
+            let angle = std::f32::consts::TAU * (turn + 0.25 * index as f32 / ARC as f32);
+            points.push(center + radius * eframe::egui::Vec2::angled(angle));
+        }
+    }
+    points
+}
+
+/// How a control's edge is shaped, for controls that are not a standard button.
+#[derive(Clone, Copy)]
+enum Edge {
+    Hidden,
+    Radius(f32),
+}
+
+fn edge_id(id: Id) -> Id {
+    id.with("edge_sweep")
+}
+
+/// Leaves a control without the glint, for rows and other shapes with no visible edge.
+pub(crate) fn no_sweep(response: &Response) {
+    if response.hovered() {
+        set_edge(response, Edge::Hidden);
+    }
+}
+
+pub(crate) fn sweep_radius(response: &Response, radius: f32) {
+    if response.hovered() {
+        set_edge(response, Edge::Radius(radius));
+    }
+}
+
+fn set_edge(response: &Response, edge: Edge) {
+    response
+        .ctx
+        .data_mut(|data| data.insert_temp(edge_id(response.id), edge));
+}
+
+#[derive(Clone, Copy)]
+struct Sweep {
+    target: Id,
+    started: f64,
+}
+
+/// Runs one glint around the button under the pointer. Called once per frame, after every control
+/// has been placed, so ordinary buttons need no extra code. It stops redrawing when it finishes.
+pub(crate) fn edge_sweep(ctx: &Context) {
+    let state = Id::new("edge_sweep_state");
+    let hovered = ctx.viewport(|view| {
+        view.interact_widgets
+            .hovered
+            .iter()
+            .filter_map(|id| view.this_pass.widgets.get(*id))
+            .find(|widget| {
+                // Sliders, text fields and the score also sense drags. Buttons only sense clicks.
+                widget.enabled
+                    && widget.sense.senses_click()
+                    && !widget.sense.contains(Sense::DRAG)
+                    && widget.rect.height() <= 64.0
+            })
+            .copied()
+    });
+    let Some(widget) = hovered else {
+        ctx.data_mut(|data| data.remove::<Sweep>(state));
+        return;
+    };
+    let edge = ctx.data(|data| data.get_temp::<Edge>(edge_id(widget.id)));
+    // A section heading that folds has no edge of its own. It shares its id with its saved state.
+    if CollapsingState::load(ctx, widget.id).is_some() {
+        return;
+    }
+    let radius = match edge {
+        Some(Edge::Hidden) => return,
+        Some(Edge::Radius(radius)) => radius,
+        None => f32::from(spacing::CONTROL_RADIUS),
+    };
+    let now = ctx.input(|input| input.time);
+    let sweep = ctx.data_mut(|data| {
+        let current = data.get_temp::<Sweep>(state);
+        let sweep = current
+            .filter(|sweep| sweep.target == widget.id)
+            .unwrap_or(Sweep {
+                target: widget.id,
+                started: now,
+            });
+        data.insert_temp(state, sweep);
+        sweep
+    });
+    let style = ctx.style();
+    let progress = (now - sweep.started) as f32 / motion::EDGE_SWEEP;
+    if style.animation_time == 0.0 || progress >= 1.0 {
+        return;
+    }
+    let paint = ctx
+        .layer_painter(widget.layer_id)
+        .with_clip_rect(widget.interact_rect.expand(1.5));
+    let glint = style.visuals.strong_text_color();
+    paint_glint(&paint, widget.rect, radius, progress, glint);
+    ctx.request_repaint();
+}
+
+fn paint_glint(paint: &Painter, rect: Rect, radius: f32, progress: f32, color: Color32) {
+    /// Share of the outline that is lit at once.
+    const TAIL: f32 = 0.22;
+    const PIECES: usize = 18;
+    let points = outline(rect.shrink(0.5), radius);
+    let mut lengths = vec![0.0];
+    for index in 0..points.len() {
+        let next = points[(index + 1) % points.len()];
+        lengths.push(lengths[index] + points[index].distance(next));
+    }
+    let total = lengths[points.len()];
+    let at = |share: f32| {
+        let along = share.rem_euclid(1.0) * total;
+        let index = lengths
+            .partition_point(|length| *length <= along)
+            .clamp(1, points.len())
+            - 1;
+        let span = (lengths[index + 1] - lengths[index]).max(f32::EPSILON);
+        points[index].lerp(
+            points[(index + 1) % points.len()],
+            ((along - lengths[index]) / span).clamp(0.0, 1.0),
+        )
+    };
+    // Ease out, and fade away over the last stretch.
+    let eased = 1.0 - (1.0 - progress).powi(2);
+    let fade = ((1.0 - progress) / 0.3).min(1.0);
+    // One ribbon with soft sides, so neighboring pieces leave no seams.
+    let mut mesh = Mesh::default();
+    let mut rows = 0;
+    for piece in 0..=PIECES {
+        let strength = piece as f32 / PIECES as f32;
+        let share = eased * (1.0 + TAIL) - TAIL * (1.0 - strength);
+        if !(0.0..=1.0).contains(&share) {
+            continue;
+        }
+        let along = at(share + 0.002) - at(share - 0.002);
+        let side = along.normalized().rot90();
+        let lit = color.gamma_multiply(strength * fade);
+        for (offset, shade) in [
+            (-1.5, Color32::TRANSPARENT),
+            (-0.6, lit),
+            (0.6, lit),
+            (1.5, Color32::TRANSPARENT),
+        ] {
+            mesh.colored_vertex(at(share) + side * offset, shade);
+        }
+        if rows > 0 {
+            let start = (rows - 1) * 4;
+            for corner in start..start + 3 {
+                mesh.add_triangle(corner, corner + 1, corner + 4);
+                mesh.add_triangle(corner + 1, corner + 5, corner + 4);
+            }
+        }
+        rows += 1;
+    }
+    paint.add(Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::vec2;
+
+    #[test]
+    fn the_outline_stays_inside_its_rectangle_and_closes() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(120.0, 32.0));
+        for radius in [0.0, 8.0, 100.0] {
+            let points = outline(rect, radius);
+            assert!(points.iter().all(|p| rect.expand(0.01).contains(*p)));
+        }
+    }
+
+    #[test]
+    fn a_glint_runs_once_and_then_stops_asking_for_frames() {
+        let ctx = Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
+        let frame = |time: f64| {
+            let mut input = eframe::egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            // Any input event asks for one more frame by itself, so the pointer rests after entering.
+            if time < 0.1 {
+                input
+                    .events
+                    .push(eframe::egui::Event::PointerMoved(pos2(20.0, 18.0)));
+            }
+            let output = ctx.run(input, |ctx| {
+                eframe::egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = ui.button("Apply tempo");
+                });
+                edge_sweep(ctx);
+            });
+            let glints = output
+                .shapes
+                .iter()
+                .filter(|clipped| matches!(&clipped.shape, Shape::Mesh(mesh) if !mesh.is_empty()))
+                .count();
+            let delay = output
+                .viewport_output
+                .values()
+                .map(|view| view.repaint_delay)
+                .min();
+            (glints, delay)
+        };
+        for step in 0..3 {
+            frame(f64::from(step) * 0.001);
+        }
+        assert!(frame(0.15).0 > 0);
+        // Tooltips have their own timing, so look well past them.
+        for time in [2.0, 2.1, 2.2] {
+            frame(time);
+        }
+        let (glints, delay) = frame(4.0);
+        assert_eq!(glints, 0);
+        assert!(delay.is_some_and(|delay| !delay.is_zero()));
+    }
+}

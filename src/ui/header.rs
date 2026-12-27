@@ -114,6 +114,7 @@ impl FretForge {
                     .inner_margin(egui::Margin::symmetric(8, 0)),
             )
             .show(ctx, |ui| {
+                design::paint_header(ui, ui.clip_rect());
                 ui.horizontal(|ui| {
                     ui.set_height(height);
                     ui.spacing_mut().item_spacing.x = GAP;
@@ -201,7 +202,7 @@ impl FretForge {
                         };
                         if header_button(ui, icon, label, false, BUTTON, label).clicked() {
                             self.preferences.theme = theme;
-                            design::apply(ctx, theme, self.preferences.reduced_motion);
+                            self.preferences.apply_look(ctx);
                             ctx.request_repaint();
                         }
                         let help = header_button(

@@ -7,10 +7,11 @@ use super::{
     bridge::{Command, Status},
     video_id,
 };
+use crate::ui::design::{self, Mark};
 
 #[cfg(any(test, all(windows, feature = "webview2")))]
 use super::super::tab::ScrubPhase;
-use eframe::egui::{self, Button, DragValue, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, DragValue, ScrollArea, Ui};
 use fretforge::recording::{
     Milliseconds, MusicalPosition, Recording,
     sync::{SyncMarker, SyncPosition, SyncScore},
@@ -425,6 +426,50 @@ impl Editor {
             (_, 0) => "Valid marker configuration.",
             (_, _) => "Review pending for imported markers.",
         };
+        self.draft(ui, score, recording, &media, &mut action);
+        let coverage = (count >= 2 && !stale && !outside_duration).then(|| {
+            let first = &recording.sync_markers[0];
+            let last = &recording.sync_markers[count - 1];
+            let full = score
+                .resolve(first.position)
+                .is_ok_and(|pos| pos.expanded_tick == 0)
+                && score.terminal_position() == Some(last.position);
+            (
+                if full {
+                    "Full score coverage"
+                } else {
+                    "Partial score coverage"
+                },
+                format!(
+                    "Video {} to {}",
+                    time_label(first.timestamp),
+                    time_label(last.timestamp)
+                ),
+            )
+        });
+        let title = format!("Saved markers · {count}");
+        let badge = coverage.as_ref().map_or("", |(badge, _)| badge);
+        design::section(ui, Mark::None, &title, badge, |ui| {
+            self.marker_table(ui, score, recording, &media, &mut action);
+            ui.small(status);
+            if let Some((_, span)) = &coverage {
+                ui.small(span);
+            }
+            self.clear_markers(ui, recording, &mut action);
+        });
+        self.imported_markers(ui, score, recording, &mut action);
+        action
+    }
+
+    /// The marker being added, edited or confirmed.
+    fn draft(
+        &mut self,
+        ui: &mut Ui,
+        score: &SyncScore<'_>,
+        recording: &mut Recording,
+        media: &Media,
+        action: &mut Action,
+    ) {
         let place = if self.score_end {
             "End of expanded score".to_owned()
         } else {
@@ -432,96 +477,85 @@ impl Editor {
                 || "Select a score position".to_owned(),
                 |bar| {
                     format!(
-                        "Selected · M{} beat {}",
+                        "Measure {} · Beat {}",
                         self.measure + 1,
                         self.offset / bar.meter.beat_ticks().unwrap_or(1) + 1
                     )
                 },
             )
         };
-        ui.strong(place);
-        self.occurrence_field(ui, score);
-        ui.horizontal_wrapped(|ui| {
-            ui.small(match (media.capture, media.parked_cue) {
-                (Some(time), _) => format!("Video {} · {}", time_label(time), media.status),
+        let (title, label) = match self.editing {
+            Editing::New => ("New marker", "Add marker"),
+            Editing::Marker(_) => ("Edit marker", "Save marker changes"),
+            Editing::Legacy(_) => ("Imported marker", "Confirm imported marker"),
+        };
+        design::section(ui, Mark::None, title, "", |ui| {
+            design::fact(ui, "Score position", &place);
+            self.occurrence_field(ui, score);
+            let time = match (media.capture, media.parked_cue) {
+                (Some(time), _) => time_label(time),
                 (_, Some(time)) => format!("Parked at {}", time_label(time)),
                 _ => media.status.to_owned(),
-            });
-            if !self.time.is_empty() {
-                ui.small(format!("Draft cue {}", self.time));
+            };
+            if self.time.is_empty() {
+                design::fact(ui, "Video time", &time);
+            } else {
+                design::fact(ui, "Entered video time", &self.time);
             }
-        });
-        let label = match self.editing {
-            Editing::New => "Add marker",
-            Editing::Marker(_) => "Save marker changes",
-            Editing::Legacy(_) => "Confirm imported marker",
-        };
-        ui.horizontal_wrapped(|ui| {
             let ready = self.selected_position(score).is_some()
                 && (!self.time.is_empty() || media.capture.is_some());
-            if ui.add_enabled_ui(ready, |ui| crate::ui::design::action(
-                ui, label, crate::ui::design::Action::Primary,
-            )).inner.on_disabled_hover_text(
-                "Select a score position and wait for a confirmed video cue, or enter a precise time.",
-            ).clicked() {
-                let timestamp = self.draft_timestamp(&media);
-                self.save(score, recording, media.duration, timestamp, &mut action);
-            }
-            if (!matches!(self.editing, Editing::New) || !self.time.is_empty())
-                && ui.button("Cancel edit").clicked() {
-                self.finish_edit();
+            let drafting = !matches!(self.editing, Editing::New) || !self.time.is_empty();
+            let width = design::share(ui, if drafting { 2 } else { 1 });
+            ui.horizontal(|ui| {
+                if drafting && design::wide_button(ui, "Cancel edit", width).clicked() {
+                    self.finish_edit();
+                }
+                if ui.add_enabled_ui(ready, |ui| {
+                    design::action_sized(ui, label, design::Action::Primary, width)
+                }).inner.on_disabled_hover_text(
+                    "Select a score position and wait for a confirmed video cue, or enter a precise time.",
+                ).clicked() {
+                    let timestamp = self.draft_timestamp(media);
+                    self.save(score, recording, media.duration, timestamp, action);
+                }
+            });
+            egui::CollapsingHeader::new("Precise marker details")
+                .open(std::mem::take(&mut self.open_precise).then_some(true))
+                .show(ui, |ui| {
+                    self.position_entry(ui, score);
+                    self.time_fields(ui, media, action);
+                    let label = ui.label("Description (optional)");
+                    ui.add(
+                        design::text_field(&mut self.description)
+                            .char_limit(512)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                });
+            if let Some(message) = &self.message {
+                ui.colored_label(ui.visuals().error_fg_color, message);
             }
         });
-        ui.small(status);
-        if count >= 2 && !stale && !outside_duration {
-            let first = &recording.sync_markers[0];
-            let last = &recording.sync_markers[count - 1];
-            let full = score
-                .resolve(first.position)
-                .is_ok_and(|pos| pos.expanded_tick == 0)
-                && score.terminal_position() == Some(last.position);
-            let coverage = if full {
-                "Full score coverage"
-            } else {
-                "Partial score coverage"
-            };
-            ui.small(format!(
-                "{coverage} · Video {} to {}",
-                time_label(first.timestamp),
-                time_label(last.timestamp),
-            ));
-        }
-        egui::CollapsingHeader::new("Precise marker details")
-            .open(std::mem::take(&mut self.open_precise).then_some(true))
-            .show(ui, |ui| {
-                self.position_fields(ui, score);
-                self.time_fields(ui, &media, &mut action);
-                let label = ui.label("Description (optional)");
-                ui.add(TextEdit::singleline(&mut self.description).char_limit(512))
-                    .labelled_by(label.id);
-            });
-        if let Some(message) = &self.message {
-            ui.colored_label(ui.visuals().error_fg_color, message);
-        }
-        self.marker_table(ui, score, recording, &media, &mut action);
+    }
+
+    fn clear_markers(&mut self, ui: &mut Ui, recording: &mut Recording, action: &mut Action) {
+        let any = !recording.sync_markers.is_empty() || !recording.markers.is_empty();
         if self.confirming_clear {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Remove all markers for this recording?");
-                if ui.button("Clear all markers").clicked() {
+            ui.label("Remove all markers for this recording?");
+            match design::button_row(ui, &["Keep markers", "Clear all markers"]) {
+                Some(1) => {
                     recording.sync_markers.clear();
                     recording.markers.clear();
-                    action.changed = count > 0 || pending > 0;
+                    action.changed = any;
                     self.confirming_clear = false;
                     self.finish_edit();
                 }
-                if ui.button("Keep markers").clicked() {
-                    self.confirming_clear = false;
-                }
-            });
-        } else if count + pending > 0 && ui.button("Clear markers…").clicked() {
+                Some(_) => self.confirming_clear = false,
+                None => {}
+            }
+        } else if any && design::button_row(ui, &["Clear markers…"]).is_some() {
             self.confirming_clear = true;
         }
-        action
     }
 
     fn finish_edit(&mut self) {
@@ -540,12 +574,18 @@ impl Editor {
     }
 
     pub(super) fn position_fields(&mut self, ui: &mut Ui, score: &SyncScore<'_>) {
-        ui.strong("Select score position");
+        self.position_entry(ui, score);
+        self.occurrence_field(ui, score);
+    }
+
+    fn position_entry(&mut self, ui: &mut Ui, score: &SyncScore<'_>) {
         if let Some(end) = score.terminal_position() {
-            ui.checkbox(&mut self.score_end, "End of expanded score")
-                .on_hover_text(
-                    "Place the anchor at the final playback barline, including repeats.",
-                );
+            design::switch_row(
+                ui,
+                &mut self.score_end,
+                "End of expanded score",
+                "Place the anchor at the final playback barline, including repeats.",
+            );
             if self.score_end {
                 return;
             }
@@ -554,14 +594,26 @@ impl Editor {
                 self.offset -= 1;
             }
         }
-        ui.horizontal_wrapped(|ui| {
+        let width = design::share(ui, 3);
+        let field = |ui: &mut Ui, name: &str, value: &mut u32, range| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    let label = ui.small(name);
+                    ui.add_sized(
+                        [width, design::spacing::CONTROL],
+                        DragValue::new(value).range(range),
+                    )
+                    .labelled_by(label.id)
+                },
+            )
+            .inner
+        };
+        ui.horizontal_top(|ui| {
             let mut number = self.measure + 1;
-            let label = ui.label("Measure");
-            if ui
-                .add(DragValue::new(&mut number).range(1..=score.song.measures.len() as u32))
-                .labelled_by(label.id)
-                .changed()
-            {
+            let last = score.song.measures.len() as u32;
+            if field(ui, "Measure", &mut number, 1..=last).changed() {
                 self.measure = number - 1;
                 self.offset = 0;
                 self.occurrence = None;
@@ -571,27 +623,16 @@ impl Editor {
             let last_tick = bar.duration_ticks().unwrap_or(1) - 1;
             let mut beat = self.offset / beat_ticks + 1;
             let mut within = self.offset % beat_ticks;
-            let label = ui.label("Beat");
-            if ui
-                .add(DragValue::new(&mut beat).range(1..=last_tick / beat_ticks + 1))
-                .labelled_by(label.id)
-                .changed()
-            {
+            if field(ui, "Beat", &mut beat, 1..=last_tick / beat_ticks + 1).changed() {
                 within = 0;
             }
             let beat_start = (beat - 1) * beat_ticks;
-            let label = ui.label("Ticks into beat");
-            ui.add(
-                DragValue::new(&mut within)
-                    .range(0..=last_tick.saturating_sub(beat_start).min(beat_ticks - 1)),
-            )
-            .labelled_by(label.id)
-            .on_hover_text(
+            let ticks = last_tick.saturating_sub(beat_start).min(beat_ticks - 1);
+            field(ui, "Ticks into beat", &mut within, 0..=ticks).on_hover_text(
                 "Use zero for the start of the beat. There are 480 ticks per quarter note.",
             );
             self.offset = beat_start + within;
         });
-        self.occurrence_field(ui, score);
     }
 
     fn occurrence_field(&mut self, ui: &mut Ui, score: &SyncScore<'_>) {
@@ -607,55 +648,30 @@ impl Editor {
                 self.occurrence = Some(0);
             }
             _ => {
-                ui.horizontal_wrapped(|ui| {
-                    let label = ui.label("Repeat occurrence");
-                    let mut number = self.occurrence.map_or(0, |index| index + 1);
-                    ui.add(
-                        DragValue::new(&mut number)
-                            .range(0..=occurrences as u32)
-                            .custom_formatter(|number, _| {
-                                if number == 0.0 {
-                                    "Choose".into()
-                                } else {
-                                    format!("{number:.0}")
-                                }
-                            }),
-                    )
-                    .labelled_by(label.id)
-                    .on_hover_text(
-                        "Choose which appearance of this measure to mark. Click to type a number.",
-                    );
-                    ui.label(format!("of {occurrences}"));
-                    self.occurrence = number.checked_sub(1);
-                });
+                let mut number = self.occurrence.map_or(0, |index| index + 1);
+                occurrence_entry(ui, "Repeat occurrence", &mut number, occurrences);
+                self.occurrence = number.checked_sub(1);
             }
         }
     }
 
     fn time_fields(&mut self, ui: &mut Ui, media: &Media, action: &mut Action) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(media.capture.is_some(), Button::new("Capture video time"))
-                .on_disabled_hover_text(
-                    "Load the selected video and wait for a confirmed player position.",
-                )
-                .clicked()
-                && let Some(time) = media.capture
-            {
-                self.time = time_label(time);
-                self.message = None;
-            }
-            let label = ui.label("Video time (m:ss.mmm)");
+        design::field_row(ui, "Video time (m:ss.mmm)", |ui| {
             ui.add(
-                TextEdit::singleline(&mut self.time)
-                    .desired_width(100.0)
+                design::text_field(&mut self.time)
+                    .desired_width(110.0)
                     .char_limit(24),
             )
-            .labelled_by(label.id);
-            let entered = parse_time(&self.time);
+        });
+        let entered = parse_time(&self.time);
+        let half = design::share(ui, 2);
+        let button = |ui: &mut Ui, enabled: bool, label: &str| {
+            ui.add_enabled_ui(enabled, |ui| design::wide_button(ui, label, half))
+                .inner
+        };
+        ui.horizontal(|ui| {
             for (caption, adjust) in [("−0.100 s", -100), ("+0.100 s", 100)] {
-                if ui
-                    .add_enabled(entered.is_some(), Button::new(caption))
+                if button(ui, entered.is_some(), caption)
                     .on_hover_text("Adjust the entered time by 100 milliseconds.")
                     .clicked()
                     && let Some(time) = entered
@@ -666,15 +682,21 @@ impl Editor {
                     ));
                 }
             }
-            if ui
-                .add_enabled(
-                    media.can_seek
-                        && entered
-                            .is_some_and(|time| media.duration.is_some_and(|end| time <= end)),
-                    Button::new("Seek to entered time"),
+        });
+        ui.horizontal(|ui| {
+            if button(ui, media.capture.is_some(), "Capture video time")
+                .on_disabled_hover_text(
+                    "Load the selected video and wait for a confirmed player position.",
                 )
                 .clicked()
+                && let Some(time) = media.capture
             {
+                self.time = time_label(time);
+                self.message = None;
+            }
+            let reachable = media.can_seek
+                && entered.is_some_and(|time| media.duration.is_some_and(|end| time <= end));
+            if button(ui, reachable, "Seek to entered time").clicked() {
                 action.seek_video = entered;
             }
         });
@@ -771,8 +793,7 @@ impl Editor {
         action: &mut Action,
     ) {
         if !recording.sync_markers.is_empty() {
-            ui.strong(format!("Saved markers · {}", recording.sync_markers.len()));
-            let row_height = ui.spacing().interact_size.y;
+            let row_height = design::spacing::CONTROL;
             ScrollArea::vertical()
                 .id_salt("sync_marker_table")
                 .max_height(175.0)
@@ -803,25 +824,22 @@ impl Editor {
                                 }
                             },
                         );
-                        let summary = format!(
-                            "{place} · {}{}",
-                            time_label(marker.timestamp),
-                            if marker.description.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" · {}", marker.description)
-                            }
-                        );
-                        if ui
-                            .add(
-                                Button::selectable(
-                                    self.selected_marker == Some(marker.id),
-                                    &summary,
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&summary)
-                            .clicked()
+                        let time = time_label(marker.timestamp);
+                        let title = if marker.description.is_empty() {
+                            place
+                        } else {
+                            format!("{place} · {}", marker.description)
+                        };
+                        let name = format!("{title} · {time}");
+                        if design::list_row(
+                            ui,
+                            self.selected_marker == Some(marker.id),
+                            &title,
+                            &time,
+                            &name,
+                        )
+                        .on_hover_text(&name)
+                        .clicked()
                         {
                             self.select_marker(score, marker);
                             action.focus_score = true;
@@ -835,9 +853,12 @@ impl Editor {
         {
             let id = marker.id;
             let valid = !score.stale(marker) && score.resolve(marker.position).is_ok();
-            ui.horizontal_wrapped(|ui| {
+            let width = design::share(ui, 3);
+            ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(valid, Button::new("Jump to marker"))
+                    .add_enabled_ui(valid, |ui| design::wide_button(ui, "Jump to", width))
+                    .inner
+                    .on_hover_text("Jump to this marker")
                     .clicked()
                 {
                     self.select_marker(score, marker);
@@ -846,50 +867,75 @@ impl Editor {
                         action.seek_video = Some(marker.timestamp);
                     }
                 }
-                if ui.button("Edit marker").clicked() {
+                if design::wide_button(ui, "Edit", width)
+                    .on_hover_text("Edit this marker")
+                    .clicked()
+                {
                     self.fill(score, marker, Editing::Marker(id));
                     self.reveal = !score.stale(marker);
                     self.open_precise = true;
                     action.focus_score = true;
                     ui.ctx().request_repaint();
                 }
-                if ui.button("Remove marker").clicked() {
+                if design::wide_button(ui, "Remove", width)
+                    .on_hover_text("Remove this marker")
+                    .clicked()
+                {
                     self.confirming_remove = Some(id);
                 }
             });
         }
         if let Some(id) = self.confirming_remove {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Remove this marker?");
-                if ui.button("Confirm removal").clicked() {
-                    action.changed |= self.remove_marker(recording, id);
-                }
-                if ui.button("Keep marker").clicked() {
-                    self.confirming_remove = None;
-                }
-            });
+            ui.label("Remove this marker?");
+            match design::button_row(ui, &["Keep marker", "Confirm removal"]) {
+                Some(1) => action.changed |= self.remove_marker(recording, id),
+                Some(_) => self.confirming_remove = None,
+                None => {}
+            }
         }
-        let mut remove_legacy = None;
-        if !recording.markers.is_empty() {
-            ui.collapsing("Imported markers for review", |ui| {
-                ui.label("These markers have no confirmed repeat occurrence. Review to use one as an anchor.");
-                let row_height = ui.spacing().interact_size.y;
-                ScrollArea::vertical().id_salt("legacy_sync_markers").max_height(140.0)
-                    .show_rows(ui, row_height, recording.markers.len(), |ui, rows| {
-                        for index in rows {
-                            let marker = &recording.markers[index];
-                            ui.horizontal_wrapped(|ui| {
+    }
+
+    fn imported_markers(
+        &mut self,
+        ui: &mut Ui,
+        score: &SyncScore<'_>,
+        recording: &mut Recording,
+        action: &mut Action,
+    ) {
+        if recording.markers.is_empty() {
+            return;
+        }
+        let mut remove = None;
+        let title = format!("Imported markers for review · {}", recording.markers.len());
+        design::group(ui, "", |ui| {
+            egui::CollapsingHeader::new(title)
+                .id_salt("imported_markers")
+                .show(ui, |ui| {
+                    ui.small("These markers have no confirmed repeat occurrence. Review to use one as an anchor.");
+                    ScrollArea::vertical()
+                        .id_salt("legacy_sync_markers")
+                        .max_height(180.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (index, marker) in recording.markers.iter().enumerate() {
                                 let place = match marker.position {
-                                    MusicalPosition::Measure { measure } => format!("Measure {}", measure + 1),
-                                    MusicalPosition::Beat { measure, beat } => format!("Measure {}, beat {}", measure + 1, beat + 1),
+                                    MusicalPosition::Measure { measure } => {
+                                        format!("Measure {}", measure + 1)
+                                    }
+                                    MusicalPosition::Beat { measure, beat } => {
+                                        format!("Measure {}, beat {}", measure + 1, beat + 1)
+                                    }
                                     MusicalPosition::Note { note_id } => format!("Note {note_id}"),
                                 };
-                                ui.label(format!("{place} · {}", time_label(marker.timestamp)));
-                                if ui.small_button("Remove imported marker").clicked() {
-                                    remove_legacy = Some(index);
-                                }
-                                if ui.small_button("Review").clicked() {
-                                    match score.review_position(marker) {
+                                design::fact(ui, &place, &time_label(marker.timestamp));
+                                let choice = ui
+                                    .push_id(index, |ui| {
+                                        design::button_row(ui, &["Remove imported marker", "Review"])
+                                    })
+                                    .inner;
+                                match choice {
+                                    Some(0) => remove = Some(index),
+                                    Some(_) => match score.review_position(marker) {
                                         Ok((measure, offset, occurrence)) => {
                                             self.editing = Editing::Legacy(index);
                                             self.measure = measure;
@@ -901,14 +947,14 @@ impl Editor {
                                             self.message = None;
                                         }
                                         Err(error) => self.message = Some(error.to_string()),
-                                    }
+                                    },
+                                    None => {}
                                 }
-                            });
-                        }
-                    });
-            });
-        }
-        if let Some(index) = remove_legacy {
+                            }
+                        });
+                });
+        });
+        if let Some(index) = remove {
             recording.markers.remove(index);
             action.changed = true;
             if matches!(self.editing, Editing::Legacy(_)) {
@@ -916,6 +962,25 @@ impl Editor {
             }
         }
     }
+}
+
+/// A repeat pass counted from one, where zero means it has not been chosen yet.
+pub(super) fn occurrence_entry(ui: &mut Ui, label: &str, number: &mut u32, count: usize) {
+    design::field_row(ui, label, |ui| {
+        ui.label(format!("of {count}"));
+        ui.add(
+            DragValue::new(number)
+                .range(0..=count as u32)
+                .custom_formatter(|value, _| {
+                    if value == 0.0 {
+                        "Choose".into()
+                    } else {
+                        format!("{value:.0}")
+                    }
+                }),
+        )
+        .on_hover_text("Choose which appearance of this measure to mark. Click to type a number.")
+    });
 }
 
 pub(super) fn time_label(time: Milliseconds) -> String {

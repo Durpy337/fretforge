@@ -20,7 +20,7 @@ use fretforge::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{FretForge, PlaybackSource, Workspace, audition, video::video_id};
+use super::{FretForge, PlaybackSource, Workspace, audition, design, video::video_id};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
@@ -170,64 +170,98 @@ impl FretForge {
         {
             return;
         }
-        ui.collapsing("Reference Synth", |ui| {
-            if ui.checkbox(&mut self.reference.enabled, "Enable reference synth")
-                .on_hover_text("Enable comparison with the local score at a confirmed video position.")
-                .changed() && !self.reference.enabled
-            {
+        let title = if self.reference.enabled {
+            "Reference Synth · On"
+        } else {
+            "Reference Synth · Off"
+        };
+        design::group(ui, "", |ui| {
+            egui::CollapsingHeader::new(title)
+                .id_salt("reference_synth")
+                .show(ui, |ui| self.reference_settings(ui));
+        });
+    }
+
+    fn reference_settings(&mut self, ui: &mut Ui) {
+        if design::switch_row(
+            ui,
+            &mut self.reference.enabled,
+            "Enable reference synth",
+            "Enable comparison with the local score at a confirmed video position.",
+        )
+        .changed()
+            && !self.reference.enabled
+        {
+            self.reference.cancel();
+        }
+        ui.add_enabled_ui(self.reference.enabled, |ui| {
+            let prefs = &mut self.preferences.reference;
+            design::slider(ui, "Reference volume", &mut prefs.volume, 0..=100, design::Unit::Percent)
+                .on_hover_text("Independent volume for this local audition.");
+            design::switch_row(
+                ui,
+                &mut prefs.muted,
+                "Reference mute",
+                "Mute the local reference while keeping its position.",
+            );
+            design::choices(
+                ui,
+                &mut prefs.selected_only,
+                &[(true, "Selected track only"), (false, "Full arrangement")],
+            );
+            ui.small(if prefs.selected_only {
+                "Follows the track shown in Practice. Its Mixer volume, pan and mute still apply."
+            } else {
+                "Uses every track's volume, pan, mute, solo and instrument from Mixer."
+            });
+            design::slider(ui, "Timing compensation", &mut prefs.compensation_ms, -500..=500, design::Unit::Milliseconds)
+                .on_hover_text("Click the value to type it. Positive delays the next local audition, negative advances it. Video position and sync markers stay unchanged.");
+            match design::button_row(ui, &["−10 ms", "Zero", "+10 ms"]) {
+                Some(1) => prefs.compensation_ms = 0,
+                Some(step) => {
+                    let delta = if step == 0 { -10 } else { 10 };
+                    prefs.compensation_ms = (prefs.compensation_ms + delta).clamp(-500, 500);
+                }
+                None => {}
+            }
+            if design::button_row(ui, &["Reset monitoring settings"]).is_some() {
+                *prefs = Preferences::default();
+                self.reference.enabled = false;
                 self.reference.cancel();
             }
-            ui.add_enabled_ui(self.reference.enabled, |ui| {
-                let prefs = &mut self.preferences.reference;
-                let mut reset = false;
-                ui.horizontal_wrapped(|ui| {
-                    crate::ui::design::slider(ui, "Reference volume", &mut prefs.volume, 0..=100, crate::ui::design::Unit::Percent)
-                        .on_hover_text("Independent volume for this local audition.");
-                    ui.checkbox(&mut prefs.muted, "Reference mute")
-                        .on_hover_text("Mute the local reference while keeping its position.");
-                    ui.radio_value(&mut prefs.selected_only, true, "Selected track only")
-                        .on_hover_text("Follow the track shown in Practice or the Advanced Sync preview. Its Mixer volume, pan and mute still apply.");
-                    ui.radio_value(&mut prefs.selected_only, false, "Full arrangement")
-                        .on_hover_text("Use track volume, pan, mute, solo and instrument settings from Mixer.");
-                });
-                ui.horizontal_wrapped(|ui| {
-                    crate::ui::design::slider(ui, "Timing compensation", &mut prefs.compensation_ms, -500..=500, crate::ui::design::Unit::Milliseconds)
-                        .on_hover_text("Click the value to type it. Positive delays the next local audition, negative advances it. Video position and sync markers stay unchanged.");
-                    for step in [-10, 10] {
-                        if ui.small_button(format!("{step:+} ms")).clicked() {
-                            prefs.compensation_ms = (prefs.compensation_ms + step).clamp(-500, 500);
-                        }
-                    }
-                    if ui.small_button("Zero").clicked() {
-                        prefs.compensation_ms = 0;
-                    }
-                    reset = ui.button("Reset monitoring settings").clicked();
-                });
-                if reset {
-                    *prefs = Preferences::default();
-                    self.reference.enabled = false;
-                    self.reference.cancel();
-                }
-            });
-            if self.reference.enabled {
-                if self.reference.active() {
-                    if ui.add_enabled(self.reference.returning.is_none(), egui::Button::new("Return to recording")).clicked() {
-                        self.return_from_reference();
-                    }
-                } else {
-                    ui.small("Pause and seek in the player, then audition the score from that position. Returning opens the recording at the same point.");
-                    if ui.add_enabled(
-                        self.session.source == PlaybackSource::YouTube && self.reference.worker.is_none(),
-                        egui::Button::new("Audition at video position"),
-                    ).clicked() && let Err(message) = self.start_reference() {
-                        self.reference.status = message;
-                    }
-                }
-                if !self.reference.status.is_empty() {
-                    ui.small(&self.reference.status);
-                }
-            }
         });
+        if !self.reference.enabled {
+            return;
+        }
+        let width = ui.available_width();
+        let main_action = |ui: &mut Ui, enabled: bool, label: &str| {
+            ui.add_enabled_ui(enabled, |ui| {
+                design::action_sized(ui, label, design::Action::Primary, width)
+            })
+            .inner
+            .clicked()
+        };
+        if self.reference.active() {
+            if main_action(
+                ui,
+                self.reference.returning.is_none(),
+                "Return to recording",
+            ) {
+                self.return_from_reference();
+            }
+        } else {
+            ui.small("Pause and seek in the player, then audition the score from that position. Returning opens the recording at the same point.");
+            let ready =
+                self.session.source == PlaybackSource::YouTube && self.reference.worker.is_none();
+            if main_action(ui, ready, "Audition at video position")
+                && let Err(message) = self.start_reference()
+            {
+                self.reference.status = message;
+            }
+        }
+        if !self.reference.status.is_empty() {
+            ui.small(&self.reference.status);
+        }
     }
 
     fn start_reference(&mut self) -> Result<(), String> {

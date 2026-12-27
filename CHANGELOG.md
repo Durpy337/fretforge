@@ -2,6 +2,19 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.3-D — Color themes, Edge Sweep and startup logo
+
+- Settings has five color themes (Violet, Ocean, Emerald, Sunset and Rose), a custom primary color, and gradient strength (Off, Soft or Bold). Each works in dark and light. Shades adjust so text stays readable, and playback, recording and warning colors never change.
+- A glint runs once around the edge of a button or icon when the pointer enters it. Reduced motion turns it off.
+- Fret numbers sit on rounded, beveled backgrounds.
+- On Windows, the logo appears while FretForge loads. A glow grows from its outline with the loading steps, then the logo fades as the window opens. Reduced motion shows it without animation.
+- Continuous drawing now sleeps between frames instead of waiting actively for the display.
+
+### Milestone 008-D.3-C — Sync tools
+
+- Redesigned Quick Sync as numbered steps, Assisted Sync as a checklist, and Advanced Sync with the new marker first and saved markers below. Every control is kept.
+- Reference Synth and the recording diagnostics now fold away in matching cards.
+
 ### Milestone 008-D.3-B2 — Remaining menus
 
 - Redesigned Practice options, the playback menus, Mixer, Settings, the tempo editor and New Song to match the new Metronome, Loop and Sections menus. Every control is kept.

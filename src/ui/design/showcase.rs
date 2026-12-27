@@ -33,7 +33,13 @@ pub(in crate::ui) struct Showcase {
 }
 
 impl Showcase {
-    pub fn show(&mut self, ctx: &Context, theme: &mut Theme, reduced_motion: bool) {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        theme: &mut Theme,
+        look: super::Look,
+        reduced_motion: bool,
+    ) {
         if !self.open {
             return;
         }
@@ -79,7 +85,7 @@ impl Showcase {
             });
         self.open = open && !dismiss;
         if previous != *theme {
-            super::apply(ctx, *theme, reduced_motion);
+            super::apply(ctx, *theme, look, reduced_motion);
         }
         if self.open && self.dialog {
             egui::Modal::new(egui::Id::new("design_preview_dialog")).show(ctx, |ui| {

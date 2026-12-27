@@ -1,7 +1,7 @@
 //! Shared Quick Sync controls for the recording editor and the Practice dock.
 use std::time::Instant;
 
-use eframe::egui::{self, Button, DragValue, Ui};
+use eframe::egui::{DragValue, Ui};
 use fretforge::{
     recording::{
         Milliseconds,
@@ -11,6 +11,7 @@ use fretforge::{
 };
 
 use super::Panel;
+use crate::ui::design::{self, Action, Mark};
 use fretforge::recording::{Recording, sync::SyncScore};
 
 pub(super) fn alignment_label(source: OffsetSource) -> &'static str {
@@ -26,64 +27,41 @@ fn set_offset(sync: &mut QuickSync, offset_ms: i64, source: OffsetSource) {
     sync.source = source;
 }
 
-fn controls(ui: &mut Ui, sync: &mut QuickSync, capture: Option<Milliseconds>) {
-    ui.small(alignment_label(sync.source));
+/// The offset, its nudges and its reset. These edit the saved value directly.
+fn fine_tune(ui: &mut Ui, sync: &mut QuickSync) {
     let mut offset = sync.offset_ms;
     let limit = (offset.unsigned_abs().div_ceil(1000) * 1000) as i64;
     let limit = limit.clamp(1_000, MAX_OFFSET_MS);
-    let label = ui.label(if sync.drift.is_some() {
+    let label = if sync.drift.is_some() {
         "First point offset"
     } else {
         "Offset"
-    });
+    };
     let hint = "Positive places the score later in the video. Negative means the recording starts after the song has begun.";
-    ui.horizontal_wrapped(|ui| {
-        let width = (ui.available_width() - 110.0).clamp(74.0, 300.0);
-        let slider =
-            crate::ui::design::slider::rail(ui, &mut offset, -limit..=limit, width, "Offset")
-                .labelled_by(label.id)
-                .on_hover_text(hint);
-        let entry = ui
-            .add(
-                DragValue::new(&mut offset)
-                    .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
-                    .custom_formatter(|number, _| format!("{number:+.0}"))
-                    .speed(1)
-                    .suffix(" ms"),
-            )
-            .labelled_by(label.id)
-            .on_hover_text(hint);
-        if slider.changed() || entry.changed() {
-            set_offset(sync, offset, OffsetSource::Manual);
-        }
-    });
+    let entry = design::field_row(ui, label, |ui| {
+        ui.add(
+            DragValue::new(&mut offset)
+                .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
+                .custom_formatter(|number, _| format!("{number:+.0}"))
+                .speed(1)
+                .suffix(" ms"),
+        )
+    })
+    .on_hover_text(hint);
+    let width = ui.available_width();
+    let slider =
+        design::slider::rail(ui, &mut offset, -limit..=limit, width, "Offset").on_hover_text(hint);
+    if slider.changed() || entry.changed() {
+        set_offset(sync, offset, OffsetSource::Manual);
+    }
+    if let Some(step) = design::button_row(ui, &["−100 ms", "−10 ms", "+10 ms", "+100 ms"]) {
+        let delta = [-100, -10, 10, 100][step];
+        set_offset(sync, sync.offset_ms + delta, OffsetSource::Manual);
+    }
     ui.small("+ later in video  ·  − earlier in video");
-    ui.horizontal_wrapped(|ui| {
-        for (label, delta) in [
-            ("−100 ms", -100),
-            ("−10 ms", -10),
-            ("+10 ms", 10),
-            ("+100 ms", 100),
-        ] {
-            if ui.button(label).clicked() {
-                set_offset(sync, sync.offset_ms + delta, OffsetSource::Manual);
-            }
-        }
-        if ui.button("Reset offset").clicked() {
-            set_offset(sync, 0, OffsetSource::Assumed);
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(capture.is_some() && sync.drift.is_none(), Button::new("Align song start"))
-            .on_hover_text("Set the song start to the confirmed video time.")
-            .on_disabled_hover_text("Wait for a confirmed video time. With drift correction configured, adjust or reset it below.")
-            .clicked()
-            && let Some(time) = capture
-        {
-            set_offset(sync, time.0 as i64, OffsetSource::Aligned);
-        }
-    });
+    if design::button_row(ui, &["Reset offset"]).is_some() {
+        set_offset(sync, 0, OffsetSource::Assumed);
+    }
 }
 
 impl Panel {
@@ -97,22 +75,70 @@ impl Panel {
         now: Instant,
     ) {
         let capture = self.confirmed_time(recording, now);
-        controls(ui, quick, capture);
-        ui.collapsing("Align a score position", |ui| {
+        let aligned = if quick.source == OffsetSource::Aligned {
+            Mark::Done
+        } else {
+            Mark::Step(1)
+        };
+        design::section(
+            ui,
+            aligned,
+            "Line up the start",
+            alignment_label(quick.source),
+            |ui| self.start_controls(ui, score, timeline, quick, capture),
+        );
+        design::section(ui, Mark::Step(2), "Fine-tune", "", |ui| {
+            fine_tune(ui, quick);
+        });
+        design::section(
+            ui,
+            Mark::Step(3),
+            "Fix drift",
+            drift_status(quick, score, timeline),
+            |ui| self.drift_controls(ui, score, timeline, quick, capture),
+        );
+    }
+
+    fn start_controls(
+        &mut self,
+        ui: &mut Ui,
+        score: &SyncScore<'_>,
+        timeline: &Timeline,
+        quick: &mut QuickSync,
+        capture: Option<Milliseconds>,
+    ) {
+        ui.small("Pause the video where the song begins.");
+        let ready = capture.is_some() && quick.drift.is_none();
+        let width = ui.available_width();
+        let start = ui
+            .add_enabled_ui(ready, |ui| {
+                design::action_sized(ui, "Align song start", Action::Primary, width)
+            })
+            .inner
+            .on_hover_text("Set the song start to the confirmed video time.")
+            .on_disabled_hover_text("Wait for a confirmed video time. With drift correction configured, adjust or reset it below.");
+        if start.clicked()
+            && let Some(time) = capture
+        {
+            set_offset(quick, time.0 as i64, OffsetSource::Aligned);
+        }
+        ui.collapsing("Align a score position instead", |ui| {
             self.editor.position_fields(ui, score);
             let position = self
                 .editor
                 .selected_position(score)
                 .and_then(|position| score.resolve(position).ok());
-            if ui
-                .add_enabled(
-                    position.is_some() && capture.is_some() && quick.drift.is_none(),
-                    Button::new("Align selected score position"),
-                )
+            let ready = position.is_some() && ready;
+            let width = ui.available_width();
+            let align = ui
+                .add_enabled_ui(ready, |ui| {
+                    design::wide_button(ui, "Align selected score position", width)
+                })
+                .inner
                 .on_disabled_hover_text(
                     "Choose the score position and wait for confirmed video time.",
-                )
-                .clicked()
+                );
+            if align.clicked()
                 && let (Some(position), Some(recorded)) = (position, capture)
             {
                 let authored_ms = score.order().at_written_tick(
@@ -127,11 +153,6 @@ impl Panel {
                 );
             }
         });
-        egui::CollapsingHeader::new(drift_status(quick, score, timeline))
-            .id_salt("quick_drift")
-            .show(ui, |ui| {
-                self.drift_controls(ui, score, timeline, quick, capture)
-            });
     }
 
     fn drift_controls(
@@ -142,7 +163,7 @@ impl Panel {
         quick: &mut QuickSync,
         capture: Option<Milliseconds>,
     ) {
-        ui.small("Capture two confirmed video times at distinct playback positions. Use points far apart for a more reliable correction.");
+        ui.small("Pause the video and capture two points far apart in the song.");
         ui.push_id("quick_drift_position", |ui| {
             self.editor.position_fields(ui, score)
         });
@@ -151,15 +172,19 @@ impl Panel {
             .selected_position(score)
             .filter(|&position| score.resolve(position).is_ok());
         let capture = selected.zip(capture);
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(capture.is_some(), Button::new("Set first alignment point")).clicked() {
+        let half = design::share(ui, 2);
+        let button = |ui: &mut Ui, enabled: bool, label: &str, width: f32| {
+            ui.add_enabled_ui(enabled, |ui| design::wide_button(ui, label, width))
+                .inner
+                .clicked()
+        };
+        let second_ready = self.editor.first_alignment.is_some() && capture.is_some();
+        ui.horizontal(|ui| {
+            if button(ui, capture.is_some(), "Set first point", half) {
                 self.editor.first_alignment = capture;
                 self.editor.alignment_error = None;
             }
-            if ui.add_enabled(
-                self.editor.first_alignment.is_some() && capture.is_some(),
-                Button::new("Set second alignment point"),
-            ).clicked()
+            if button(ui, second_ready, "Set second point", half)
                 && let (Some(first), Some(second)) = (self.editor.first_alignment, capture)
             {
                 match QuickSync::from_alignment_points(score, timeline, first, second) {
@@ -173,19 +198,18 @@ impl Panel {
                     ),
                 }
             }
-            if ui.add_enabled(
-                quick.drift.is_some() || self.editor.first_alignment.is_some(),
-                Button::new("Reset drift correction"),
-            ).clicked() {
-                if let Some((origin, _)) = quick.transform(score, timeline) {
-                    let source = quick.source;
-                    set_offset(quick, origin.round() as i64, source);
-                }
-                quick.drift = None;
-                self.editor.first_alignment = None;
-                self.editor.alignment_error = None;
-            }
         });
+        let resettable = quick.drift.is_some() || self.editor.first_alignment.is_some();
+        let width = ui.available_width();
+        if button(ui, resettable, "Reset drift correction", width) {
+            if let Some((origin, _)) = quick.transform(score, timeline) {
+                let source = quick.source;
+                set_offset(quick, origin.round() as i64, source);
+            }
+            quick.drift = None;
+            self.editor.first_alignment = None;
+            self.editor.alignment_error = None;
+        }
         if let Some((position, time)) = self.editor.first_alignment {
             ui.small(point_label(
                 "First capture",
@@ -229,11 +253,11 @@ impl Panel {
 
 fn drift_status(quick: &QuickSync, score: &SyncScore<'_>, timeline: &Timeline) -> &'static str {
     if quick.drift.is_none() {
-        "Drift correction · Optional"
+        "Optional"
     } else if quick.transform(score, timeline).is_some() {
-        "Drift correction · Active"
+        "Active"
     } else {
-        "Drift correction · Needs review"
+        "Needs review"
     }
 }
 
@@ -266,6 +290,7 @@ fn point_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui;
     use fretforge::{audio::repeats::PlaybackMap, music::Song, recording::sync::SyncPosition};
 
     #[test]
@@ -278,9 +303,10 @@ mod tests {
             };
             let mut sync = initial;
             let context = egui::Context::default();
+            crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, false);
             for _ in 0..2 {
                 let _ = context.run(egui::RawInput::default(), |context| {
-                    egui::CentralPanel::default().show(context, |ui| controls(ui, &mut sync, None));
+                    egui::CentralPanel::default().show(context, |ui| fine_tune(ui, &mut sync));
                 });
                 assert_eq!(sync, initial);
             }

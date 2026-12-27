@@ -335,7 +335,11 @@ impl FretForge {
                         );
                     }
                     if score.unresolved > 0 {
-                        ui.label(format!("{} notes have unresolved fingerings. Look for pitch labels below the strings.", score.unresolved));
+                        ui.label(format!(
+                            "{} {} unresolved fingerings. Look for pitch labels below the strings.",
+                            crate::ui::design::count(score.unresolved, "note"),
+                            if score.unresolved == 1 { "has" } else { "have" }
+                        ));
                     } else if score.strings.is_empty() {
                         ui.label("Pitch and rhythm");
                     }
@@ -869,6 +873,93 @@ mod session_tests {
     use super::*;
     use crate::ui::{PlaybackSource, projects::Document};
     use fretforge::{project::Project, recording::Recording};
+
+    /// Draws one mixer and returns every track volume slider it shows, in order.
+    fn volumes(
+        app: &mut FretForge,
+        ctx: &egui::Context,
+        quick: bool,
+        events: Vec<egui::Event>,
+    ) -> Vec<(egui::accesskit::NodeId, f64)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 1600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if quick {
+                    app.quick_mixer(ui);
+                } else {
+                    app.mix_workspace(ui);
+                }
+            });
+        });
+        let mut nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        nodes.retain(|(_, node)| {
+            node.role() == egui::accesskit::Role::Slider
+                && node
+                    .label()
+                    .is_some_and(|label| label.starts_with("Volume"))
+        });
+        let top = |node: &egui::accesskit::Node| node.bounds().map_or(0.0, |rect| rect.y0);
+        nodes.sort_by(|(_, a), (_, b)| top(a).total_cmp(&top(b)));
+        nodes
+            .iter()
+            .map(|(id, node)| (*id, node.numeric_value().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn both_mixers_always_show_and_play_the_same_volume() {
+        use egui::accesskit::{Action, ActionData, ActionRequest};
+        let demo = Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
+            .unwrap();
+        let mut app = FretForge::default();
+        let song = app.insert_session(Document::new(demo));
+        assert!(app.activate_session(song));
+        app.prepare_active_audio();
+        app.session.document.as_mut().unwrap().changes = Default::default();
+        let ctx = egui::Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        ctx.enable_accesskit();
+        let original = app.project().unwrap().song.tracks[1].mixer.volume;
+
+        for (quick, volume) in [(true, 30), (false, 71), (true, 0), (false, 88)] {
+            let sliders = volumes(&mut app, &ctx, quick, vec![]);
+            assert_eq!(sliders.len(), app.project().unwrap().song.tracks.len());
+            let others = [sliders[0].1, sliders[2].1];
+            let change = egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::SetValue,
+                target: sliders[1].0,
+                data: Some(ActionData::NumericValue(f64::from(volume))),
+            });
+            volumes(&mut app, &ctx, quick, vec![change]);
+            for view in [quick, !quick] {
+                let shown = volumes(&mut app, &ctx, view, vec![]);
+                assert_eq!(shown[1].1, f64::from(volume));
+                assert_eq!([shown[0].1, shown[2].1], others);
+            }
+            let track = &app.project().unwrap().song.tracks[1];
+            assert_eq!(track.mixer.volume, volume);
+            let mix = crate::ui::audition::track_mix(track, &app.preferences.audio);
+            assert_eq!(app.session.playback.gain(1), mix.mixer.gain);
+            assert!(app.session.document.as_ref().unwrap().dirty());
+        }
+
+        // Returning to the saved level leaves nothing to save, whichever mixer did it.
+        let target = volumes(&mut app, &ctx, true, vec![])[1].0;
+        let restore = egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::SetValue,
+            target,
+            data: Some(ActionData::NumericValue(f64::from(original))),
+        });
+        volumes(&mut app, &ctx, true, vec![restore]);
+        assert!(!app.session.document.as_ref().unwrap().dirty());
+    }
 
     #[test]
     fn alternating_sessions_retain_independent_score_and_view_state() {

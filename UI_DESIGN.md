@@ -181,3 +181,11 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 
 - A track shows one Sound list: Automatic first with the sound it chose, then five named sounds with play buttons. The list stays open while sounds are tried.
 - Technical instrument choices belong under Advanced. Do not show program numbers, libraries or SoundFonts in the simple view.
+
+## 008-D.4 Keyboard, motion and quick mixer
+
+- Tab stops only on controls that do something with the keyboard. `design::focus` skips scroll areas, scroll bars and window backgrounds. Call `focus::keep` for a thin draggable control such as a divider.
+- A menu closed from the keyboard returns focus to its button.
+- Reduced motion also covers animated scrolling, spinners (`design::busy`) and the text cursor. The playback cursor keeps moving.
+- Write counts with `design::count`. Give repeated controls a spoken name that says what they belong to.
+- **Instrument volumes** sits after Fretboard in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.

@@ -148,6 +148,22 @@ pub(super) struct Document {
 }
 
 impl Document {
+    /// Shows controls for every track, then records and plays whatever they changed.
+    /// The Mixer and the Practice quick mixer both edit tracks through here.
+    pub(super) fn mix_tracks(
+        &mut self,
+        playback: &mut super::audition::Audition,
+        mut edit: impl FnMut(&mut fretforge::music::Track),
+    ) {
+        for (index, track) in self.project.song.tracks.iter_mut().enumerate() {
+            let before = TrackSettings::read(track);
+            edit(track);
+            if self.changes.record_track(&mut self.revision, track, before) {
+                playback.mix_track(index, track);
+            }
+        }
+    }
+
     pub(in crate::ui) fn new(project: Project) -> Self {
         Self {
             project,
@@ -464,12 +480,14 @@ impl FretForge {
                 ui.label(&request.title);
                 let report = &export.report;
                 ui.label(format!(
-                    "Type 1 · {} PPQ · {} tracks · {} attacks",
-                    report.ppq, report.tracks, report.attacks
+                    "Type 1 · {} PPQ · {} · {}",
+                    report.ppq,
+                    super::design::count(report.tracks, "track"),
+                    super::design::count(report.attacks, "attack")
                 ));
                 ui.label(format!(
-                    "{} measures in playback order at the score tempo",
-                    report.expanded_measures
+                    "{} in playback order at the score tempo",
+                    super::design::count(report.expanded_measures, "measure")
                 ));
                 for warning in &report.warnings {
                     ui.small(*warning);

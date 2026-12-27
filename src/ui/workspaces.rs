@@ -117,9 +117,9 @@ impl FretForge {
                 for contributor in &song.contributors {
                     ui.label(format!("{} · {}", contributor.role, contributor.name));
                 }
-                ui.label(format!(
-                    "{} associated recordings",
-                    project.recordings.len()
+                ui.label(super::design::count(
+                    project.recordings.len(),
+                    "associated recording",
                 ));
                 self.action_button(ui, Action::Close);
             }
@@ -153,9 +153,9 @@ impl FretForge {
         let song = &project.song;
         ui.label(RichText::new(&song.title).size(21.0));
         ui.label(format!(
-            "{} tracks · {} measures",
-            song.tracks.len(),
-            song.measures.len()
+            "{} · {}",
+            super::design::count(song.tracks.len(), "track"),
+            super::design::count(song.measures.len(), "measure")
         ));
         if let (Some(tempo), Some(measure)) = (song.tempos.first(), song.measures.first()) {
             ui.label(format!(
@@ -274,10 +274,10 @@ fn track_summary(ui: &mut Ui, track: &Track) {
             .collect::<Vec<_>>()
             .join(" ");
         ui.label(format!(
-            "{} · {} strings · {} frets · {pitches}",
+            "{} · {} · {} · {pitches}",
             track.instrument.name,
-            tuning.open_strings().len(),
-            tuning.fret_count()
+            super::design::count(tuning.open_strings().len(), "string"),
+            super::design::count(tuning.fret_count(), "fret")
         ));
     } else {
         ui.label(&track.instrument.name);

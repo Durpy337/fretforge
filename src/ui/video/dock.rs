@@ -128,7 +128,10 @@ impl Panel {
                 response.widget_info(|| {
                     WidgetInfo::labeled(WidgetType::Other, true, "Resize YouTube player")
                 });
-                let ink = if response.hovered() || response.dragged() {
+                crate::ui::design::focus::keep(&response);
+                let ink = if response.has_focus() {
+                    ui.visuals().selection.stroke
+                } else if response.hovered() || response.dragged() {
                     ui.visuals().widgets.hovered.fg_stroke
                 } else {
                     ui.visuals().widgets.noninteractive.bg_stroke

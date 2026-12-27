@@ -118,8 +118,14 @@ impl Look {
         p.primary_end = readable(blend(p.primary, second, 0.3 * strength), p.on_primary);
         let tint = |base: Color32, hue: Color32, share: f32| {
             let mut share = share * strength;
-            // Quiet text sits on these surfaces, so back off until it stays readable.
-            while share > 0.01 && contrast(p.secondary, blend(base, hue, share)) < 4.6 {
+            // Quiet and status text sit on these surfaces, so back off until they stay readable.
+            let hard_to_read = |ground: Color32| {
+                contrast(p.secondary, ground) < 4.6
+                    || [p.warning, p.error, p.success]
+                        .iter()
+                        .any(|ink| contrast(*ink, ground) < 4.5)
+            };
+            while share > 0.01 && hard_to_read(blend(base, hue, share)) {
                 share *= 0.85;
             }
             blend(base, hue, share)
@@ -225,6 +231,26 @@ mod tests {
                         let got = contrast(fg, bg);
                         assert!(got >= target, "{look:?} {name}: {got}");
                     }
+                    for (name, ink) in [
+                        ("text", p.text),
+                        ("secondary", p.secondary),
+                        ("warning", p.warning),
+                        ("error", p.error),
+                        ("success", p.success),
+                    ] {
+                        for (place, ground) in [
+                            ("canvas", p.canvas),
+                            ("panel", p.panel),
+                            ("card", p.card),
+                            ("card glow", p.card_glow),
+                            ("raised", p.raised),
+                        ] {
+                            let got = contrast(ink, ground);
+                            assert!(got >= 4.5, "{look:?} {name} on {place}: {got}");
+                        }
+                    }
+                    // Only disabled rails and marks use this shade, never words.
+                    assert!(contrast(p.tertiary, p.card_glow) >= 3.0);
                 }
             }
         }

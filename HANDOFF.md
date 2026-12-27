@@ -4,30 +4,26 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit removes the glint from the window buttons. `6d59a1e` before it holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
+- Branch `ui-modernization`. The latest local commit removes the glint from the window buttons. `6d59a1e` before it holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-window-buttons.exe`
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-guitar-offline.exe` (browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-ease-of-use.exe`
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-ease-of-use-offline.exe` (browser disabled)
 
 ## Next step
 
-The minimize, maximize and close buttons no longer have the Edge Sweep glint, at the user's request. This is in the latest local commit.
+**008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved by the user, and committed. Part 1 (speed) comes next: frame time against the baseline below, processor use during playback, startup time, and memory with one song and several tabs. The user approved Parts 2 and 3 first.
 
-**008-D.3-E guitar sound** is implemented and committed locally in `6d59a1e`, approved by the user. Nothing is pushed. Ask the user which milestone comes next and give a summary review before starting it.
+- **Passed without changes:** 13 live tab-switching checks (position, track, mute, solo, speed, unsaved marks, one song playing at a time). Home, Practice, Arrange, Mixer and Settings were captured at 1280 x 720 (125% dark and 100% dark on the second monitor) and 1366 x 768 (125% light), and Home, Practice and Mixer at 2020 x 1340 (125% light). The leftmost tab scrolls fully into view when chosen.
+- **Fixed:** `design/focus.rs` makes Tab skip scroll areas, scroll bars and menu backgrounds, and returns focus to the opening button when a menu closes from the keyboard. Thin draggable controls must call `focus::keep`. Mixer controls name their track. The New Song beat unit has a name. The stacked player divider shows focus. Reduced motion also stops animated scrolling, busy spinners and caret blinking. Bold gradients back off where status text fell below 4.5:1. `design::count` writes counts with the right singular or plural.
+- **Added at the user's request:** an **Instrument volumes** button after Fretboard in the Practice toolbar, with one slider per track. It and the Mixer edit the same stored value through `Document::mix_tracks`. Narrow windows list it in Practice options.
+- **For the user to decide:** Esc does not close Find Songs Online; sidebar tips open over the next icon; the scroll bar overlaps the right edge of cards on Home and in menus.
 
-- **Recording:** FreePats FSBS Direct (CC0), in `assets/libraries/fretforge-raw-guitar.sf2`, built by `examples/build_guitar_bank.py`. The recorded GM bank lost programs 27 to 30. Both total 23 MiB more than before.
-- **Engine:** `src/audio/amp.rs` holds the amp. `Electric` in `synth.rs` plays the raw guitar for programs 27 to 30 of the Recorded library only. Compact and custom SoundFonts behave as before. A new tone starts with the next note, so ringing notes do not change.
-- **Palm mutes:** the user picked B (Chug) for clean, overdrive and distortion, and C (Heavy) for distortion on a seven-string. The rule is seven or more strings with distortion. `ScheduledNote::mute` carries the full length. Other instruments keep the short, soft imitation.
-- **Sound choice:** `Instrument::sound` holds the user's pick and `preset` stays what the song says. `Settings::sound` decides what plays. Automatic turns steel (25) into nylon (24) and jazz (26) into clean (27), only in the Recorded library.
-- **User's taste:** nylon is liked, FluidR3 steel is "too robotic". A better steel recording could be looked for later.
-- **Checked:** formatting, locked check, strict Clippy, builds, and tests (359 default, 345 offline, ten opt-ins skipped in each). Optimized 45-second renders of two songs took 2 to 3% of one core at 48 kHz with 256-frame blocks (0.9 to 1.8% before), with no limiting or dropped notes. Mixer and Settings were driven live on Windows 10. The user has not yet given listening notes on the in-app sound. The open Advanced section in Settings was checked by its control list, not by screenshot.
-
-Also outstanding: measure render times again against the baseline below. The user postponed this.
+008-D.3-E (guitar sound) is in the archive. The user has not yet given listening notes. Nylon is liked and FluidR3 steel is "too robotic", so a better steel recording could be looked for later.
 
 A semi-stripped Android version is planned after all major milestones, so effects must stay cheap.
 
@@ -42,7 +38,6 @@ Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and 
 - **Platform:** Windows 11 (including Snap Layout hover), Snap keyboard tiling, a missing WebView2 runtime, screen readers and other display scales are unverified.
 - **Recording:** native verification of restored video mute is outstanding. Stacked view leaves less score height on short windows.
 - **Sessions:** hard-link path aliases are not detected as the same project.
-- **Visual follow-ups from D.2-C, not confirmed resolved:** leftmost tab visibility in compact overflow, overflow tooltips covering neighbors, and singular or plural wording on Home.
 - **Practice limits:** loop sustain reconstruction approximates SoundFont phase. Numeric bookmarks can point to different music after edits.
 
 ## Working agreements with the user

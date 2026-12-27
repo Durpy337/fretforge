@@ -16,6 +16,7 @@ use crate::ui::{
 const HIT: f32 = 32.0;
 const GAP: f32 = 4.0;
 const LAYOUT_WIDTH: f32 = 40.0;
+const QUICK_MIXER: &str = "Instrument volumes";
 
 pub(super) fn height(ctx: &egui::Context) -> f32 {
     if super::super::header::compact(ctx) {
@@ -69,7 +70,7 @@ impl FretForge {
         let tuning_width = self.practice_tuning_width(ui);
         let following =
             self.preferences.tablature.auto_follow && self.session.practice.viewport.suspended;
-        let resume_inline = following && width >= 700.0;
+        let resume_inline = following && width >= 704.0;
         let right_width = sync_width
             + 2.0 * HIT
             + LAYOUT_WIDTH
@@ -78,7 +79,7 @@ impl FretForge {
             + if resume_inline { HIT + GAP } else { 0.0 };
         // Reserve the controls on either side before truncating the track name.
         let left_width =
-            3.0 * HIT + 7.0 + 6.0 * GAP + if overflow { 0.0 } else { 3.0 * (HIT + GAP) };
+            3.0 * HIT + 7.0 + 6.0 * GAP + if overflow { 0.0 } else { 4.0 * (HIT + GAP) };
         let instrument_width = width - left_width - right_width;
         let tuning_width = tuning_width.min((instrument_width - 96.0).max(76.0));
         let track_width =
@@ -154,6 +155,10 @@ impl FretForge {
                 }
                 if !overflow {
                     self.practice_fretboard_button(ui);
+                    let mixer = icon_control(ui, QUICK_MIXER, Icon::Mixer, None);
+                    popup(&mixer, bounds, 320.0, QUICK_MIXER, |ui| {
+                        self.quick_mixer(ui)
+                    });
                 }
                 ui.add_space((ui.available_width() - right_width).max(0.0));
 
@@ -281,18 +286,13 @@ impl FretForge {
                     || track.instrument.name.clone(),
                     |t| {
                         format!(
-                            "{} strings · {}",
-                            t.open_strings().len(),
+                            "{} · {}",
+                            crate::ui::design::count(t.open_strings().len(), "string"),
                             tuning::tuning_name(t)
                         )
                     },
                 );
-                let mix = match (track.mixer.muted, track.mixer.solo) {
-                    (true, true) => " · Muted · Solo",
-                    (true, false) => " · Muted",
-                    (false, true) => " · Solo",
-                    (false, false) => "",
-                };
+                let mix = mix_state(track);
                 let entry = format!("{}  ·  {details}{mix}", track_name(track));
                 let choice = toolbar_button(
                     ui,
@@ -481,6 +481,15 @@ fn track_name(track: &Track) -> &str {
         &track.instrument.name
     } else {
         &track.name
+    }
+}
+
+fn mix_state(track: &Track) -> &'static str {
+    match (track.mixer.muted, track.mixer.solo) {
+        (true, true) => " · Muted · Solo",
+        (true, false) => " · Muted",
+        (false, true) => " · Solo",
+        (false, false) => "",
     }
 }
 

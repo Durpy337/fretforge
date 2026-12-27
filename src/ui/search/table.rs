@@ -485,7 +485,7 @@ impl Search {
                                 ui.label(instrument);
                             }
                             if let Some(count) = track.metadata.string_count {
-                                ui.label(format!("{count} strings"));
+                                ui.label(crate::ui::design::count(count, "string"));
                             }
                             if let Some(tuning) = &track.metadata.tuning {
                                 if let Some(name) = track.tuning_name {

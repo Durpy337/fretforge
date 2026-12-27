@@ -756,6 +756,11 @@ impl Audition {
         self.send(Command::Mix { track: index, mix });
     }
 
+    #[cfg(test)]
+    pub fn gain(&self, index: usize) -> f32 {
+        self.mixes[index].mixer.gain
+    }
+
     pub fn set_master(&mut self, value: u8) {
         self.settings.master = value.min(100);
         self.send(Command::Master(f32::from(self.settings.master) / 100.0));

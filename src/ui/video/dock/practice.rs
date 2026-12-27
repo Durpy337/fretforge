@@ -268,6 +268,7 @@ impl Panel {
             response.widget_info(|| {
                 WidgetInfo::labeled(WidgetType::Other, true, "Resize recording dock")
             });
+            crate::ui::design::focus::keep(&response);
             tooltips::show(
                 &response,
                 "Resize recording dock. Double-click or press Home to reset. Arrow keys adjust the width.",

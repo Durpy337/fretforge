@@ -3,6 +3,7 @@
 // The release build exposes only the controls adopted by the current workspace layouts.
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod controls;
+pub(crate) mod focus;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod icons;
 mod look;
@@ -36,12 +37,26 @@ pub(crate) use controls::{
 pub(crate) use icons::{BRAND, Icon, brand};
 pub(crate) use look::{Gradients, Look, Preset};
 pub(crate) use palette::Palette;
-pub(crate) use slider::{Unit, slider};
+pub(crate) use slider::{Unit, named_slider, slider};
 pub(crate) use surface::{
     edge_sweep, flat, gradient, no_sweep, paint_canvas, paint_dock, paint_header, sweep_inset,
     sweep_radius,
 };
 pub(crate) use typography::Type;
+
+/// Writes a count with its noun, such as "1 track" or "3 tracks".
+pub(crate) fn count(number: impl std::fmt::Display, noun: &str) -> String {
+    let number = number.to_string();
+    let plural = if number == "1" { "" } else { "s" };
+    format!("{number} {noun}{plural}")
+}
+
+/// Shows that work is under way. The text beside it says so when motion is reduced.
+pub(crate) fn busy(ui: &mut egui::Ui) {
+    if ui.style().animation_time > 0.0 {
+        ui.spinner();
+    }
+}
 
 pub(super) fn initialize(ctx: &Context, theme: Theme, reduced_motion: bool) {
     typography::install(ctx);
@@ -132,6 +147,13 @@ pub(super) fn apply(ctx: &Context, theme: Theme, look: Look, reduced_motion: boo
     style.interaction.tooltip_grace_time = motion::TOOLTIP_GRACE;
     style.interaction.show_tooltips_only_when_still = false;
     style.animation_time = if reduced_motion { 0.0 } else { motion::POPUP };
+    // Scrolling to a control and the text caret are movement too.
+    style.scroll_animation = if reduced_motion {
+        egui::style::ScrollAnimation::none()
+    } else {
+        Default::default()
+    };
+    style.visuals.text_cursor.blink = !reduced_motion;
     typography::apply(&mut style);
     ctx.set_style(style);
 }
@@ -140,6 +162,13 @@ pub(super) fn apply(ctx: &Context, theme: Theme, look: Look, reduced_motion: boo
 mod tests {
     use super::*;
     use crate::ui::preferences::Preferences;
+
+    #[test]
+    fn counted_words_match_their_number() {
+        assert_eq!(count(0, "track"), "0 tracks");
+        assert_eq!(count(1, "track"), "1 track");
+        assert_eq!(count(12, "track"), "12 tracks");
+    }
 
     #[test]
     fn theme_can_change_in_place_and_reduced_motion_keeps_help() {
@@ -158,6 +187,8 @@ mod tests {
         assert_eq!(egui::TextStyle::Body.resolve(&light), body);
         assert_eq!(light.animation_time, 0.0);
         assert_eq!(light.interaction.tooltip_delay, motion::TOOLTIP_DELAY);
+        assert_eq!(light.scroll_animation, egui::style::ScrollAnimation::none());
+        assert!(!light.visuals.text_cursor.blink);
 
         let previous: Preferences = serde_json::from_str(r#"{"theme":"Light"}"#).unwrap();
         assert!(!previous.reduced_motion);

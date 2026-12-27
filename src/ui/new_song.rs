@@ -252,7 +252,7 @@ impl NewSong {
                 .on_hover_text("Quarter-note beats per minute.")
         });
         design::field_row(ui, "Time signature", |ui| {
-            ComboBox::from_id_salt("meter_denominator")
+            let beat = ComboBox::from_id_salt("meter_denominator")
                 .selected_text(self.meter.denominator.to_string())
                 .width(64.0)
                 .show_ui(ui, |ui| {
@@ -264,7 +264,17 @@ impl NewSong {
                             denominator.to_string(),
                         );
                     }
-                });
+                })
+                .response;
+            beat.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(
+                    egui::WidgetType::ComboBox,
+                    beat.enabled(),
+                    "Time signature beat unit",
+                );
+                info.current_text_value = Some(self.meter.denominator.to_string());
+                info
+            });
             ui.label("/");
             ui.add(DragValue::new(&mut self.meter.beats).range(1..=u8::MAX))
                 .on_hover_text("Beats per measure.")

@@ -63,7 +63,7 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 008-D.3-C | Ready for review. Quick, Assisted and Advanced Sync use the chosen layouts. |
 | 008-D.3-D | Ready for review. Five color themes, a custom primary color, gradient strength, Edge Sweep hover, beveled fret numbers, a startup logo and steadier frame pacing. Render times are not measured yet. |
 | 008-D.3-E | Completed in a local commit. Raw electric guitar recording with a built-in amplifier, full-length palm mutes, automatic sounds and a short sound list. |
-| 008-D.4 | UI usability, accessibility and performance testing. |
+| 008-D.4 | Ease of use and accessibility are complete, with a quick mixer in the Practice toolbar. Performance measurements remain. |
 | 009 | Advanced arrangement optimization. Physical candidate positions, bounded search, unresolved-note reports and saved alternate selection were delivered early in 006-C.1. |
 | 010 | Synchronized composition editing, standard notation, articulation editing, undo/redo, and explicit retuning and transposition. The Practice and Sync Editor tempo utility was delivered during 008-C.1.1-B. Integrate tempo editing with the Composer and its undo history. Keep recording corrections and anchors separate from authored tempo edits. |
 | Public release | Confirm first-release scope, choose an open-source license, validate Windows 10 and 11, and prepare distribution and documentation. |

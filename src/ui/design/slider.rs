@@ -115,6 +115,57 @@ pub(crate) fn rail<N: Numeric>(
     .inner
 }
 
+/// The value as an editable number.
+fn entry<N: Numeric>(
+    ui: &mut Ui,
+    value: &mut N,
+    range: &RangeInclusive<N>,
+    unit: Unit,
+) -> Response {
+    let entry = DragValue::new(value).range(range.clone());
+    ui.add(match unit {
+        Unit::None => entry,
+        Unit::Percent => entry.suffix("%"),
+        Unit::Milliseconds => entry.suffix(" ms"),
+        Unit::Seconds => entry.suffix(" s").speed(0.1).max_decimals(1),
+        Unit::Fraction => entry
+            .speed(0.01)
+            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
+            .custom_parser(|text| {
+                let text = text.trim().trim_end_matches('%').trim();
+                text.parse::<f64>().ok().map(|percent| percent / 100.0)
+            }),
+    })
+}
+
+/// A slider whose label is a name from the song. Long names are cut short to keep the value in
+/// view, and `spoken` tells screen readers what the slider changes.
+pub(crate) fn named_slider<N: Numeric>(
+    ui: &mut Ui,
+    label: &str,
+    spoken: &str,
+    value: &mut N,
+    range: RangeInclusive<N>,
+    unit: Unit,
+) -> Response {
+    let width = ui.available_width().min(WIDEST);
+    let across = egui::Layout::right_to_left(egui::Align::Center);
+    let size = vec2(width, ui.spacing().interact_size.y);
+    let entry = ui
+        .allocate_ui_with_layout(size, across, |ui| {
+            let entry = entry(ui, value, &range, unit);
+            let name = egui::Layout::left_to_right(egui::Align::Center);
+            ui.with_layout(name, |ui| {
+                ui.add(egui::Label::new(Type::Body.text(label)).truncate());
+            });
+            entry
+        })
+        .inner;
+    ui.ctx()
+        .accesskit_node_builder(entry.id, |node| node.set_label(spoken));
+    rail(ui, value, range, width, spoken).union(entry)
+}
+
 /// A label with an editable value above a full-width rail.
 pub(crate) fn slider<N: Numeric>(
     ui: &mut Ui,
@@ -130,22 +181,7 @@ pub(crate) fn slider<N: Numeric>(
         |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
-            let entry = super::controls::field_row(ui, label, |ui| {
-                let entry = DragValue::new(value).range(range.clone());
-                ui.add(match unit {
-                    Unit::None => entry,
-                    Unit::Percent => entry.suffix("%"),
-                    Unit::Milliseconds => entry.suffix(" ms"),
-                    Unit::Seconds => entry.suffix(" s").speed(0.1).max_decimals(1),
-                    Unit::Fraction => entry
-                        .speed(0.01)
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
-                        .custom_parser(|text| {
-                            let text = text.trim().trim_end_matches('%').trim();
-                            text.parse::<f64>().ok().map(|percent| percent / 100.0)
-                        }),
-                })
-            });
+            let entry = super::controls::field_row(ui, label, |ui| entry(ui, value, &range, unit));
             rail(ui, value, range, width, label).union(entry)
         },
     )

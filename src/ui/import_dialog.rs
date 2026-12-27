@@ -21,6 +21,7 @@ use fretforge::import::{
 use rfd::FileDialog;
 use uuid::Uuid;
 
+use super::design;
 use super::{projects::recent_label, tab::tuning::Settings};
 
 #[derive(Default)]
@@ -614,12 +615,11 @@ impl Dialog {
                     self.show_progress(ui);
                 } else if let Some(prepared) = &self.prepared {
                     ui.label(egui::RichText::new(&prepared.project.song.title).strong());
-                let count = prepared.project.song.tracks.len();
-                ui.label(format!("{count} {} ready", if count == 1 { "track" } else { "tracks" }));
+                ui.label(format!("{} ready", design::count(prepared.project.song.tracks.len(), "track")));
                     if let Some((_, report)) = &prepared.guitar {
-                        ui.label(format!("{} notes assigned · {} unresolved", report.assigned, report.unresolved));
+                        ui.label(format!("{} assigned · {} unresolved", design::count(report.assigned, "note"), report.unresolved));
                         if report.incompatible_passages + report.articulation_conflicts > 0 {
-                            ui.label(format!("{} conflicting onsets · {} technique links to review", report.incompatible_passages, report.articulation_conflicts));
+                            ui.label(format!("{} · {} to review", design::count(report.incompatible_passages, "conflicting onset"), design::count(report.articulation_conflicts, "technique link")));
                         }
                         if !report.problem_measures.is_empty() {
                             let measures = report.problem_measures.iter().take(16).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
@@ -703,7 +703,7 @@ impl Dialog {
         {
             match progress {
                 Progress::Connecting => {
-                    ui.spinner();
+                    design::busy(ui);
                     ui.label("Connecting to the score server…");
                 }
                 Progress::Downloading { received, total } => {
@@ -711,19 +711,19 @@ impl Dialog {
                     if let Some(total) = total.filter(|total| *total > 0) {
                         ui.add(egui::ProgressBar::new(received as f32 / total as f32).text(label));
                     } else {
-                        ui.spinner();
+                        design::busy(ui);
                         ui.label(label);
                     }
                 }
                 Progress::Parsing => {
-                    ui.spinner();
+                    design::busy(ui);
                     ui.label("Validating the downloaded score…");
                 }
             }
             return;
         }
         ui.horizontal(|ui| {
-            ui.spinner();
+            design::busy(ui);
             ui.label(if self.job.draining() {
                 "Finishing the cancelled job…"
             } else if self.candidate.is_some() {
@@ -847,8 +847,8 @@ impl Dialog {
                 ui.strong(title);
             }
             ui.small(format!(
-                "Metadata · song {song} · revision {revision} · {} tracks",
-                metadata.track_count()
+                "Metadata · song {song} · revision {revision} · {}",
+                design::count(metadata.track_count(), "track")
             ));
         }
         ui.separator();
@@ -1027,9 +1027,9 @@ impl Dialog {
         }
         let seconds = preview.seconds.max(0.0).round() as u64;
         ui.label(format!(
-            "{} tracks · {} measures · {}:{:02}{}",
-            preview.tracks.len(),
-            report.measures,
+            "{} · {} · {}:{:02}{}",
+            design::count(preview.tracks.len(), "track"),
+            design::count(report.measures, "measure"),
             seconds / 60,
             seconds % 60,
             if preview.written_duration {
@@ -1073,9 +1073,9 @@ impl Dialog {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!(
-                    "{} of {} tracks selected",
+                    "{} of {} selected",
                     self.selected.len(),
-                    preview.tracks.len()
+                    design::count(preview.tracks.len(), "track")
                 ));
                 if ui.button("Select all tracks").clicked() {
                     self.selected = candidate.all_tracks();
@@ -1101,8 +1101,8 @@ impl Dialog {
                     }
                     ui.collapsing("Track details", |ui| {
                         ui.small(format!(
-                            "{} notes{}",
-                            info.notes,
+                            "{}{}",
+                            design::count(info.notes, "note"),
                             if info.percussion {
                                 " · percussion"
                             } else {
@@ -1117,8 +1117,8 @@ impl Dialog {
                                 .collect::<Vec<_>>()
                                 .join(" ");
                             ui.small(format!(
-                                "{} strings · {pitches}",
-                                tuning.open_strings().len()
+                                "{} · {pitches}",
+                                design::count(tuning.open_strings().len(), "string")
                             ));
                         }
                         if let Some(source) = report.tracks.get(i) {

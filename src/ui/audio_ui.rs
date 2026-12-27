@@ -348,9 +348,9 @@ impl FretForge {
                     Ok(info) => {
                         ui.collapsing(
                             format!(
-                                "{} · {} presets · {:.1} MiB",
+                                "{} · {} · {:.1} MiB",
                                 info.name,
-                                info.presets.len(),
+                                design::count(info.presets.len(), "preset"),
                                 info.bytes as f64 / 1048576.0
                             ),
                             |ui| {
@@ -553,21 +553,14 @@ impl FretForge {
             if document.project.song.tracks.is_empty() {
                 ui.label("This project has no instrument tracks.");
             }
-            for (index, track) in document.project.song.tracks.iter_mut().enumerate() {
-                let before = super::projects::TrackSettings::read(track);
+            let settings = &self.preferences.audio;
+            document.mix_tracks(&mut self.session.playback, |track| {
                 ui.push_id(track.id, |ui| {
                     design::group(ui, "", |ui| {
-                        let settings = &self.preferences.audio;
                         track_strip(ui, track, settings, trying, can_audition, &mut play);
                     });
                 });
-                if document
-                    .changes
-                    .record_track(&mut document.revision, track, before)
-                {
-                    self.session.playback.mix_track(index, track);
-                }
-            }
+            });
         } else {
             ui.label("Open a project to mix its tracks.");
         }
@@ -690,6 +683,11 @@ fn track_strip(
     can_audition: bool,
     play: &mut Option<u8>,
 ) {
+    // Every strip has the same controls, so screen readers announce which track they belong to.
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(egui::accesskit::Role::Group);
+        node.set_label(track.name.as_str());
+    });
     ui.horizontal(|ui| {
         let size = egui::vec2(32.0, design::spacing::COMPACT_CONTROL);
         let names = (ui.available_width() - 2.0 * (size.x + design::spacing::DEFAULT)).max(40.0);
@@ -706,7 +704,7 @@ fn track_strip(
             ("M", "Mute", &mut track.mixer.muted),
             ("S", "Solo", &mut track.mixer.solo),
         ] {
-            let response = design::tile(ui, *value, glyph, name, size);
+            let response = design::tile(ui, *value, glyph, &format!("{name} {}", track.name), size);
             design::tooltips::show(
                 &response,
                 format!("{name} this track in the saved project."),

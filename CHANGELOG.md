@@ -2,6 +2,16 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 008-D.4 — Usability and accessibility
+
+- **Instrument volumes** in the Practice toolbar has a volume slider for each instrument. It changes the same levels as the Mixer.
+- Tab moves only between controls. It no longer stops on scroll areas, scroll bars and menu backgrounds.
+- Closing a menu from the keyboard returns to the button that opened it.
+- Screen readers hear which track each Mixer control belongs to, and the beat unit in New Song has a name. The player divider in stacked view shows keyboard focus.
+- Reduced motion also stops animated scrolling, busy spinners and the blinking text cursor.
+- With Bold gradients, status text on cards keeps its full contrast.
+- Counts read correctly, such as "1 track" instead of "1 tracks".
+
 ### Milestone 008-D.3-E — Guitar sound
 
 - Clean, overdriven and distorted electric guitars now use a raw guitar recording played through a built-in amplifier and speaker.

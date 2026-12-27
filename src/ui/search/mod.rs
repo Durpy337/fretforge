@@ -157,14 +157,14 @@ impl Preferences {
                 }
             }).response.on_hover_text("Exact open-string pitches, lowest string first");
             name_combo(&response, "Tuning", &tuning);
-            let strings = self.strings.map_or_else(|| "Any strings".into(), |n| format!("{n} strings"));
+            let strings = self.strings.map_or_else(|| "Any strings".into(), |n| crate::ui::design::count(n, "string"));
             let response = ComboBox::from_id_salt("catalog_strings")
                 .selected_text(&strings)
                 .height(270.0).show_ui(ui, |ui| {
                     crate::ui::design::option(ui, &mut self.strings, None, "Any strings");
                     let common_counts = [4, 5, 6, 7, 8];
                     for strings in common_counts.into_iter().chain((1..=128).filter(|count| !common_counts.contains(count))) {
-                        crate::ui::design::option(ui, &mut self.strings, Some(strings), format!("{strings} strings"));
+                        crate::ui::design::option(ui, &mut self.strings, Some(strings), crate::ui::design::count(strings, "string"));
                     }
                 })
                 .response.on_hover_text("String count filter");
@@ -414,7 +414,7 @@ impl Search {
                         false
                     }
                     ProviderState::Searching => {
-                        ui.spinner();
+                        crate::ui::design::busy(ui);
                         ui.label("Searching…");
                         false
                     }

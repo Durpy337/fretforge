@@ -2,6 +2,19 @@
 
 Finished milestone sections moved verbatim from [HANDOFF.md](HANDOFF.md), newest first. Read this file only by targeted search. Status lines, paths and next steps describe the time of writing.
 
+## 008-D.3-E Guitar sound and window buttons
+
+The minimize, maximize and close buttons no longer have the Edge Sweep glint, at the user's request. This is in the latest local commit.
+
+**008-D.3-E guitar sound** is implemented and committed locally in `6d59a1e`, approved by the user. Nothing is pushed. Ask the user which milestone comes next and give a summary review before starting it.
+
+- **Recording:** FreePats FSBS Direct (CC0), in `assets/libraries/fretforge-raw-guitar.sf2`, built by `examples/build_guitar_bank.py`. The recorded GM bank lost programs 27 to 30. Both total 23 MiB more than before.
+- **Engine:** `src/audio/amp.rs` holds the amp. `Electric` in `synth.rs` plays the raw guitar for programs 27 to 30 of the Recorded library only. Compact and custom SoundFonts behave as before. A new tone starts with the next note, so ringing notes do not change.
+- **Palm mutes:** the user picked B (Chug) for clean, overdrive and distortion, and C (Heavy) for distortion on a seven-string. The rule is seven or more strings with distortion. `ScheduledNote::mute` carries the full length. Other instruments keep the short, soft imitation.
+- **Sound choice:** `Instrument::sound` holds the user's pick and `preset` stays what the song says. `Settings::sound` decides what plays. Automatic turns steel (25) into nylon (24) and jazz (26) into clean (27), only in the Recorded library.
+- **User's taste:** nylon is liked, FluidR3 steel is "too robotic". A better steel recording could be looked for later.
+- **Checked:** formatting, locked check, strict Clippy, builds, and tests (359 default, 345 offline, ten opt-ins skipped in each). Optimized 45-second renders of two songs took 2 to 3% of one core at 48 kHz with 256-frame blocks (0.9 to 1.8% before), with no limiting or dropped notes. Mixer and Settings were driven live on Windows 10. The user has not yet given listening notes on the in-app sound. The open Advanced section in Settings was checked by its control list, not by screenshot.
+
 ## 008-D.2-E.4 Reliable YouTube looping ready for review
 
 **Play from A** had two causes of failure. YouTube revises its reported duration when a fresh cue starts playing (601.000 to 600.061 s in the test video), and any change discarded the active loop. The loop now continues while its mapped A and B are unchanged. Separately, when the player was already at A, the runner skipped the seek without clearing it. The first Playing report then triggered a needless seek that waited for a paused landing. The runner now clears it before Play. Neither cause was in the bridge, which is unchanged.

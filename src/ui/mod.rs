@@ -127,6 +127,7 @@ impl eframe::App for FretForge {
         self.pace.wait(frame.info().cpu_usage);
         let popup_was_open = egui::Popup::is_any_open(context);
         design::tooltips::update_input(context);
+        design::focus::update(context);
         self.prepare_active_audio();
         if std::mem::take(&mut self.reset_project_input) {
             self.header.reset();

@@ -5,7 +5,7 @@ use eframe::egui::Ui;
 use fretforge::recording::sync::SyncScore;
 
 use super::super::{DisplayTab, display_settings, practice_controls};
-use super::{FretForge, PracticeTool};
+use super::{FretForge, PracticeTool, QUICK_MIXER, mix_state, track_name};
 use crate::ui::{design, video::sync::Projection};
 
 impl FretForge {
@@ -69,6 +69,7 @@ impl FretForge {
                         .or(navigation.take());
                 });
             }
+            ui.collapsing(QUICK_MIXER, |ui| self.quick_mixer(ui));
             let open = &mut self.session.practice.show_fretboard;
             if ui.toggle_value(open, "Fretboard").changed() {
                 ui.close();
@@ -76,6 +77,35 @@ impl FretForge {
             return navigation;
         }
         None
+    }
+
+    /// One volume slider per instrument. These are the Mixer's own values, not copies.
+    pub(in crate::ui::tab) fn quick_mixer(&mut self, ui: &mut Ui) {
+        let Some(document) = &mut self.session.document else {
+            return;
+        };
+        if document.project.song.tracks.is_empty() {
+            ui.label("This project has no instrument tracks.");
+            return;
+        }
+        let playback = &mut self.session.playback;
+        design::group(ui, "", |ui| {
+            document.mix_tracks(playback, |track| {
+                ui.push_id(track.id, |ui| {
+                    let label = format!("{}{}", track_name(track), mix_state(track));
+                    let spoken = format!("Volume {}", track_name(track));
+                    let volume = &mut track.mixer.volume;
+                    design::named_slider(
+                        ui,
+                        &label,
+                        &spoken,
+                        volume,
+                        0..=100,
+                        design::Unit::Percent,
+                    );
+                });
+            });
+        });
     }
 
     pub(super) fn practice_tool(

@@ -92,9 +92,9 @@ impl Fretboard {
             format!(" · Capo {capo}")
         };
         ui.label(Type::Secondary.text(format!(
-            "{} strings · {} playable frets{capo_label}",
-            tuning.open_strings().len(),
-            tuning.fret_count()
+            "{} · {}{capo_label}",
+            crate::ui::design::count(tuning.open_strings().len(), "string"),
+            crate::ui::design::count(tuning.fret_count(), "playable fret")
         )));
         ui.horizontal_wrapped(|ui| {
             crate::ui::design::checkbox(ui, &mut self.left, "Left-handed");

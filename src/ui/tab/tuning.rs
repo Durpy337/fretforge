@@ -239,11 +239,11 @@ pub(super) fn tuning_details(
         let capo = visual.map_or(0, |a| a.capo);
         details.push_str(&format!(
             "
-{} · {} strings · {} frets
+{} · {} · {}
 Open strings: {}",
             tuning_name(tuning),
-            tuning.open_strings().len(),
-            tuning.fret_count().saturating_add(capo),
+            crate::ui::design::count(tuning.open_strings().len(), "string"),
+            crate::ui::design::count(tuning.fret_count().saturating_add(capo), "fret"),
             pitch_text(tuning, 0)
         ));
         if capo > 0 {
@@ -255,7 +255,9 @@ Capo {capo}"
         if let Some(unresolved) = unresolved.filter(|&count| count > 0) {
             details.push_str(&format!(
                 "
-{unresolved} notes have unresolved fingerings"
+{} {} unresolved fingerings",
+                crate::ui::design::count(unresolved, "note"),
+                if unresolved == 1 { "has" } else { "have" }
             ));
         }
     } else {

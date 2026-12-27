@@ -269,9 +269,12 @@ impl FretForge {
                         LocalAudio::External(_) => "External audio reference".into(),
                     };
                     ui.label(format!(
-                        "{} · {source} · {} markers",
+                        "{} · {source} · {}",
                         recording.title,
-                        recording.markers.len() + recording.sync_markers.len()
+                        crate::ui::design::count(
+                            recording.markers.len() + recording.sync_markers.len(),
+                            "marker"
+                        )
                     ));
                 }
             });

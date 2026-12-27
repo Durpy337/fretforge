@@ -352,6 +352,13 @@ mod tests {
                             2 => chrome(ui, "Logo", size, None, Chrome::Text, |_, _| {}),
                             3 => option(ui, &mut 0, 1, "Another choice"),
                             4 => list_row(ui, false, "Row", "", "Row"),
+                            5 => crate::ui::window_chrome::caption_button(
+                                ui,
+                                "Minimize window",
+                                crate::ui::design::Icon::WindowMinimize,
+                                false,
+                                crate::ui::design::Palette::of(ui),
+                            ),
                             _ => crate::ui::design::flat(ui.checkbox(&mut false, "Check box")),
                         };
                     });
@@ -369,8 +376,9 @@ mod tests {
         };
         assert!(glints(0) > 0);
         assert!(glints(1) > 0);
-        for flat in 2..6 {
-            assert_eq!(glints(flat), 0, "control {flat}");
+        for flat in 2..7 {
+            // The window control draws its own icon as one mesh.
+            assert_eq!(glints(flat), usize::from(flat == 5), "control {flat}");
         }
     }
 }

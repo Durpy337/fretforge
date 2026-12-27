@@ -909,9 +909,9 @@ pub(crate) enum Chrome {
     Icon,
     /// A background that is always there, drawn a little inside the clickable area.
     Filled,
-    /// An icon row in a menu, or a window control. Never outlined.
+    /// An icon row in a menu. Never outlined.
     Row,
-    /// Text or a logo without a background. No outline and no glint.
+    /// Text or a logo without a background, or a window control. No outline and no glint.
     Text,
 }
 

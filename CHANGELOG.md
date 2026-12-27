@@ -15,7 +15,7 @@
 ### Milestone 008-D.3-D — Color themes, Edge Sweep and startup logo
 
 - Settings has five color themes (Violet, Ocean, Emerald, Sunset and Rose), a custom primary color, and gradient strength (Off, Soft or Bold). Each works in dark and light. Shades adjust so text stays readable, and playback, recording and warning colors never change.
-- A glint runs once around the edge of an icon button or a button with a background when the pointer enters it. The logo, text buttons and list options do not have it. Reduced motion turns it off.
+- A glint runs once around the edge of an icon button or a button with a background when the pointer enters it. The logo, text buttons, list options and the minimize, maximize and close buttons do not have it. Reduced motion turns it off.
 - Buttons with a background have a 1 px neutral outline that takes the accent color under the pointer.
 - Fret numbers sit on neutral graphite capsules. One and two digits share the same size and are centered.
 - On Windows, the logo appears while FretForge loads. A glow grows from its outline with the loading steps, then the logo fades as the window opens. Reduced motion shows it without animation.

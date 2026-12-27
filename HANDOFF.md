@@ -4,19 +4,21 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
+- Branch `ui-modernization`. The latest local commit removes the glint from the window buttons. `6d59a1e` before it holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged and nothing has been pushed.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-guitar.exe`
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-window-buttons.exe`
 - `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.3-guitar-offline.exe` (browser disabled)
 
 ## Next step
 
-**008-D.3-E guitar sound** is implemented and in the latest local commit, approved by the user. Nothing is pushed. Ask the user which milestone comes next and give a summary review before starting it.
+The minimize, maximize and close buttons no longer have the Edge Sweep glint, at the user's request. This is in the latest local commit.
+
+**008-D.3-E guitar sound** is implemented and committed locally in `6d59a1e`, approved by the user. Nothing is pushed. Ask the user which milestone comes next and give a summary review before starting it.
 
 - **Recording:** FreePats FSBS Direct (CC0), in `assets/libraries/fretforge-raw-guitar.sf2`, built by `examples/build_guitar_bank.py`. The recorded GM bank lost programs 27 to 30. Both total 23 MiB more than before.
 - **Engine:** `src/audio/amp.rs` holds the amp. `Electric` in `synth.rs` plays the raw guitar for programs 27 to 30 of the Recorded library only. Compact and custom SoundFonts behave as before. A new tone starts with the next note, so ringing notes do not change.

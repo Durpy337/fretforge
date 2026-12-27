@@ -107,7 +107,7 @@ impl Chrome {
     }
 }
 
-fn caption_button(
+pub(super) fn caption_button(
     ui: &mut Ui,
     label: &str,
     icon: Icon,
@@ -120,7 +120,7 @@ fn caption_button(
         label,
         vec2(BUTTON_WIDTH, BUTTON_HEIGHT),
         None,
-        design::Chrome::Row,
+        design::Chrome::Text,
         |response, color| {
             let rect = response.rect;
             let ink = if matches!(icon, Icon::Close) && response.hovered() && response.enabled() {

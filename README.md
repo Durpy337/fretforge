@@ -1,0 +1,168 @@
+# FretForge
+
+FretForge is a desktop app for reading, playing and practicing guitar and bass tablature. It is written in Rust and works offline, with no account, subscription or telemetry.
+
+**Status:** version 0.1.0, in development. There is no public release yet. FretForge is developed and tested on Windows 10. Windows 11 is a target but has not been verified.
+
+- [Features](#features)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Planned features](#planned-features)
+- [Build from source](#build-from-source)
+- [Documentation](#documentation)
+- [Licenses](#licenses)
+
+## Features
+
+### Tablature
+
+- Wrapped and horizontal layouts, with zoom from 60% to 200%.
+- Any number of strings, with standard, drop and custom tunings and capo.
+- Bends, slides, hammer-ons, pull-offs, vibrato, palm mutes, harmonics, grace notes and other techniques. Markings can be full, simplified or hidden.
+- Rhythm notation, tuplets, repeats, alternate endings, and tempo and meter changes.
+- A moving playback cursor, automatic scrolling, and sounding notes that light up.
+- Click anywhere in the score to play from there. Hover over a note for its pitch, string, fret and length.
+- A searchable notation guide.
+
+### Practice
+
+- Playback speed from 25% to 200%.
+- A–B loops with draggable ends, a count-in before each repeat and an optional rest.
+- A speed trainer that raises the tempo as you repeat a loop.
+- Metronome with subdivisions, and count-in.
+- Song sections and personal bookmarks.
+- A resizable fretboard window with left-handed view, upcoming notes and fret labels.
+- **Instrument volumes** in the toolbar, linked to the full Mixer.
+- Focus view, which hides everything except the score.
+- Tuning and capo changes that keep the pitches, or a separate retuned copy when you want different pitches.
+
+### Sound
+
+- Multitrack playback with recorded instruments, included with the app.
+- Clean, overdriven and distorted electric guitars played through a built-in amplifier, with full-length palm mutes.
+- Sounds chosen automatically for each track, or picked from a short list you can preview.
+- Mixer with volume, pan, mute and solo for each track.
+- Support for your own SoundFont (SF2) files.
+- A choice of audio device, sample rate and buffer size.
+
+### Import and export
+
+| Format | Support |
+| --- | --- |
+| Guitar Pro 3, 4 and 5 | Import |
+| Guitar Pro 6 (GPX) | Import |
+| Guitar Pro 7 and 8 (GP) | Import |
+| Standard MIDI | Import types 0 and 1, export type 1 |
+| Songsterr JSON | Import a file saved on your computer |
+| FretForge (.ffsong) | Open and save |
+
+- A preview before each import shows the tracks, the song details and anything that could not be converted exactly.
+- MIDI guitar parts can be turned into playable tablature.
+- **Find Songs Online** searches Songsterr and GuitarProTabs.org. Files can be imported directly from GuitarProTabs.org. Songsterr results link to its website.
+- Guitar Pro and MIDI files can also be imported from a direct web link.
+
+### Play along with YouTube
+
+These features need Windows, the Microsoft WebView2 runtime and an internet connection.
+
+- Watch a video in the official YouTube player beside the tablature.
+- **Quick Sync** lines up a song with one offset and an optional drift correction.
+- **Assisted Sync** previews a correction at a point you choose, with undo.
+- **Advanced Sync** uses markers for recordings whose tempo changes.
+- Loops, speed training and count-in also work with the video.
+- Compare the video with FretForge's own instruments through the Reference Synth.
+
+### Projects
+
+- Several songs open at once in tabs. Each keeps its own position, track, tuning, mixer and unsaved changes, and only one plays at a time.
+- New Song setup with instrument, tuning, tempo and time signature.
+- A tempo editor.
+- Recent projects, and a warning before unsaved work is closed.
+- An original demo song, *Copper Switchyard*.
+
+### Appearance and accessibility
+
+- Dark and light modes, five color themes, a custom main color and adjustable gradients.
+- Keyboard access to the main controls with a visible focus outline, and names for screen readers. Screen readers have not been tested yet.
+- Reduced motion and high-contrast notation settings.
+
+## Keyboard shortcuts
+
+| Action | Keys |
+| --- | --- |
+| New song | Ctrl+N or Ctrl+T |
+| Open project | Ctrl+O |
+| Save / Save as | Ctrl+S / Ctrl+Shift+S |
+| Close project | Ctrl+W |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Go to tab 1–8 / last tab | Ctrl+1–8 / Ctrl+9 |
+| Play or pause | Space |
+| Turn loop on or off | L |
+| Set loop start / end | A / B |
+| Metronome / count-in | M / C |
+| Close a menu or leave Focus view | Esc |
+
+## Planned features
+
+None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) has the details.
+
+**Before the first public release**
+
+- Speed, memory and startup measurements.
+- Smarter fingerings that are easier to play.
+- **Composer:** edit tablature, standard notation and a piano roll together, with techniques, undo and redo.
+- Testing on Windows 11, choosing an open-source license, and preparing a release to download.
+
+**Composer tools**
+
+- Music theory help for keys, intervals and harmony.
+- Searchable chord and scale libraries, with chord shapes that fit your instrument and tuning.
+- Drag chords, scales and phrases into a song.
+
+**Later ideas**
+
+- MusicXML support.
+- Community song collections and more song sources.
+- Playback of local audio recordings, and automatic alignment with a score.
+- More instrument recordings, amplifier effects and audio plugins.
+- An optional docked fretboard.
+- Download counts in online search.
+- An optional retro FM sound collection.
+- A lighter Android version, after the main milestones.
+
+## Build from source
+
+You need [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer. On Windows, you also need the Microsoft C++ Build Tools.
+
+```powershell
+git clone https://github.com/Durpy337/fretforge.git
+cd fretforge
+cargo run --release
+```
+
+To build without the YouTube player:
+
+```powershell
+cargo run --release --no-default-features
+```
+
+To run the tests:
+
+```powershell
+cargo test
+```
+
+The code is written with other platforms in mind, but only Windows has been tested.
+
+## Documentation
+
+- [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
+- [Project file format](PROJECT_FORMAT.md)
+- [Importers](IMPORTERS.md) and [online import](ONLINE_IMPORT.md)
+- [Audio](AUDIO_ENGINE.md), [arranging](ARRANGEMENT_ENGINE.md) and [video](VIDEO_ENGINE.md)
+- [Interface design](UI_DESIGN.md)
+
+## Licenses
+
+A license for FretForge itself has not been chosen yet. Bundled sounds, fonts and icons keep their own licenses, which are included in [assets](assets). The recorded instruments come from FluidR3 (MIT) and FreePats (CC0). See [the sound library notes](assets/libraries/README.md) for sources.
+
+FretForge is not affiliated with Guitar Pro, Songsterr, GuitarProTabs.org or YouTube.

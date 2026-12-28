@@ -8,6 +8,7 @@
 - **Duplicate** (Ctrl+B) repeats the selected notes right after themselves.
 - **Glue** joins notes of the same pitch, and **Quick legato** stretches notes to the next one.
 - Hold the right mouse button and sweep over notes to delete them.
+- The new **View** menu (the eye above the piano keys) shows the notes of other parts behind yours, and shades the rows of a key and scale. The scale is saved with the song.
 - Fixed: moving a note out of a triplet no longer fails with "Invalid tuplet".
 - Notes that are moved together now trade strings among themselves when one of them would find none free.
 

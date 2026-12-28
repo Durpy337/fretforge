@@ -4,6 +4,7 @@ mod articulation_validation;
 mod instrument;
 mod performance;
 mod rhythm;
+mod scale;
 mod validation;
 
 pub use articulation::{
@@ -14,6 +15,7 @@ pub use articulation::{
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
 pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};
+pub use scale::{Scale, ScaleKind};
 pub use validation::ValidationError;
 
 use serde::{Deserialize, Serialize};
@@ -194,6 +196,9 @@ pub struct Song {
     pub tempos: Vec<Tempo>,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// A guide for writing. It changes nothing about the notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<Scale>,
 }
 
 impl Song {
@@ -224,6 +229,7 @@ impl Song {
                 milli_bpm: 120_000,
             }],
             tracks: Vec::new(),
+            scale: None,
         }
     }
 

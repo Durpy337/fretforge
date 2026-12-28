@@ -16,6 +16,30 @@ impl Desk {
 }
 
 #[test]
+fn the_scale_is_undone_and_leaves_notes_alone() {
+    let mut desk = Desk::new(1);
+    desk.draw(0, 480, 52).unwrap();
+    let sounds = desk.sounds();
+    let scale = Scale {
+        root: 4,
+        kind: ScaleKind::Minor,
+    };
+    let set = |desk: &mut Desk, scale| {
+        desk.history
+            .set_scale(&mut desk.project, Place::new(0, 0), scale)
+    };
+    set(&mut desk, Some(scale)).unwrap();
+    assert_eq!(desk.sounds(), sounds);
+    desk.undo();
+    assert_eq!(desk.project.song.scale, None);
+    desk.redo();
+    assert_eq!(desk.project.song.scale, Some(scale));
+    let wrong = Scale { root: 12, ..scale };
+    assert!(set(&mut desk, Some(wrong)).is_err());
+    assert_eq!(desk.project.song.scale, Some(scale));
+}
+
+#[test]
 fn a_painted_row_skips_taken_places_and_is_one_step() {
     let mut desk = Desk::new(1);
     desk.draw(480, 240, 52).unwrap();

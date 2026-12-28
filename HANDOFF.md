@@ -24,7 +24,9 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - Live checks, user feedback and speed figures for 010-A to 010-C are in the archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**010-C2, step 1 (faster writing) is built and pushed.** Rules are in `src/edit/reshape.rs`, the page in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C5.exe`. Checks: formatting, check, strict Clippy, both release builds and tests passed (444 default, 430 offline, 12 opt-ins skipped in each). Tried live: both menus, slice, glue, duplicate past the end. The user tested all features and found one fault: dragging a note out of a triplet failed with "Invalid tuplet". Fixed in `relink_tuplets`, and notes dragged together now trade strings. Next concrete step: step 2.
+**010-C2, step 1 (faster writing) is built and pushed.** Rules are in `src/edit/reshape.rs`, the page in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C5.exe`. Tried live: both menus, slice, glue, duplicate past the end. The user tested all features and found one fault: dragging a note out of a triplet failed with "Invalid tuplet". Fixed in `relink_tuplets`, and notes dragged together now trade strings.
+
+**010-C2, step 2 (ghost notes and scales) is built and pushed.** Code: `src/music/scale.rs`, `History::set_scale`, and the View menu in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C6.exe`. All checks passed (447 and 433 tests). Tried live in both themes and at 1000 x 560: the menu, ghost notes, hiding one part, and choosing a scale. Next concrete step: step 3 (chord stamps).
 
 **010-C2** was approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.
 

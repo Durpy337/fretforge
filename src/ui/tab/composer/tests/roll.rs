@@ -576,3 +576,75 @@ fn duplicating_repeats_the_selection_right_after_itself() {
     );
     assert_eq!(page.picked(), 2);
 }
+
+#[test]
+fn notes_of_other_parts_are_shown_but_never_touched() {
+    let mut page = Page::roll();
+    let mut bass = guitar();
+    bass.name = "Bass".into();
+    let mut drums = guitar();
+    drums.instrument.preset = Some("gm:128:0".into());
+    let chord = |pitch| fretforge::music::Event {
+        measure: 0,
+        voice: 0,
+        offset_ticks: 480,
+        duration_ticks: 480,
+        kind: fretforge::music::EventKind::Chord(vec![fretforge::music::Note {
+            id: uuid::Uuid::new_v4(),
+            pitch: Pitch(pitch),
+            fingering: None,
+            velocity: 90,
+            tie_to: None,
+            articulations: Vec::new(),
+        }]),
+    };
+    bass.events.push(chord(28));
+    if let fretforge::music::EventKind::Chord(notes) = &mut bass.events[0].kind
+        && let fretforge::music::EventKind::Chord(more) = chord(52).kind
+    {
+        notes.extend(more);
+    }
+    drums.events.push(chord(36));
+    let (bass_id, project) = (bass.id, page.app.session.document.as_mut().unwrap());
+    project.project.song.tracks.extend([bass, drums]);
+    page.app.session.generation += 1;
+    page.frame(vec![]);
+    let seen = |page: &Page| {
+        let roll = &page.app.session.composer.roll;
+        roll.ghosts.as_ref().map(|ghosts| ghosts.notes.clone())
+    };
+    assert_eq!(seen(&page), None, "off at first");
+    let before = page.at(480, 52);
+    page.app.preferences.tablature.ghosts = true;
+    page.frame(vec![]);
+    page.frame(vec![]);
+    assert_eq!(
+        seen(&page).unwrap(),
+        [(480, 960, 28, bass_id), (480, 960, 52, bass_id)]
+    );
+    assert_eq!(page.at(480, 52), before, "the page stays where it is");
+    // A right-click finds nothing to delete, and a drag moves nothing.
+    let song = page.project().song.clone();
+    let at = page.at(600, 52);
+    page.frame(vec![Event::PointerMoved(at)]);
+    for pressed in [true, false] {
+        page.frame(vec![Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    assert!(
+        page.app.session.composer.roll.drawn.unwrap().1.top() > at.y,
+        "in view"
+    );
+    page.drag(page.at(600, 52), page.at(1200, 57));
+    assert_eq!(page.project().song, song);
+    page.click(page.at(480, 52));
+    assert_eq!(page.sounds(), [(480, 960, 52, 95)], "on the open part");
+    page.app.session.composer.roll.unseen.insert(bass_id);
+    page.frame(vec![]);
+    page.frame(vec![]);
+    assert_eq!(page.at(480, 52), before);
+}

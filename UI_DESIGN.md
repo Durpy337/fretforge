@@ -211,7 +211,7 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 
 ## 010-C Piano roll
 
-- The roll replaces the score at full height, with keys on the left, measures above and loudness bars below. The corner above the keys holds the grid, the tool and the menu for selected notes. The tool button shows a picture of the current tool.
+- The roll replaces the score at full height, with keys on the left, measures above and loudness bars below. The corner above the keys holds the grid, the tool, the menu for selected notes and the View menu. The tool button shows a picture of the current tool.
 - Notes use the primary color with their fret inside. Selected notes use the accent color with a strong outline. While a note is dragged to another pitch it shows the pitch name, in the error color where the instrument cannot play it.
 - Rows of black keys are darker, and pitches the instrument cannot play are gray.
 - The switch is a two-part control at the right end of the techniques row, or an icon button when there is less room. The tablature layout button is hidden while the roll is shown, because the roll always runs in one line.

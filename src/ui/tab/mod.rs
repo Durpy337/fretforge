@@ -62,6 +62,8 @@ pub(super) struct Display {
     high_contrast: bool,
     /// New notes on the piano roll are as long as the last one that was resized.
     keep_length: bool,
+    /// The piano roll shows the notes of other parts behind its own.
+    ghosts: bool,
 }
 
 impl Display {
@@ -99,6 +101,7 @@ impl Default for Display {
             horizontal_anchor: 0.25,
             high_contrast: false,
             keep_length: true,
+            ghosts: false,
         }
     }
 }

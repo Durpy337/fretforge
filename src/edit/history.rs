@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::{EditError, Place, Result, Shift, measures::Change, repair, repair_markers, starts};
 use crate::{
     music::{
-        ArticulationSpan, ChannelPerformance, Event, Fingering, Measure, Song, SpareNote, Tempo,
-        Tick, Track, Tuplet,
+        ArticulationSpan, ChannelPerformance, Event, Fingering, Measure, Scale, Song, SpareNote,
+        Tempo, Tick, Track, Tuplet,
     },
     project::{Arrangement, Project},
     recording::Recording,
@@ -126,6 +126,7 @@ struct Step<L> {
     place: Place,
     measures: Delta<Measure>,
     tempos: Delta<Tempo>,
+    scale: [Option<Scale>; 2],
     tracks: Vec<TrackDelta>,
     /// Arrangement, note, and its position before and after.
     fingerings: Vec<(Uuid, Uuid, [Option<Fingering>; 2])>,
@@ -178,6 +179,7 @@ impl<L> Step<L> {
             place,
             measures: Delta::between(&old.song.measures, &new.song.measures),
             tempos: Delta::between(&old.song.tempos, &new.song.tempos),
+            scale: [old.song.scale, new.song.scale],
             tracks: old
                 .song
                 .tracks
@@ -201,6 +203,7 @@ impl<L> Step<L> {
     fn is_empty(&self) -> bool {
         self.measures.is_empty()
             && self.tempos.is_empty()
+            && self.scale[0] == self.scale[1]
             && self.tracks.is_empty()
             && self.fingerings.is_empty()
             && self.recordings.is_empty()
@@ -216,6 +219,9 @@ impl<L> Step<L> {
         let (from, to) = if undo { (1, 0) } else { (0, 1) };
         self.measures.apply(&mut project.song.measures, undo)?;
         self.tempos.apply(&mut project.song.tempos, undo)?;
+        if self.scale[0] != self.scale[1] {
+            project.song.scale = self.scale[to];
+        }
         for delta in &self.tracks {
             let track = project.song.tracks.iter_mut().find(|t| t.id == delta.id)?;
             delta.events.apply(&mut track.events, undo)?;
@@ -381,6 +387,19 @@ impl<L: Local> History<L> {
         let place = Place::new(measure as u32, 0);
         self.run(project, "Change tempo", place, |project| {
             project.song.tempos = tempos;
+            Ok(())
+        })
+    }
+
+    /// Sets the scale that Composer shows as a guide.
+    pub fn set_scale(
+        &mut self,
+        project: &mut Project,
+        near: Place,
+        scale: Option<Scale>,
+    ) -> Result<()> {
+        self.run(project, "Change scale", near, |project| {
+            project.song.scale = scale;
             Ok(())
         })
     }

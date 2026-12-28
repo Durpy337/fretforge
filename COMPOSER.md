@@ -7,7 +7,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-A:** write and edit tablature, with undo and redo.
 - **010-B:** techniques, tempo and time signature editing in the same undo history.
 - **010-C:** piano roll.
-- **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. Step 1 (faster writing) is built. Step 2 adds ghost notes and scale highlighting, step 3 chord stamps. Strum and humanize were declined.
+- **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. Steps 1 (faster writing) and 2 (ghost notes and scales) are built. Step 3 adds chord stamps. Strum and humanize were declined.
 - **010-D:** standard notation.
 - **010-E:** chord and scale libraries, and theory tools.
 
@@ -71,6 +71,8 @@ Built with layout A, approved on 2026-12-27 with overlapping notes and without p
 - **Strings of moved notes:** a moved note keeps its string if it can, or else takes a free one. Notes moved together may trade strings (`trade` in `roll.rs`). Notes that were not moved never change their string, so a move is refused if they leave no place.
 - **Sweep erase:** with the right button held, every note the pointer passes is deleted. It is one step for undo, and Escape cancels it.
 - **Selected notes menu:** Duplicate (`Ctrl+B`) copies the notes right after themselves, at the next grid line. Glue joins selected notes of one pitch, also over gaps, unless an unselected note of that pitch lies between them. Quick legato ends each note where the next selected one starts. A single note reaches to the next note of the part.
+- **View menu (010-C2, step 2):** the eye beside the other menus. A switch shows the notes of other parts, with one switch for each part. They can't be clicked, drums are left out, and rows are added when another part goes lower or higher. The main switch is a saved preference. The choice of parts lasts while the song is open.
+- **Key and scale:** 12 keys and 13 scales. The rows of the scale are tinted, the root more strongly. It is stored in `Song::scale`, is one step for undo, and never limits what can be written or changes how the song sounds.
 - **Grid:** 1/4 to 1/32 and triplets. Off is offered only for imported MIDI parts.
 - **Loudness:** bars below the notes, from 1 to 127. Short pages leave them out.
 - **Frets:** each note shows its fret. A moved note keeps its string when it can, otherwise the fingering solver picks a free position. Pitches the instrument cannot play are shaded and refused with a message.

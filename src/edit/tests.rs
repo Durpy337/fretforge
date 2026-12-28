@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     audio::repeats::PlaybackMap,
     music::{
-        Articulation, Direction, HarmonicKind, Instrument, Meter, Mixer, Tempo,
+        Articulation, Direction, HarmonicKind, Instrument, Meter, Mixer, Scale, ScaleKind, Tempo,
         TransitionTechnique, VibratoWidth,
     },
     recording::{

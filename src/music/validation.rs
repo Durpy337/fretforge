@@ -126,6 +126,9 @@ impl Song {
                 || "Each contributor needs a name and role.".into(),
             )?;
         }
+        require(self.scale.is_none_or(|scale| scale.root < 12), || {
+            "Invalid key.".into()
+        })?;
         let mut measure_starts = vec![0];
         let mut end = 0;
         for (index, measure) in self.measures.iter().enumerate() {

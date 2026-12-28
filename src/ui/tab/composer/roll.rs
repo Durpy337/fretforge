@@ -1,13 +1,15 @@
 //! The piano roll: the same notes as the tablature, drawn by pitch and time.
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Painter, Pos2, Rect, Response,
     ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use fretforge::{
+    audio::bank::Preset,
     edit::{self, Block, Length, NoteClip, Place, View},
-    music::{Fingering, Pitch, Tick, Tuning},
+    music::{self, Fingering, Pitch, ScaleKind, Tick, Track, Tuning},
+    project::Project,
     transport::State,
 };
 use uuid::Uuid;
@@ -21,8 +23,8 @@ use crate::ui::{
 
 /// Width of the Grid button, and of each icon button beside it.
 const GRID: f32 = 58.0;
-const TOOL: f32 = 30.0;
-const KEYS: f32 = GRID + 2.0 * TOOL;
+const TOOL: f32 = 28.0;
+const KEYS: f32 = GRID + 3.0 * TOOL;
 const HEADER: f32 = 28.0;
 const LANE: f32 = 70.0;
 /// Room for the label on the divider.
@@ -58,6 +60,14 @@ const TOOLS: [(Tool, &str, &str); 3] = [
     (Tool::Slice, "Slice", "click a note to cut it"),
 ];
 
+/// Notes of the other parts, in order of their start.
+pub(super) struct Ghosts {
+    generation: u64,
+    track: Uuid,
+    /// Start, end, pitch and part.
+    pub notes: Vec<(Tick, Tick, i16, Uuid)>,
+}
+
 /// State of the roll in one open song.
 pub(super) struct Roll {
     pub on: bool,
@@ -72,6 +82,11 @@ pub(super) struct Roll {
     /// Notes the held right button has passed over. They go when it is let go.
     sweep: Option<(Pos2, Vec<Uuid>)>,
     blocks: Option<(u64, View, Vec<Block>)>,
+    pub ghosts: Option<Ghosts>,
+    /// Parts that are left out of the ghost notes.
+    pub unseen: BTreeSet<Uuid>,
+    /// The top row when last drawn. Other parts can add rows above it.
+    high: Option<i16>,
     /// Zoom and scroll position when last drawn, to keep the pointer's place while zooming.
     zoom: f32,
     pub offset: egui::Vec2,
@@ -101,6 +116,9 @@ impl Default for Roll {
             drag: None,
             sweep: None,
             blocks: None,
+            ghosts: None,
+            unseen: BTreeSet::new(),
+            high: None,
             zoom: 0.0,
             offset: egui::Vec2::ZERO,
             centered: false,
@@ -336,6 +354,45 @@ impl FretForge {
         roll.blocks = Some((generation, view, blocks));
     }
 
+    /// Collects the notes of the other parts, if they are shown.
+    fn refresh_ghosts(&mut self, view: View) {
+        let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
+            return;
+        };
+        let generation = self.session.generation;
+        let roll = &mut self.session.composer.roll;
+        if !self.preferences.tablature.ghosts {
+            roll.ghosts = None;
+            return;
+        }
+        if roll
+            .ghosts
+            .as_ref()
+            .is_some_and(|ghosts| (ghosts.generation, ghosts.track) == (generation, view.track))
+        {
+            return;
+        }
+        let mut notes: Vec<_> = other_parts(project, view)
+            .flat_map(|track| {
+                let view = View {
+                    track: track.id,
+                    arrangement: None,
+                };
+                // Notes past the end don't count, so other parts don't show them.
+                let blocks = edit::blocks(project, view).into_iter();
+                blocks
+                    .filter(|block| !block.spare)
+                    .map(move |block| (block.start, block.end, block.pitch.0, track.id))
+            })
+            .collect();
+        notes.sort_unstable();
+        roll.ghosts = Some(Ghosts {
+            generation,
+            track: view.track,
+            notes,
+        });
+    }
+
     /// Selects notes and brings the shared cursor along.
     fn pick_notes(&mut self, view: View, ids: Vec<Uuid>) {
         self.refresh_blocks(view);
@@ -372,6 +429,7 @@ impl FretForge {
 
     pub(super) fn roll(&mut self, ui: &mut Ui, area: Rect, view: View) {
         self.refresh_blocks(view);
+        self.refresh_ghosts(view);
         let Some(document) = &self.session.document else {
             return;
         };
@@ -396,12 +454,19 @@ impl FretForge {
 
         // The pitches from the lowest string to the last fret, and any note outside them.
         let open = tuning.open_strings();
+        let ghosts = roll.ghosts.as_ref().map_or(&[][..], |ghosts| &ghosts.notes);
+        let ghosts = || {
+            ghosts
+                .iter()
+                .filter(|(.., part)| !roll.unseen.contains(part))
+        };
         let pitches = || {
             let highest = open.iter().map(|p| p.0 + tuning.fret_count() as i16);
             open.iter()
                 .map(|pitch| pitch.0)
                 .chain(highest)
                 .chain(blocks.iter().map(|block| block.pitch.0))
+                .chain(ghosts().map(|(_, _, pitch, _)| *pitch))
         };
         let low = (pitches().min().unwrap_or(40) - MARGIN).max(0);
         let high = (pitches().max().unwrap_or(88) + MARGIN).min(127);
@@ -450,6 +515,10 @@ impl FretForge {
             offset.y = (offset.y + at.y) * row / old_row - at.y;
         }
         roll.zoom = zoom;
+        // Rows that come or go above must not move the notes.
+        if let Some(old) = roll.high.replace(high) {
+            offset.y += f32::from(high - old) * row;
+        }
         let cursor = starts[composer.place.measure as usize] + Tick::from(composer.place.offset);
         let cursor_x = (cursor as f64 / 480.0 * f64::from(quarter)) as f32;
         let cursor_y = f32::from(high - cursor_pitch) * row;
@@ -822,6 +891,7 @@ impl FretForge {
             let y = scale.y(pitch);
             y < notes.bottom() && y + row > notes.top()
         };
+        let guide = project.song.scale;
         let hovered_pitch = hover.map(|at| scale.pitch(at.y));
         for pitch in (low..=high).filter(|pitch| visible(*pitch)) {
             let rect =
@@ -838,6 +908,9 @@ impl FretForge {
             }
             if !playable(tuning, pitch) {
                 painter.rect_filled(rect, 0, p.disabled.gamma_multiply(0.28));
+            } else if let Some(degree) = guide.and_then(|scale| scale.degree(Pitch(pitch))) {
+                let strength = if degree == 0 { 0.34 } else { 0.18 };
+                painter.rect_filled(rect, 0, p.accent.gamma_multiply(strength));
             }
         }
         let last_x = scale.x(end as f64);
@@ -899,6 +972,22 @@ impl FretForge {
             Some((_, ids)) => ids.contains(&block.id()),
             None => picked_now.contains(&block.id()),
         };
+        let right = scale.tick(notes.right()) as Tick;
+        for (start, to, pitch, _) in ghosts().take_while(|(start, ..)| *start <= right) {
+            if *to > from && visible(*pitch) {
+                let rect = Rect::from_min_max(
+                    pos2(scale.x(*start as f64) + 0.5, scale.y(*pitch) + 1.5),
+                    pos2(scale.x(*to as f64) - 0.5, scale.y(*pitch) + row - 1.5),
+                );
+                painter.rect(
+                    rect,
+                    3,
+                    p.tertiary.gamma_multiply(0.22),
+                    Stroke::new(1.0_f32, p.tertiary.gamma_multiply(0.5)),
+                    StrokeKind::Inside,
+                );
+            }
+        }
         for front in [false, true] {
             let shown = blocks.iter().filter(|block| !swept(block));
             for block in shown.filter(|block| is_picked(block) == front) {
@@ -1301,6 +1390,59 @@ impl FretForge {
                 ui.label(Type::Secondary.text("Select some notes first."));
             }
         });
+        let button = view_button(&mut beside("roll_view", 2.0));
+        let mut wanted = guide;
+        toolbar::popup(&button, area, 290.0, "View", |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let shown = &mut self.preferences.tablature.ghosts;
+            design::switch_row(ui, shown, "Notes of other parts", "");
+            if *shown {
+                let mut parts = other_parts(project, view).peekable();
+                if parts.peek().is_none() {
+                    ui.label(Type::Secondary.text("This song has no other parts with pitches."));
+                }
+                ui.indent("ghost_parts", |ui| {
+                    for part in parts {
+                        let mut seen = !roll.unseen.contains(&part.id);
+                        ui.push_id(part.id, |ui| {
+                            if design::switch_row(ui, &mut seen, &part.name, "").changed() {
+                                if seen {
+                                    roll.unseen.remove(&part.id);
+                                } else {
+                                    roll.unseen.insert(part.id);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            ui.separator();
+            ui.label(Type::Secondary.text("Key and scale"));
+            let mut root = guide.map(|scale| scale.root);
+            let roots: Vec<_> = (0..12).zip(music::Scale::ROOTS).collect();
+            for half in roots.chunks(6) {
+                let half: Vec<_> = half.iter().map(|(at, name)| (Some(*at), *name)).collect();
+                if design::choices(ui, &mut root, &half)
+                    && let Some(root) = root
+                {
+                    let kind = guide.map_or(ScaleKind::Major, |scale| scale.kind);
+                    wanted = Some(music::Scale { root, kind });
+                }
+            }
+            ui.add_space(2.0);
+            if design::list_row(ui, guide.is_none(), "Off", "", "Scale off").clicked() {
+                wanted = None;
+            }
+            for kind in ScaleKind::ALL {
+                let selected = guide.is_some_and(|scale| scale.kind == kind);
+                if design::list_row(ui, selected, kind.name(), "", kind.name()).clicked() {
+                    let root = guide.map_or(0, |scale| scale.root);
+                    wanted = Some(music::Scale { root, kind });
+                }
+            }
+        });
+        let near = composer.place;
+        let wanted = Some(wanted).filter(|wanted| *wanted != guide);
         let ctx = ui.ctx().clone();
         if response.clicked() || response.drag_started() || lane_response.drag_started() {
             // Typing continues on the notes after a click.
@@ -1313,6 +1455,11 @@ impl FretForge {
         }
         if tidy {
             self.tidy_notes(&ctx);
+        }
+        if let Some(scale) = wanted {
+            self.edit(&ctx, |history, project, _, _| {
+                history.set_scale(project, near, scale)
+            });
         }
         if let Some(pitch) = hear {
             self.hear_pitch(Pitch(pitch));
@@ -2119,6 +2266,43 @@ fn notes_button(ui: &mut Ui) -> Response {
     );
     tooltips::show(&button, "Duplicate, glue or connect the selected notes");
     button
+}
+
+/// The button of the menu for what the page shows, with a picture of an eye.
+fn view_button(ui: &mut Ui) -> Response {
+    let painter = ui.painter().clone();
+    let button = design::chrome(
+        ui,
+        "View",
+        vec2(TOOL, HEADER),
+        None,
+        Chrome::Icon,
+        |response, ink| {
+            let center = response.rect.center();
+            let stroke = Stroke::new(1.5_f32, ink);
+            for side in [-1.0, 1.0] {
+                painter.add(egui::epaint::QuadraticBezierShape {
+                    points: [
+                        center - vec2(8.0, 0.0),
+                        center + vec2(0.0, 11.0 * side),
+                        center + vec2(8.0, 0.0),
+                    ],
+                    closed: false,
+                    fill: Color32::TRANSPARENT,
+                    stroke: stroke.into(),
+                });
+            }
+            painter.circle_filled(center, 2.2, ink);
+        },
+    );
+    tooltips::show(&button, "Show other parts or a scale");
+    button
+}
+
+/// The parts that can be shown behind another one. The pitches of drums are sounds, not notes.
+fn other_parts(project: &Project, view: View) -> impl Iterator<Item = &Track> {
+    let tracks = project.song.tracks.iter();
+    tracks.filter(move |track| track.id != view.track && Preset::for_track(track, 27).bank != 128)
 }
 
 fn grid_button(ui: &mut Ui, grid: u32, size: egui::Vec2) -> Response {

@@ -24,6 +24,10 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// Original two-measure study, with no externally sourced content.
 fn open_string_study() -> Project {
     let mut song = Song::blank();
+    song.scale = Some(fretforge::music::Scale {
+        root: 4,
+        kind: fretforge::music::ScaleKind::MinorPentatonic,
+    });
     song.title = "Open String Study".into();
     song.artist = "FretForge fixture".into();
     song.album = "Original Examples".into();

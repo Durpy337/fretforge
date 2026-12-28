@@ -12,7 +12,7 @@ use crate::{
     audio::{bank::Preset, sequence::Sequence},
     music::{
         Articulation, EventKind, Fingering, InstrumentPreset, Pitch, Song, SpanTechnique, Tick,
-        Track, TransitionTechnique, Tuning, ValidationError,
+        Track, TransitionTechnique, Tuning, ValidationError, string_free,
     },
     project::{Arrangement, Project},
     transport::Timeline,
@@ -20,6 +20,8 @@ use crate::{
 
 const MAX_STRINGS: usize = 128;
 const PREFERRED_SPAN: u16 = 4;
+/// Frets of a guitar made for high notes.
+const LONG_NECK: u16 = 24;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -284,6 +286,116 @@ pub(crate) fn suggest(tuning: &Tuning, capo: u16, notes: Vec<Neighbor>) -> Optio
         .flatten()
 }
 
+/// Gives every melodic part without frets a tuning and positions, whatever instrument it was
+/// recorded for. Pitches, timing and sound stay as they are, and notes that cannot be played stay
+/// without a position.
+pub(crate) fn place_on_strings(song: &mut Song) {
+    for index in 0..song.tracks.len() {
+        let track = &song.tracks[index];
+        let notes = || {
+            track.events.iter().flat_map(|event| match &event.kind {
+                EventKind::Chord(notes) => notes.as_slice(),
+                EventKind::Rest => &[],
+            })
+        };
+        if Preset::for_track(track, 27).bank == 128
+            || notes().next().is_none()
+            || notes().any(|note| note.fingering.is_some())
+        {
+            continue;
+        }
+        let pitches: Vec<_> = notes().map(|note| note.pitch).collect();
+        let bass = match &track.instrument.tuning {
+            Some(tuning) => tuning.open_strings().len() == 4,
+            // Below the low E of a guitar.
+            None => pitches.iter().filter(|pitch| pitch.0 < 40).count() * 2 > pitches.len(),
+        };
+        // Of the tunings that reach the most notes, the first that also leaves the chords playable.
+        let mut best: Option<(usize, Conversion)> = None;
+        for (profile, tuning) in fitting_tunings(bass, &pitches) {
+            let target = Target {
+                title: profile.label().into(),
+                tuning,
+                capo: 0,
+                profile,
+                preferred_span: PREFERRED_SPAN,
+            };
+            let Ok(result) = convert(song, track.id, None, target, Mode::PreservePitch) else {
+                continue;
+            };
+            // A rare awkward note is no reason for a less common tuning.
+            let open = result.report.unresolved * 100 / pitches.len();
+            if best.as_ref().is_none_or(|(least, _)| open < *least) {
+                best = Some((open, result));
+            }
+            if open == 0 {
+                break;
+            }
+        }
+        let Some((_, result)) = best else {
+            continue;
+        };
+        let placed = result.preview_track(track);
+        let before = std::mem::replace(&mut song.tracks[index], placed);
+        if song.validate().is_err() {
+            song.tracks[index] = before;
+        }
+    }
+}
+
+/// The tunings that reach the most notes: standard first, then lower ones, then instruments with
+/// more strings.
+fn fitting_tunings(bass: bool, pitches: &[Pitch]) -> Vec<(InstrumentPreset, Tuning)> {
+    use InstrumentPreset::{Bass4, Bass5, Guitar6, Guitar7, Guitar8};
+    let profiles: &[_] = if bass {
+        &[Bass4, Bass5]
+    } else {
+        &[Guitar6, Guitar7, Guitar8]
+    };
+    let mut choices = Vec::new();
+    for &profile in profiles {
+        let mut tunings: Vec<_> = presets(profile).iter().map(|p| p.tuning(profile)).collect();
+        // Of two tunings that go equally low, a drop tuning leaves the other strings alone.
+        tunings.sort_by_key(|tuning| {
+            let open = tuning.open_strings();
+            let sum: i32 = open.iter().map(|pitch| i32::from(pitch.0)).sum();
+            std::cmp::Reverse((open.iter().min().copied(), sum))
+        });
+        choices.extend(tunings.into_iter().map(|tuning| (profile, tuning)));
+    }
+    // Only low notes need another tuning. High ones need a longer neck.
+    let missed: Vec<_> = choices
+        .iter()
+        .map(|(_, tuning)| {
+            let lowest = tuning.open_strings().iter().min().copied();
+            pitches
+                .iter()
+                .filter(|pitch| Some(**pitch) < lowest)
+                .count()
+        })
+        .collect();
+    let least = missed.iter().min().copied();
+    let fits = choices.into_iter().zip(missed);
+    let mut fits: Vec<_> = fits
+        .filter(|(_, missed)| Some(*missed) == least)
+        .map(|(choice, _)| choice)
+        .collect();
+    // Awkward chords never call for an instrument with more strings.
+    let profile = fits[0].0;
+    fits.retain(|(other, _)| *other == profile);
+    let highest = pitches.iter().max().copied();
+    for (_, tuning) in &mut fits {
+        let top = tuning.open_strings().iter().max().map(|open| open.0);
+        let reach = top.map(|open| Pitch(open + tuning.fret_count() as i16));
+        if highest > reach
+            && let Ok(longer) = Tuning::new(tuning.open_strings().to_vec(), LONG_NECK)
+        {
+            *tuning = longer;
+        }
+    }
+    fits
+}
+
 pub struct Target {
     pub title: String,
     pub tuning: Tuning,
@@ -460,6 +572,13 @@ pub fn convert(
         extend_sounding_ends(&sequence, &mut units, &owner);
         Some(sequence)
     };
+    let recorded = track.performance.is_some();
+    if recorded {
+        for unit in &mut units {
+            unit.release = string_free(unit.start, unit.release);
+            unit.end = string_free(unit.start, unit.end);
+        }
+    }
     let timeline = Timeline::new(song);
     for unit in &mut units {
         unit.start_seconds = timeline.seconds_at(unit.start as f64) as f32;
@@ -530,7 +649,12 @@ pub fn convert(
                 chosen[index] = None;
             } else {
                 *start = note.on_tick;
-                *end = note.sounding_end_tick.max(*end);
+                let free = if recorded {
+                    string_free(note.on_tick, note.sounding_end_tick)
+                } else {
+                    note.sounding_end_tick
+                };
+                *end = free.max(*end);
                 *fret = fingering.fret;
             }
         }

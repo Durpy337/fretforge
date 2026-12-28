@@ -16,7 +16,7 @@ Record the format dialects and versions accepted, the parser dependency and pinn
 
 Use each format's own semantics. Keep written and sounding timing explicit when they differ. Preserve distinct events, stable references, source pitches and authoritative fingerings. Real ties must have compatible pitches and context. Grace notes remain ornaments of their principal notes. Connected slides require source evidence and a validated destination. Store repeat structure once so the transport expands it once. Keep rendering decisions independent of source timing and scheduling.
 
-Distinguish information absent in a format, parser normalization, and conversion errors. For example, ordinary MIDI note events carry pitch and channel rather than authoritative guitar string and fret. Keep the pitch and leave fingering unresolved. Preserve unsupported source effects as attributed, inert metadata where practical. Report the effect, reason, and affected location when available. Use documented substitutions only when the adapter can explain their consequences.
+Distinguish information absent in a format, parser normalization, and conversion errors. For example, ordinary MIDI note events carry pitch and channel rather than authoritative guitar string and fret. Keep the pitch. The MIDI importer leaves fingering unresolved, and the import workflow then calculates positions for every melodic part (requested 2026-12-28). Preserve unsupported source effects as attributed, inert metadata where practical. Report the effect, reason, and affected location when available. Use documented substitutions only when the adapter can explain their consequences.
 
 ## Event-level checks
 

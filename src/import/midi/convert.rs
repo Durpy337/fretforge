@@ -361,10 +361,8 @@ fn make_track(
         .unwrap_or_else(|| {
             if percussion {
                 "GM percussion".into()
-            } else if let Some(target) = target {
-                target.label().into()
             } else {
-                format!("GM program {}", settings.program)
+                super::names::instrument(settings.program).into()
             }
         });
     let bank = if percussion { 128 } else { 0 };
@@ -404,7 +402,7 @@ fn make_track(
         report.warn_at(WarningKind::Controller, "Pitch, expression and pedal events on percussion are retained for MIDI export. Native percussion playback ignores them.", || name.clone());
     }
     if target.is_some() {
-        report.warn_at(WarningKind::Fingering, "MIDI does not specify tunings or fingerings. The target profile is editable and all pitches remain unresolved.", || name.clone());
+        report.warn_at(WarningKind::Fingering, "MIDI does not specify tunings or fingerings. Those shown are calculated from the pitches and can be changed.", || name.clone());
     }
     let source_tracks: Vec<_> = channel.tracks.iter().copied().collect();
     report.tracks.push(super::super::TrackSource {

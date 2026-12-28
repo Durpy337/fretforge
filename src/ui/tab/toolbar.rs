@@ -295,11 +295,13 @@ impl FretForge {
                 let details = pitches.map_or_else(
                     || track.instrument.name.clone(),
                     |t| {
-                        format!(
-                            "{} · {}",
-                            crate::ui::design::count(t.open_strings().len(), "string"),
-                            tuning::tuning_name(t)
-                        )
+                        // Every recorded part has strings, so what tells them apart is the sound.
+                        let instrument = if track.performance.is_some() {
+                            track.instrument.name.clone()
+                        } else {
+                            crate::ui::design::count(t.open_strings().len(), "string")
+                        };
+                        format!("{instrument} · {}", tuning::tuning_name(t))
                     },
                 );
                 let mix = mix_state(track);

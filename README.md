@@ -69,7 +69,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 | FretForge (.ffsong) | Open and save |
 
 - A preview before each import shows the tracks, the song details and anything that could not be converted exactly.
-- MIDI guitar parts can be turned into playable tablature.
+- Every melodic part of a MIDI file becomes playable tablature when you import it, in a tuning that fits. Drums keep their own view.
 - **Find Songs Online** searches Songsterr and GuitarProTabs.org. Files can be imported directly from GuitarProTabs.org. Songsterr results link to its website.
 - Guitar Pro and MIDI files can also be imported from a direct web link.
 

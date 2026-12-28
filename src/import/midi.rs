@@ -1,5 +1,6 @@
 //! Standard MIDI File import on the native 480 PPQ grid.
 mod convert;
+mod names;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

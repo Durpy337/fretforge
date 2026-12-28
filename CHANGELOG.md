@@ -2,6 +2,13 @@
 
 ## 0.1.0 (unreleased)
 
+### MIDI import
+
+- Every melodic part of a MIDI file now arrives as tablature with frets, whatever instrument it was made for. No setting is needed, and each part keeps its own sound. Drums keep their own view.
+- The tuning follows the lowest notes: standard first, then lower tunings, then a guitar or bass with more strings.
+- MIDI parts show the name of their instrument, such as Marimba, instead of a program number.
+- Notes that run a little into the next one, as in many exported files, can now share a string. Their recorded timing stays exact.
+
 ### Milestone 010-D — Standard notation
 
 - A staff with standard notation can stand above the tablature, or replace it, in Practice and in Composer. Choose **Tablature**, **Tablature and notation** or **Notation only** in the score view menu, beside the zoom.

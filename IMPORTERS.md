@@ -140,7 +140,7 @@ The original CC0 **Quarter Deck** study is independently encoded by the byte-lev
 
 ### Arranging imported MIDI for guitar or bass
 
-MIDI import leaves all fingerings unresolved. In Practice, select a melodic track and open Convert to Guitar Tab to choose a target and preview a calculated voicing. Applying a pitch-preserving alternative retains the source MIDI performance and the original instrument sound unless the user chooses a guitar preset. The result is an arrangement of the imported music. Timing and fingering diagnostics stay separate. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
+The MIDI adapter leaves all fingerings unresolved. The import workflow then calculates a tuning and positions for every melodic part, without changing pitches, timing or sound (`arrangement::place_on_strings`). Recorded notes may overlap by up to 60 ticks on one string. For another tuning, select a melodic track in Practice and open Instrument & tuning to choose a target and preview a calculated voicing. Applying a pitch-preserving alternative retains the source MIDI performance and the original instrument sound unless the user chooses a guitar preset. The result is an arrangement of the imported music. Timing and fingering diagnostics stay separate. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
 
 ## Unified workflow and future source adapters
 

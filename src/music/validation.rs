@@ -284,6 +284,9 @@ impl Song {
                 )?;
             }
             validate_lanes(&mut voices, "voice")?;
+            if track.performance.is_some() {
+                strings = index.recorded_strings(strings_of(track));
+            }
             validate_lanes(&mut strings, "string")?;
             if !track.tuplets.is_empty() {
                 super::rhythm::validate(track, &index)?;
@@ -294,7 +297,51 @@ impl Song {
     }
 }
 
+fn strings_of(track: &super::Track) -> impl Iterator<Item = (Uuid, u32)> + '_ {
+    let chords = track.events.iter().filter_map(|event| match &event.kind {
+        EventKind::Chord(notes) => Some(notes),
+        EventKind::Rest => None,
+    });
+    let notes = chords.flatten();
+    notes.filter_map(|note| Some((note.id, note.fingering?.string)))
+}
+
+/// When a recorded note frees its string. Notes from keyboards and sequencers often run a little
+/// into the next one, which a string player would simply cut off.
+pub(crate) fn string_free(start: Tick, end: Tick) -> Tick {
+    let length = end.saturating_sub(start);
+    end - (length / 2).min(length.saturating_sub(20)).min(60)
+}
+
 impl ScoreIndex<'_> {
+    /// How long recorded notes hold their strings, with tied notes taken as one.
+    pub(crate) fn recorded_strings(
+        &self,
+        held: impl Iterator<Item = (Uuid, u32)>,
+    ) -> Vec<(u32, Tick, Tick)> {
+        let held: HashMap<_, _> = held.collect();
+        let next = |id: &Uuid| {
+            let target = self.notes.get(id)?.note.tie_to?;
+            (held.get(&target) == held.get(id)).then_some(target)
+        };
+        let tied: HashSet<_> = held.keys().filter_map(next).collect();
+        held.iter()
+            .filter(|(id, _)| !tied.contains(id))
+            .filter_map(|(id, &string)| {
+                let first = self.notes.get(id)?;
+                let (mut id, mut end) = (*id, first.end);
+                while let Some(target) = next(&id) {
+                    let note = self.notes.get(&target)?;
+                    if note.start != end {
+                        break;
+                    }
+                    (id, end) = (target, note.end);
+                }
+                Some((string, first.start, string_free(first.start, end)))
+            })
+            .collect()
+    }
+
     fn check_tie(&self, source: &IndexedNote<'_>, id: Uuid) -> Result<(), ValidationError> {
         let target = self
             .notes

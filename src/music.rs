@@ -240,4 +240,4 @@ impl Song {
     }
 }
 
-pub(crate) use validation::{ScoreIndex, require, validate_lanes};
+pub(crate) use validation::{ScoreIndex, require, string_free, validate_lanes};

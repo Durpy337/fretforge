@@ -126,6 +126,10 @@ impl Project {
                 )?;
                 strings.push((fingering.string, source.start, source.end));
             }
+            if tracks[&arrangement.track_id].performance.is_some() {
+                let held = arrangement.fingerings.iter();
+                strings = index.recorded_strings(held.map(|(id, at)| (*id, at.string)));
+            }
             validate_lanes(&mut strings, "arrangement string")?;
         }
 

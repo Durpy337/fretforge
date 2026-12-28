@@ -136,7 +136,10 @@ impl Candidate {
         Ok(candidate)
     }
 
-    fn from_imported(imported: Imported, provenance: Provenance) -> Self {
+    fn from_imported(mut imported: Imported, provenance: Provenance) -> Self {
+        if imported.report.format == Format::Midi {
+            arrangement::place_on_strings(&mut imported.project.song);
+        }
         let song = &imported.project.song;
         let timeline = Timeline::new(song);
         let expanded = PlaybackMap::expanded(song, &timeline);
@@ -180,8 +183,9 @@ impl Candidate {
                         unresolved,
                         percussion,
                         can_arrange: !percussion
-                            && (imported.report.format == Format::Midi && unresolved > 0
-                                || provenance.source == SourceId::GuitarProTabs && notes > 0),
+                            && (imported.report.format == Format::Midi
+                                || provenance.source == SourceId::GuitarProTabs)
+                            && notes > 0,
                     }
                 })
                 .collect(),

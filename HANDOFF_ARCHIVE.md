@@ -720,3 +720,7 @@ Formatting, locked check, strict Clippy and locked builds passed for both config
 **010-C2, step 3 (chord stamps) is built and pushed**, which completes 010-C2. Steps 1 and 2 are in the archive. Code: `src/music/chord.rs`, `src/arrangement/shapes.rs`, `History::stamp` in `src/edit/reshape.rs`, and the Chord tool in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C7.exe`. All checks passed (452 and 438 tests). Tried live: the menu, an Am7 and its tablature. Not tried live: the preview under the pointer and the sound of a chord. Next concrete step: present a summary of 010-D (standard notation) and wait for approval.
 
 **010-C2** was approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.
+
+Moved from the handoff on 2026-12-28 (010-C):
+
+- **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (432 and 418 tests, 12 opt-ins skipped in each). Two tests make thousands of random edits, one of them on the piano roll with written and recorded parts, check that other notes stay as they were, and undo them all.

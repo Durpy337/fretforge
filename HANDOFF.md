@@ -12,12 +12,16 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-ease-of-use.exe`
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-ease-of-use-offline.exe` (browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-speed.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-speed-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
-**008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved by the user, and committed. Part 1 (speed) comes next: frame time against the baseline below, processor use during playback, startup time, and memory with one song and several tabs. The user approved Parts 2 and 3 first.
+**008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved, committed and pushed. **Part 1 (speed)** is measured, with results at the end of this file, and its two fixes are approved and committed. This completes 008-D.4. Give the user a summary of the next milestone before starting it. Fixes:
+
+- **Optimized build:** `design/mod.rs` exported `icon_button` and `checkbox` only in debug builds, so release builds failed. Both are now always exported. Run `cargo clippy --release --locked -- -D warnings` with the usual checks, with and without default features, because debug checks cannot catch this.
+- **Frame pacing:** in `src/ui/pace.rs`, the extra room after late frames now fades over 3,600 frames on time instead of lasting until playback stops. Fading over 600 frames saved a little more but doubled the late frames, so it was rejected.
+- **Checks:** formatting, check, strict Clippy (debug and release), both release builds, and tests (364 default, 350 offline, 10 ignored in each) passed.
 
 - **Passed without changes:** 13 live tab-switching checks (position, track, mute, solo, speed, unsaved marks, one song playing at a time). Home, Practice, Arrange, Mixer and Settings were captured at 1280 x 720 (125% dark and 100% dark on the second monitor) and 1366 x 768 (125% light), and Home, Practice and Mixer at 2020 x 1340 (125% light). The leftmost tab scrolls fully into view when chosen.
 - **Fixed:** `design/focus.rs` makes Tab skip scroll areas, scroll bars and menu backgrounds, and returns focus to the opening button when a menu closes from the keyboard. Thin draggable controls must call `focus::keep`. Mixer controls name their track. The New Song beat unit has a name. The stacked player divider shows focus. Reduced motion also stops animated scrolling, busy spinners and caret blinking. Bold gradients back off where status text fell below 4.5:1. `design::count` writes counts with the right singular or plural.
@@ -62,3 +66,14 @@ Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and 
 ## Render time baseline before 008-D.3-D
 
 Optimized build, 2020 x 1340, 144 Hz, desktop processor and graphics card. Idle draws no frames. Playback takes 1.3 to 1.7 ms of CPU per frame (p95 about 2.2). A test with 4 full-window gradients, 70 button gradients and 3 glows added about 0.1 ms. Playback still uses about 110% of one core because frames requested at full speed wait actively for the display. Requesting them slightly slower gave about 122 fps at 28%, or 60 fps at 11 to 20%. egui subtracts one 60 Hz frame from `request_repaint_after`, so delays up to 16 ms have no effect. Integrated graphics and phones are unmeasured.
+
+## Speed measured for 008-D.4 (2026-12-27)
+
+Same computer, window size and optimized settings, on commit `c591fb3` with the export fix. Scripts and the instrumented source copy are in `target/ui-perf` (`perf.ps1`).
+
+- **Drawing:** demo wrapped 1.2 to 1.7 ms median (p95 about 2.2), horizontal 0.9 to 1.1 ms, steady 144 fps with 0 to 3 late frames in 12 s. A generated 7,200-note song takes 3.4 to 3.7 ms wrapped and 1.0 ms horizontal.
+- **Processor, share of one core:** idle under 1% with no frames drawn. Demo playback ranged from 42 to 99% with screen reader support on and pacing active, against 80 to 104% with pacing off. The large song took 108 to 112% wrapped and 50% horizontal. In eight logged wrapped runs `margin` reached 2.5 to 4 ms and the median sleep was 0 to 1.5 ms.
+- **After the pacing fix:** in 3 alternating 25 s runs per view, demo playback averaged 67% wrapped and 54% horizontal, against 69% and 74% before. Late frames were unchanged at 10 in total. Single runs vary from 30 to 100%, so read these as rough averages.
+- **Startup:** first frame begins about 0.34 s after launch and the window settles by about 0.5 s (nine warm starts). The first start after building took 2.2 s. A start after a reboot is unmeasured.
+- **Memory (private / working set):** Home 99 / 78 MB, one song 216 / 302, five 223 / 309, ten 224 / 311. Five checks during about 80 s of repeated playback of the large song stayed at 231 to 234 MB private.
+- Unmeasured: slower computers, integrated graphics, 60 Hz displays, YouTube playback and long sessions.

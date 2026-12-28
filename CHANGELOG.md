@@ -11,6 +11,8 @@
 - Reduced motion also stops animated scrolling, busy spinners and the blinking text cursor.
 - With Bold gradients, status text on cards keeps its full contrast.
 - Counts read correctly, such as "1 track" instead of "1 tracks".
+- Playback goes back to saving processor time after a few late frames, instead of staying busy until it stops.
+- Fixed optimized (release) builds, which failed to compile.
 
 ### Milestone 008-D.3-E — Guitar sound
 

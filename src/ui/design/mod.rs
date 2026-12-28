@@ -25,15 +25,13 @@ use eframe::egui::{self, Context, Margin, Stroke, Visuals, vec2};
 
 use super::preferences::Theme;
 pub(crate) use controls::{
-    Action, Chrome, Mark, action, action_sized, button_row, card, choices, chrome, chrome_button,
-    color_button, combo, consume_keyboard_activation, dirty_dot, fact, field_row, group, list_row,
-    option, outlined, page, search, section, share, swatch, switch_row, tab_surface, text_field,
-    tile, wide_button,
+    Action, Chrome, Mark, action, action_sized, button_row, card, checkbox, choices, chrome,
+    chrome_button, color_button, combo, consume_keyboard_activation, dirty_dot, fact, field_row,
+    group, icon_button, list_row, option, outlined, page, search, section, share, swatch,
+    switch_row, tab_surface, text_field, tile, wide_button,
 };
 #[cfg(debug_assertions)]
-pub(crate) use controls::{
-    Status, badge, checkbox, dark_light, icon_button, numeric, segments, switch,
-};
+pub(crate) use controls::{Status, badge, dark_light, numeric, segments, switch};
 pub(crate) use icons::{BRAND, Icon, brand};
 pub(crate) use look::{Gradients, Look, Preset};
 pub(crate) use palette::Palette;

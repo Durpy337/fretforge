@@ -11,6 +11,12 @@ const SAMPLES: usize = 24;
 const MARGIN: f32 = 0.0015;
 /// Slower than this is not continuous drawing.
 const CONTINUOUS: f32 = 0.040;
+/// Extra room after a late frame.
+const LATE: f32 = 0.0005;
+/// Room given back by each frame on time. A single late frame is forgotten after 3600 of them.
+const RECOVER: f32 = LATE / 3600.0;
+/// This much extra room means the measured interval no longer holds.
+const REMEASURE: f32 = 0.006;
 
 #[derive(Default)]
 pub(super) struct Pace {
@@ -20,7 +26,6 @@ pub(super) struct Pace {
     samples: Vec<f32>,
     period: Option<f32>,
     margin: f32,
-    late: u32,
 }
 
 impl Pace {
@@ -58,16 +63,16 @@ impl Pace {
             }
             return Duration::ZERO;
         };
-        // A late frame costs smoothness, so give the display more room. Repeated misses mean the
-        // measured interval no longer holds.
+        // A late frame costs smoothness, so give the display more room for a while.
         if gap > period * 1.4 {
-            self.margin += 0.0005;
-            self.late += 1;
-            if self.late > 12 {
+            self.margin += LATE;
+            if self.margin > REMEASURE {
                 self.period = None;
-                self.late = 0;
+                self.margin = 0.0;
                 return Duration::ZERO;
             }
+        } else {
+            self.margin = (self.margin - RECOVER).max(0.0);
         }
         let spare = period - work - MARGIN - self.margin;
         Duration::from_secs_f32(spare.clamp(0.0, period * 0.75))
@@ -109,6 +114,22 @@ mod tests {
             pace.pause(Some(0.014), 0.001);
         }
         assert!(pace.period.is_none());
+    }
+
+    #[test]
+    fn the_sleep_recovers_after_late_frames() {
+        let mut pace = Pace::default();
+        steady(&mut pace, 0.007);
+        let full = pace.pause(Some(0.007), 0.001);
+        for _ in 0..4 {
+            pace.pause(Some(0.014), 0.001);
+        }
+        let short = pace.pause(Some(0.007), 0.001);
+        assert!(short + Duration::from_micros(1900) < full);
+        for _ in 0..15000 {
+            pace.pause(Some(0.007), 0.001);
+        }
+        assert_eq!(pace.pause(Some(0.007), 0.001), full);
     }
 
     #[test]

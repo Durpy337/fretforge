@@ -51,6 +51,7 @@ fn fixture() -> Song {
         mixer: Mixer::default(),
         events,
         articulation_spans: Vec::new(),
+        spare: Vec::new(),
         tuplets: Vec::new(),
         performance: None,
     };

@@ -211,6 +211,11 @@ fn shift_song(song: &mut Song, shift: &Shift) {
                 .map(|(from, to)| (span.start_tick, span.end_tick) = (from, to))
                 .is_some()
         });
+        // Notes past the end move along with it.
+        let end = i32::try_from(shift.end_tick()).unwrap_or(i32::MAX);
+        for spare in &mut track.spare {
+            spare.start = spare.start.max(-end);
+        }
         if let Some(performance) = &mut track.performance {
             for event in &mut performance.events {
                 // Settings at the very start, such as the sound, stay at the start.
@@ -566,6 +571,9 @@ impl<L: Local> History<L> {
                 let tracks: Vec<_> = project.song.tracks.iter().map(|track| track.id).collect();
                 for track in tracks {
                     rhythm::fill_measure(&mut project.song, track, measure, 0)?;
+                }
+                if at == old.measures.len() {
+                    super::roll::absorb(project, at)?;
                 }
                 Ok(())
             },

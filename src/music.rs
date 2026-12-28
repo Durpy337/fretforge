@@ -158,6 +158,22 @@ pub struct Track {
     pub tuplets: Vec<Tuplet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<ChannelPerformance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spare: Vec<SpareNote>,
+}
+
+/// A note kept past the end of the song. It is not part of the score and never plays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpareNote {
+    /// Ticks from the end of the song. Negative if it starts in the song and runs past the end.
+    pub start: i32,
+    pub ticks: u32,
+    pub note: Note,
+}
+
+impl SpareNote {
+    /// How far from the end of the song a note can be kept, and how long it can be.
+    pub const LIMIT: u32 = 1_000_000;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

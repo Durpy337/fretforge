@@ -60,6 +60,8 @@ pub(super) struct Display {
     smooth_horizontal_follow: bool,
     horizontal_anchor: f32,
     high_contrast: bool,
+    /// New notes on the piano roll are as long as the last one that was resized.
+    keep_length: bool,
 }
 
 impl Display {
@@ -96,6 +98,7 @@ impl Default for Display {
             smooth_horizontal_follow: true,
             horizontal_anchor: 0.25,
             high_contrast: false,
+            keep_length: true,
         }
     }
 }
@@ -528,7 +531,9 @@ impl FretForge {
                             viewer.selecting_loop = false;
                         }
                         // Only Composer turns editing on.
-                        viewport::Interaction::Edit(_) | viewport::Interaction::Mark(..) => {}
+                        viewport::Interaction::Edit(_)
+                        | viewport::Interaction::Mark(..)
+                        | viewport::Interaction::Measure(..) => {}
                         viewport::Interaction::Anchor { measure, tick } => {
                             advanced_action = Some(PreviewAction::Select { measure, tick });
                         }

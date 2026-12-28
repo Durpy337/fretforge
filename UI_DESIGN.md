@@ -215,4 +215,5 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Notes use the primary color with their fret inside. Selected notes use the accent color with a strong outline. While a note is dragged to another pitch it shows the pitch name, in the error color where the instrument cannot play it.
 - Rows of black keys are darker, and pitches the instrument cannot play are gray.
 - The switch is a two-part control at the right end of the techniques row, or an icon button when there is less room. The tablature layout button is hidden while the roll is shown, because the roll always runs in one line.
+- Past the end of the song the grid goes on under a gray tint, with gray measure numbers and gray notes. A strong line marks the end.
 - The zoom setting is shared with the tablature. Ctrl+wheel zooms around the pointer.

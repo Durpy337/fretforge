@@ -301,6 +301,7 @@ impl NewSong {
             mixer: Mixer::default(),
             events: Vec::new(),
             articulation_spans: Vec::new(),
+            spare: Vec::new(),
             tuplets: Vec::new(),
             performance: None,
         });

@@ -438,6 +438,7 @@ fn make_track(
         },
         events: Vec::new(),
         articulation_spans: Vec::new(),
+        spare: Vec::new(),
         tuplets: Vec::new(),
         performance: Some(ChannelPerformance {
             source_channel: number,

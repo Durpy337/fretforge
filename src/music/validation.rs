@@ -264,6 +264,22 @@ impl Song {
                     );
                 }
             }
+            for spare in &track.spare {
+                index.add_id(spare.note.id)?;
+                let limit = super::SpareNote::LIMIT;
+                require(
+                    (1..=limit).contains(&spare.ticks)
+                        && spare.start.unsigned_abs() <= limit
+                        && Tick::from(spare.start.min(0).unsigned_abs()) <= end,
+                    || "A note is too far from the end of the song.".into(),
+                )?;
+                require(
+                    (0..=127).contains(&spare.note.pitch.0)
+                        && (1..=127).contains(&spare.note.velocity)
+                        && spare.note.tie_to.is_none(),
+                    || format!("Invalid note {} past the end of the song.", spare.note.id),
+                )?;
+            }
             validate_lanes(&mut voices, "voice")?;
             validate_lanes(&mut strings, "string")?;
             if !track.tuplets.is_empty() {

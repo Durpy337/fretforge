@@ -53,8 +53,18 @@ pub(super) struct Roll {
     blocks: Option<(u64, View, Vec<Block>)>,
     /// Zoom and scroll position when last drawn, to keep the pointer's place while zooming.
     zoom: f32,
-    offset: egui::Vec2,
+    pub offset: egui::Vec2,
     centered: bool,
+    /// Distance the middle button has moved the page since it was last drawn.
+    pan: egui::Vec2,
+    /// The page was scrolled away from the playhead, so it stops following for now.
+    loose: bool,
+    /// Pitch last heard while dragging notes.
+    pub heard: Option<i16>,
+    /// Length of the last resized note, for new notes.
+    pub kept: Option<u32>,
+    #[cfg(test)]
+    pub ruler_y: f32,
     #[cfg(test)]
     pub drawn: Option<(Scale, Rect)>,
 }
@@ -71,9 +81,32 @@ impl Default for Roll {
             zoom: 0.0,
             offset: egui::Vec2::ZERO,
             centered: false,
+            pan: egui::Vec2::ZERO,
+            loose: false,
+            heard: None,
+            kept: None,
+            #[cfg(test)]
+            ruler_y: 0.0,
             #[cfg(test)]
             drawn: None,
         }
+    }
+}
+
+impl Roll {
+    fn all(&self) -> &[Block] {
+        self.blocks
+            .as_ref()
+            .map_or(&[][..], |(_, _, blocks)| blocks.as_slice())
+    }
+
+    /// The selected note, if it is a single one past the end of the song.
+    pub fn spare(&self) -> Option<&Block> {
+        let [id] = self.picked.as_slice() else {
+            return None;
+        };
+        let block = self.all().iter().find(|block| block.id() == *id)?;
+        block.spare.then_some(block)
     }
 }
 
@@ -216,7 +249,7 @@ impl FretForge {
         if composer.roll.on {
             let picked: Vec<&Block> = blocks
                 .iter()
-                .filter(|block| composer.roll.picked.contains(&block.id()))
+                .filter(|block| !block.spare && composer.roll.picked.contains(&block.id()))
                 .collect();
             composer.anchor = None;
             if let (Some(first), Some(last)) = (picked.first(), picked.last()) {
@@ -242,6 +275,7 @@ impl FretForge {
             let (from, to) = composer.range();
             composer.roll.picked = blocks
                 .iter()
+                .filter(|block| !block.spare)
                 .filter(|block| match composer.anchor {
                     Some(_) => (from..=to).contains(&place(block)),
                     None => selected.is_some_and(|id| block.ids.contains(&id)),
@@ -294,7 +328,14 @@ impl FretForge {
             .find(|block| ids.contains(&block.id()))
             .cloned();
         if let Some(first) = first {
-            self.move_cursor(edit::place_at(&starts, first.start), false);
+            if first.spare {
+                // The cursor stays in the song.
+                let composer = &mut self.session.composer;
+                (composer.anchor, composer.unplaced) = (None, None);
+                composer.close_lists();
+            } else {
+                self.move_cursor(edit::place_at(&starts, first.start), false);
+            }
             let composer = &mut self.session.composer;
             composer.roll.pitch = Some(first.pitch.0);
             if let Some(position) = first.position {
@@ -362,8 +403,12 @@ impl FretForge {
         );
         let quarter = QUARTER * zoom;
         let row = (ROW * zoom).clamp(12.0, 34.0);
+        // The page goes on past the end, and past the last note that is there.
+        let last = blocks.iter().map(|block| block.end).max().unwrap_or(0);
+        let shown = f64::from(notes.width() / quarter * 480.0) as Tick;
+        let long = edit::grown(&project.song, end.max(last) + shown.max(4 * 1920));
         let size = vec2(
-            (end as f64 / 480.0 * f64::from(quarter)) as f32 + 60.0,
+            (long[long.len() - 1] as f64 / 480.0 * f64::from(quarter)) as f32,
             row * f32::from(high - low + 1),
         );
 
@@ -412,11 +457,16 @@ impl FretForge {
         if playing {
             ui.ctx().request_repaint();
         }
-        if let Some(tick) = head.filter(|_| self.preferences.tablature.auto_follow) {
+        offset -= std::mem::take(&mut roll.pan);
+        if let Some(tick) = head {
             let x = (tick / 480.0 * f64::from(quarter)) as f32;
-            if x < offset.x || x > offset.x + notes.width() * 0.9 {
+            if (offset.x..=offset.x + notes.width() * 0.9).contains(&x) {
+                roll.loose = false;
+            } else if !roll.loose && self.preferences.tablature.auto_follow {
                 offset.x = x - notes.width() * 0.1;
             }
+        } else {
+            roll.loose = false;
         }
         offset = offset.max(egui::Vec2::ZERO);
 
@@ -438,6 +488,8 @@ impl FretForge {
             (rect.min, response)
         });
         let (origin, response) = output.inner;
+        // Scrolling by hand during playback lets the user look around.
+        roll.loose |= head.is_some() && (output.state.offset.x - offset.x).abs() > 1.0;
         roll.offset = output.state.offset;
         let scale = Scale {
             origin,
@@ -525,22 +577,39 @@ impl FretForge {
             Some(Act::Pick(ids, _)) => ids.clone(),
             _ => roll.picked.clone(),
         };
+        for area in [&response, &lane_response] {
+            if area.dragged_by(egui::PointerButton::Middle) {
+                roll.pan += area.drag_delta();
+                roll.loose |= head.is_some();
+                ui.ctx().request_repaint();
+            }
+        }
+        let panning = response.dragged_by(egui::PointerButton::Middle)
+            || lane_response.dragged_by(egui::PointerButton::Middle);
         let mut change = Change::default();
         let mut select = None;
+        let mut hear = None;
         if let (Some(drag), Some(at)) = (roll.drag, pointer) {
             let find = |id: Uuid| blocks.iter().find(|block| block.id() == id);
             let snapped = |tick: f64| {
-                let tick = tick.round().clamp(0.0, end as f64) as Tick;
+                let tick = tick.round().clamp(0.0, long[long.len() - 1] as f64) as Tick;
                 if grid == 0 {
                     tick
                 } else {
-                    edit::snap(&starts, tick, grid)
+                    edit::snap(&long, tick, grid)
                 }
             };
             match drag {
                 Drag::Move { note, tick, pitch } => {
                     if let Some(block) = find(note) {
                         change.semitones = scale.pitch(at.y) - pitch;
+                        // Each new pitch is heard once, also on the way back.
+                        let sounding = block.pitch.0 + change.semitones;
+                        if roll.heard.replace(sounding).unwrap_or(block.pitch.0) != sounding
+                            && playable(tuning, sounding)
+                        {
+                            hear = Some(sounding);
+                        }
                         let from = block.written.0;
                         let moved = scale.tick(at.x) - tick;
                         // A small sideways wobble while changing the pitch moves nothing.
@@ -597,17 +666,24 @@ impl FretForge {
             }
             if ui.input(|input| input.key_pressed(Key::Escape)) {
                 roll.drag = None;
+                hear = None;
                 change = Change::default();
                 select = None;
             } else if !ui.input(|input| input.pointer.primary_down()) {
                 roll.drag = None;
                 act = Some(match (drag, select.take()) {
                     (Drag::Select { .. }, Some((_, ids))) => Act::Pick(ids, false),
-                    _ => Act::Change(picked_now.clone(), change),
+                    (Drag::Size { note, .. }, _) => {
+                        Act::Change(picked_now.clone(), change, Some(note))
+                    }
+                    _ => Act::Change(picked_now.clone(), change, None),
                 });
             }
         } else {
             roll.drag = None;
+        }
+        if roll.drag.is_none() {
+            roll.heard = None;
         }
         if response.clicked()
             && let Some(at) = response.interact_pointer_pos()
@@ -624,8 +700,8 @@ impl FretForge {
                 }
                 Some(block) => Act::Pick(vec![block.id()], true),
                 None => {
-                    let tick = (scale.tick(at.x) as Tick).min(end.saturating_sub(1));
-                    let place = edit::place_at(&starts, tick);
+                    let tick = (scale.tick(at.x) as Tick).min(long[long.len() - 1] - 1);
+                    let place = edit::place_at(&long, tick);
                     let step = grid.max(1);
                     let start = tick - Tick::from(place.offset % step);
                     Act::Write(start, scale.pitch(at.y))
@@ -633,9 +709,19 @@ impl FretForge {
             });
         }
 
+        if roll.drag.is_none()
+            // A quick click can be over, and the pointer gone, within one frame.
+            && (response.contains_pointer() || response.secondary_clicked())
+            && ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Secondary))
+            && let Some(block) = pointer.and_then(hit)
+        {
+            act = Some(Act::Erase(block.id()));
+        }
+
         #[cfg(test)]
         {
             roll.drawn = Some((scale, lane));
+            roll.ruler_y = area.top() + HEADER / 2.0;
         }
 
         // Painting: rows, lines, notes, cursor, then the fixed edges over them.
@@ -665,16 +751,18 @@ impl FretForge {
         }
         let last_x = scale.x(end as f64);
         let from = scale.tick(notes.left()) as Tick;
-        let first_bar = starts
+        let first_bar = long
             .partition_point(|start| *start <= from)
             .saturating_sub(1);
-        let bars = (first_bar..starts.len().saturating_sub(1))
-            .take_while(|bar| scale.x(starts[*bar] as f64) < notes.right());
+        let bars = (first_bar..long.len().saturating_sub(1))
+            .take_while(|bar| scale.x(long[*bar] as f64) < notes.right());
+        // Bars past the end look like the last measure.
+        let count = project.song.measures.len();
+        let measure = |bar: usize| &project.song.measures[bar.min(count - 1)];
         let step = if grid == 0 { 120 } else { grid };
         for bar in bars.clone() {
-            let measure = &project.song.measures[bar];
-            let beat = measure.meter.beat_ticks().unwrap_or(480);
-            let length = starts[bar + 1] - starts[bar];
+            let beat = measure(bar).meter.beat_ticks().unwrap_or(480);
+            let length = long[bar + 1] - long[bar];
             let tight = step as f32 / 480.0 * quarter < 7.0;
             for index in 0..=length / Tick::from(step) {
                 let offset = index * Tick::from(step);
@@ -682,30 +770,39 @@ impl FretForge {
                     continue;
                 }
                 painter.vline(
-                    scale.x((starts[bar] + offset) as f64),
+                    scale.x((long[bar] + offset) as f64),
                     notes.y_range(),
                     Stroke::new(1.0_f32, p.subtle_divider.gamma_multiply(0.7)),
                 );
             }
             for index in 0..length.div_ceil(beat.into()) {
                 painter.vline(
-                    scale.x((starts[bar] + index * Tick::from(beat)) as f64),
+                    scale.x((long[bar] + index * Tick::from(beat)) as f64),
                     notes.y_range(),
                     Stroke::new(1.0_f32, if index == 0 { p.outline } else { p.divider }),
                 );
             }
         }
         if last_x < notes.right() {
+            let after = Rect::from_min_max(pos2(last_x.max(notes.left()), notes.top()), notes.max);
+            painter.rect_filled(after, 0, p.disabled.gamma_multiply(0.17));
             painter.vline(last_x, notes.y_range(), Stroke::new(2.0_f32, p.outline));
-            let after = Rect::from_min_max(pos2(last_x + 1.0, notes.top()), notes.max);
-            painter.rect_filled(after, 0, p.canvas);
         }
         let shown_change = |block: &Block| {
-            if picked_now.contains(&block.id()) {
-                change
-            } else {
-                Change::default()
+            if !picked_now.contains(&block.id()) {
+                return Change::default();
             }
+            let mut change = change;
+            // A note that starts in the song ends with it.
+            if change.stretch != 0 && block.written.0 < end {
+                change.stretch = change.stretch.min(end as i64 - block.written.1 as i64);
+            }
+            change
+        };
+        // A note counts when all of it is in the song.
+        let outside = |block: &Block, change: Change| {
+            let to = block.written.1 as i64 + change.ticks + change.stretch;
+            to > end as i64 || (block.spare && change == Change::default())
         };
         let is_picked = |block: &Block| match &select {
             Some((_, ids)) => ids.contains(&block.id()),
@@ -720,7 +817,12 @@ impl FretForge {
                 let rect = scale.block(block, moved);
                 if rect.intersects(notes) {
                     let refused = !playable(tuning, block.pitch.0 + moved.semitones);
-                    note(&painter, p, rect, block, moved, front, refused);
+                    let look = Look {
+                        picked: front,
+                        refused,
+                        outside: outside(block, moved),
+                    };
+                    note(&painter, p, rect, block, moved, look);
                 }
             }
         }
@@ -736,7 +838,7 @@ impl FretForge {
         let cell = Rect::from_min_size(
             pos2(scale.x(cursor as f64), scale.y(cursor_pitch)),
             vec2(
-                (composer.length.ticks() as f32 / 480.0 * quarter).max(4.0),
+                (roll.kept.unwrap_or(composer.length.ticks()) as f32 / 480.0 * quarter).max(4.0),
                 row,
             ),
         );
@@ -778,7 +880,7 @@ impl FretForge {
             );
             for bar in bars.clone() {
                 painter.vline(
-                    scale.x(starts[bar] as f64),
+                    scale.x(long[bar] as f64),
                     lane.y_range(),
                     Stroke::new(1.0_f32, p.divider),
                 );
@@ -795,7 +897,12 @@ impl FretForge {
                         pos2(x + 1.0, level_y(level)),
                         pos2(x + 7.0, lane.bottom() - 3.0),
                     );
-                    painter.rect_filled(bar, 2, if front { p.accent } else { p.tertiary });
+                    let ink = match (front, outside(block, shown_change(block))) {
+                        (true, _) => p.accent,
+                        (_, true) => p.disabled,
+                        _ => p.tertiary,
+                    };
+                    painter.rect_filled(bar, 2, ink);
                 }
             }
             let over = lane_response.hover_pos().and_then(bar_at);
@@ -835,11 +942,9 @@ impl FretForge {
         );
         let painter = ui.painter_at(ruler.intersect(ui.clip_rect()));
         let mut marks: Vec<(Rect, ScoreMark)> = Vec::new();
-        let mut meter = first_bar
-            .checked_sub(1)
-            .map(|bar| project.song.measures[bar].meter);
+        let mut meter = first_bar.checked_sub(1).map(|bar| measure(bar).meter);
         for bar in bars {
-            let x = scale.x(starts[bar] as f64);
+            let x = scale.x(long[bar] as f64);
             painter.vline(x, ruler.y_range(), Stroke::new(1.0_f32, p.outline));
             let mut at = painter
                 .text(
@@ -847,10 +952,13 @@ impl FretForge {
                     Align2::LEFT_CENTER,
                     bar + 1,
                     Type::Button.font(),
-                    p.text,
+                    if bar < count { p.text } else { p.disabled },
                 )
                 .right()
                 + 10.0;
+            if bar >= count {
+                continue;
+            }
             let mut mark = |x: f32, text: String, mark: ScoreMark| {
                 let rect = painter.text(
                     pos2(x, ruler.center().y),
@@ -893,6 +1001,30 @@ impl FretForge {
                 Stroke::new(1.0_f32, p.outline),
                 StrokeKind::Inside,
             );
+        }
+        let past = |at: Pos2| scale.tick(at.x) >= end as f64;
+        if over_mark.is_none() && ruler_response.hovered() {
+            let mut target = ruler_response.clone();
+            if let Some(at) = ruler_response.hover_pos() {
+                target.rect = Rect::from_center_size(at, vec2(2.0, HEADER));
+                target.interact_rect = target.rect;
+            }
+            tooltips::show(
+                &target,
+                if ruler_response.hover_pos().is_some_and(past) {
+                    PAST
+                } else {
+                    "Click to move the cursor\nRight-click to delete a measure"
+                },
+            );
+        }
+        if ruler_response.secondary_clicked()
+            && let Some(at) = ruler_response
+                .interact_pointer_pos()
+                .filter(|at| !past(*at))
+        {
+            let tick = scale.tick(at.x) as Tick;
+            act = Some(Act::Menu(edit::place_at(&starts, tick).measure, at));
         }
         if ruler_response.clicked()
             && let Some(at) = ruler_response.interact_pointer_pos()
@@ -961,7 +1093,9 @@ impl FretForge {
         response.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Other, true, format!("Piano roll. {summary}"))
         });
-        if roll.drag.is_none()
+        if panning {
+            ui.ctx().set_cursor_icon(CursorIcon::AllScroll);
+        } else if roll.drag.is_none()
             && let Some(at) = hover
         {
             hover_help(ui, &response, at, hit(at), scale, tuning);
@@ -994,6 +1128,12 @@ impl FretForge {
                 tidy = true;
                 ui.close();
             }
+            ui.separator();
+            let keep = &mut self.preferences.tablature.keep_length;
+            let label = "Keep last note length";
+            if design::checkbox(ui, keep, label).changed() && !*keep {
+                roll.kept = None;
+            }
         });
         roll.grid = chosen;
         let ctx = ui.ctx().clone();
@@ -1008,6 +1148,9 @@ impl FretForge {
         }
         if tidy {
             self.tidy_notes(&ctx);
+        }
+        if let Some(pitch) = hear {
+            self.hear_pitch(Pitch(pitch));
         }
         if let Some(act) = act {
             self.roll_act(&ctx, view, act);
@@ -1028,7 +1171,7 @@ impl FretForge {
                 self.write_pitch(ctx, view, tick, pitch, None);
                 self.session.composer.reveal = false;
             }
-            Act::Change(ids, change) => {
+            Act::Change(ids, change, sized) => {
                 self.session.composer.roll.picked = ids;
                 if change.loudness != 0 {
                     self.change_loudness(ctx, change.loudness);
@@ -1037,8 +1180,12 @@ impl FretForge {
                     self.change_notes(ctx, view, |history, project, view, ids| {
                         history.stretch_notes(project, view, ids, change.stretch, least)
                     });
+                    self.keep_length(sized);
                 } else if change.ticks != 0 || change.semitones != 0 {
-                    self.shift_notes(ctx, view, change.ticks, change.semitones);
+                    // The new pitch was already heard on the way.
+                    self.change_notes(ctx, view, |history, project, view, ids| {
+                        history.shift_notes(project, view, ids, change.ticks, change.semitones)
+                    });
                 }
                 self.session.composer.reveal = false;
             }
@@ -1050,9 +1197,38 @@ impl FretForge {
                 self.move_cursor(place, false);
                 self.session.composer.reveal = false;
             }
+            Act::Menu(measure, at) => self.session.composer.open_bar_menu(measure, at),
+            Act::Erase(id) => {
+                self.edit(ctx, |history, project, view, _| {
+                    history.delete_notes(project, view, &[id])
+                });
+                self.session.composer.roll.picked.retain(|at| *at != id);
+                self.session.composer.close_lists();
+                self.session.composer.reveal = false;
+            }
             Act::Hear(pitch) => self.hear_pitch(Pitch(pitch)),
         }
         ctx.request_repaint();
+    }
+
+    /// New notes get the length of a note that was just resized, if the user wants that.
+    fn keep_length(&mut self, sized: Option<Uuid>) {
+        if !self.preferences.tablature.keep_length {
+            return;
+        }
+        let composer = &mut self.session.composer;
+        let blocks = composer.roll.all().iter();
+        let ticks = blocks
+            .filter(|block| Some(block.id()) == sized)
+            .map(|block| (block.written.1 - block.written.0) as u32)
+            .next();
+        if let Some(ticks) = ticks {
+            composer.roll.kept = Some(ticks);
+            // The toolbar shows it too, if it has a button for it.
+            if let Some(length) = length_of(ticks) {
+                composer.length = length;
+            }
+        }
     }
 
     /// Runs an edit on the selected notes and keeps them selected.
@@ -1141,7 +1317,7 @@ impl FretForge {
             self.pick_notes(view, vec![id]);
             return true;
         }
-        let ticks = composer.length.ticks();
+        let ticks = composer.roll.kept.unwrap_or(composer.length.ticks());
         let written = self.edit(ctx, |history, project, view, _| {
             history.draw(project, view, tick, ticks, Pitch(pitch), position)
         });
@@ -1163,6 +1339,12 @@ impl FretForge {
             let pitch = view.tuning(project).ok()?.pitch_at(position).ok()?;
             let starts = edit::starts(&project.song);
             let place = composer.place;
+            if let Some(block) = composer.roll.spare() {
+                let same = block
+                    .position
+                    .is_some_and(|at| at.string == position.string);
+                return Some((pitch, block.start, same.then_some(block.pitch)));
+            }
             let tick = starts.get(place.measure as usize)? + Tick::from(place.offset);
             let same = composer.selected(project, view).filter(|note| {
                 view.fingering(project, note)
@@ -1290,6 +1472,7 @@ impl FretForge {
             });
         if fits {
             self.session.composer.length = length;
+            self.session.composer.roll.kept = None;
         }
     }
 
@@ -1439,29 +1622,38 @@ impl super::Composer {
             .iter()
             .flat_map(|(_, _, blocks)| blocks)
             .find(|block| block.id() == *id)
-            .and_then(|block| {
-                let ticks = (block.written.1 - block.written.0) as u32;
-                Length::from_ticks(ticks).or_else(|| {
-                    (0..=Length::SHORTEST)
-                        .map(|value| Length {
-                            value,
-                            dotted: false,
-                            triplet: true,
-                        })
-                        .find(|length| length.ticks() == ticks)
-                })
-            })
+            .and_then(|block| length_of((block.written.1 - block.written.0) as u32))
             .unwrap_or(self.length)
     }
 }
+
+/// The single note value of a length, if there is one.
+fn length_of(ticks: u32) -> Option<Length> {
+    Length::from_ticks(ticks).or_else(|| {
+        (0..=Length::SHORTEST)
+            .map(|value| Length {
+                value,
+                dotted: false,
+                triplet: true,
+            })
+            .find(|length| length.ticks() == ticks)
+    })
+}
+
+const PAST: &str = "Past the end of the song\nNotes here stay silent until measures are added.";
 
 enum Act {
     /// Selects notes, and plays a single one that was clicked.
     Pick(Vec<Uuid>, bool),
     Write(Tick, i16),
-    Change(Vec<Uuid>, Change),
+    /// Changes notes. A resized note is named, because new notes can get its length.
+    Change(Vec<Uuid>, Change, Option<Uuid>),
+    /// Right-click on a note.
+    Erase(Uuid),
     Mark(ScoreMark, Rect),
     Cursor(Place),
+    /// Right-click on a measure.
+    Menu(u32, Pos2),
     Hear(i16),
 }
 
@@ -1469,13 +1661,20 @@ fn picked_summary(picked: &[&Block], starts: &[Tick], tuning: &Tuning) -> Option
     match picked {
         [] => None,
         [block] => {
-            let measure = edit::place_at(starts, block.start).measure + 1;
+            let place = if block.spare {
+                "past the end of the song".to_owned()
+            } else {
+                format!(
+                    "measure {}",
+                    edit::place_at(starts, block.start).measure + 1
+                )
+            };
             let position = block.position.map_or_else(
                 || "no position".to_owned(),
                 |at| format!("{}, fret {}", string_name(tuning, at.string), at.fret),
             );
             Some(format!(
-                "Selected {}, measure {measure}, {position}, loudness {}",
+                "Selected {}, {place}, {position}, loudness {}",
                 block.pitch, block.velocity
             ))
         }
@@ -1501,7 +1700,7 @@ fn hover_help(
                 CursorIcon::Grab
             });
         target.rect = rect;
-        block.position.map_or_else(
+        let text = block.position.map_or_else(
             || format!("{}\nNo position yet", block.pitch),
             |position| {
                 format!(
@@ -1511,7 +1710,12 @@ fn hover_help(
                     position.fret
                 )
             },
-        )
+        );
+        if block.spare {
+            format!("{text}\n{PAST}\nRight-click to delete")
+        } else {
+            format!("{text}\nRight-click to delete")
+        }
     } else {
         let pitch = scale.pitch(at.y);
         if playable(tuning, pitch) {
@@ -1525,21 +1729,21 @@ fn hover_help(
     tooltips::show(&target, text);
 }
 
-fn note(
-    painter: &Painter,
-    p: Palette,
-    rect: Rect,
-    block: &Block,
-    change: Change,
+struct Look {
     picked: bool,
     refused: bool,
-) {
-    let (fill, ink) = match (refused, picked) {
-        (true, _) => (p.error, p.canvas),
-        (_, true) => (p.accent, p.canvas),
+    /// Past the end of the song.
+    outside: bool,
+}
+
+fn note(painter: &Painter, p: Palette, rect: Rect, block: &Block, change: Change, look: Look) {
+    let (fill, ink) = match look {
+        Look { refused: true, .. } => (p.error, p.canvas),
+        Look { outside: true, .. } => (p.tertiary, p.canvas),
+        Look { picked: true, .. } => (p.accent, p.canvas),
         _ => (p.primary, p.on_primary),
     };
-    let edge = if picked {
+    let edge = if look.picked {
         Stroke::new(2.0_f32, p.text)
     } else {
         Stroke::new(1.0_f32, p.canvas)

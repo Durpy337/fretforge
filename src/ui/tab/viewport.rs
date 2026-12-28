@@ -56,14 +56,27 @@ pub(super) enum ScoreMark {
 pub(super) enum Interaction {
     Edit(EditPoint),
     Mark(ScoreMark, Rect),
-    Seek { sounding: Selection },
+    /// A right-click on a measure in Composer.
+    Measure(usize, Pos2),
+    Seek {
+        sounding: Selection,
+    },
     SelectSync(Tick),
-    Anchor { measure: usize, tick: Tick },
+    Anchor {
+        measure: usize,
+        tick: Tick,
+    },
     Boundary(Tick),
     Range(Tick, Tick),
     MoveBoundary(Boundary, Tick),
-    PreviewSeek { measure: usize, tick: Tick },
-    PreviewScrub { tick: Tick, phase: ScrubPhase },
+    PreviewSeek {
+        measure: usize,
+        tick: Tick,
+    },
+    PreviewScrub {
+        tick: Tick,
+        phase: ScrubPhase,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -670,6 +683,15 @@ impl Viewport {
                         egui::Stroke::new(2.0_f32, accent),
                         egui::StrokeKind::Middle,
                     );
+                }
+                if response.secondary_clicked()
+                    && let Some(at) = response.interact_pointer_pos()
+                {
+                    return match hit_at(to_content(at))? {
+                        Hit::Note { measure, .. }
+                        | Hit::Measure(measure)
+                        | Hit::Mark { measure, .. } => Some(Interaction::Measure(measure, at)),
+                    };
                 }
                 let mark = response
                     .hover_pos()

@@ -20,6 +20,17 @@ impl Desk {
         sounds
     }
 
+    fn spare(&self) -> Sounds {
+        let mut spare: Vec<_> = self
+            .blocks()
+            .iter()
+            .filter(|block| block.spare)
+            .map(|block| (block.written.0, block.written.1, block.pitch.0))
+            .collect();
+        spare.sort_unstable();
+        spare
+    }
+
     fn draw(&mut self, at: Tick, ticks: u32, pitch: i16) -> Result<Uuid> {
         self.history
             .draw(&mut self.project, self.view, at, ticks, Pitch(pitch), None)
@@ -67,7 +78,6 @@ fn a_moved_note_keeps_its_string_or_gets_a_free_one() {
     assert!(error.contains("can't be played"), "{error}");
     assert_eq!(desk.project, before);
     assert!(desk.shift(&[id], -960, 0).is_err(), "before the song");
-    assert!(desk.shift(&[id], 9600, 0).is_err(), "after the song");
     desk.check();
 }
 
@@ -214,10 +224,83 @@ fn copied_notes_are_added_beside_what_is_there() {
         ]
     );
     desk.check();
-    let place = desk
-        .history
-        .paste_notes(&mut desk.project, desk.view, 2400, &clip);
-    assert!(place.is_err());
+    // What runs past the end is kept beside the score.
+    desk.history
+        .paste_notes(&mut desk.project, desk.view, 2400, &clip)
+        .unwrap();
+    assert_eq!(desk.spare(), [(2640, 4560, 52)]);
+    desk.check();
+}
+
+#[test]
+fn notes_past_the_end_wait_silently_for_new_measures() {
+    let mut desk = Desk::new(1);
+    let inside = desk.draw(960, 480, 45).unwrap();
+    desk.apply(Pick::Note(inside), Technique::PalmMute).unwrap();
+    let events = desk.track().events.clone();
+    let a = desk.draw(1920, 480, 52).unwrap();
+    let b = desk.draw(3600, 480, 55).unwrap();
+    assert_eq!(desk.track().events, events, "the score stays as it was");
+    assert_eq!(desk.spare(), [(1920, 2400, 52), (3600, 4080, 55)]);
+    // A note drawn in the song ends with it.
+    desk.draw(1800, 480, 60).unwrap();
+    assert!(desk.sounds().contains(&(1800, 1920, 60)));
+    // Moving past the end keeps the note with its marks, and it comes back the same.
+    let before = desk.project.clone();
+    desk.shift(&[inside], 720, 2).unwrap();
+    assert!(desk.spare().contains(&(1680, 2160, 47)));
+    desk.shift(&[inside], -720, -2).unwrap();
+    assert_eq!(desk.project, before);
+    // Every kind of edit reaches them.
+    desk.size(a, 240).unwrap();
+    desk.history
+        .loudness(&mut desk.project, desk.view, &[(a, 40)])
+        .unwrap();
+    assert_eq!(desk.spare(), [(1920, 2160, 52), (3600, 4080, 55)]);
+    assert!(desk.shift(&[a], 0, 60).is_err(), "not playable");
+    desk.check();
+    // A new measure takes in what fits, and only that.
+    let short = desk.project.clone();
+    desk.history
+        .add_measure(&mut desk.project, 1, &mut ())
+        .unwrap();
+    assert_eq!(desk.spare(), [(3600, 4080, 55)]);
+    assert_eq!(desk.note(a).velocity, 40);
+    assert!(desk.note(a).fingering.is_some());
+    desk.check();
+    desk.history
+        .add_measure(&mut desk.project, 2, &mut ())
+        .unwrap();
+    assert!(desk.spare().is_empty());
+    assert!(desk.sounds().contains(&(3600, 4080, 55)));
+    desk.undo();
+    desk.undo();
+    assert_eq!(desk.project, short);
+    // Measures added or deleted elsewhere keep the distance to the end.
+    desk.history
+        .add_measure(&mut desk.project, 0, &mut ())
+        .unwrap();
+    assert_eq!(desk.spare(), [(3840, 4080, 52), (5520, 6000, 55)]);
+    desk.history
+        .delete_notes(&mut desk.project, desk.view, &[b])
+        .unwrap();
+    assert_eq!(desk.spare(), [(3840, 4080, 52)]);
+    desk.check();
+}
+
+#[test]
+fn projects_keep_notes_past_the_end() {
+    let mut desk = Desk::new(1);
+    let plain = serde_json::to_string(&desk.project.song).unwrap();
+    assert!(!plain.contains("spare"), "older files look the same");
+    desk.draw(2400, 480, 52).unwrap();
+    let text = serde_json::to_string(&desk.project.song).unwrap();
+    let mut song: Song = serde_json::from_str(&text).unwrap();
+    assert_eq!(song, desk.project.song);
+    song.tracks[0].spare[0].start = i32::MIN;
+    assert!(Project::new(song.clone()).validate().is_err());
+    song.tracks[0].spare[0].start = -1921;
+    assert!(Project::new(song).validate().is_err());
 }
 
 fn record(desk: &mut Desk) {
@@ -285,6 +368,14 @@ fn random_roll_edits_change_only_what_was_asked() {
         let original = desk.view;
         let start = desk.project.clone();
         let end = 4 * 1920;
+        // Notes that start in the song end with it.
+        let ends = |from: Tick, to: Tick| {
+            if from < end.into() {
+                to.min(end.into())
+            } else {
+                to
+            }
+        };
         let (mut done, mut moved) = (0, 0);
         for turn in 0..160 {
             desk.view = if roll(4) == 0 { arranged } else { original };
@@ -320,11 +411,11 @@ fn random_roll_edits_change_only_what_was_asked() {
             let graces = blocks.iter().any(|block| block.grace);
             let result = match roll(12) {
                 0..=3 => {
-                    let at = u64::from(roll(end / grid) * grid);
+                    let at = u64::from(roll((end + 1920) / grid) * grid);
                     let ticks = grid * (1 + roll(6));
                     let pitch = 40 + roll(40) as i16;
                     let mut all = expect(&|b| (b.written.0, b.written.1, b.pitch.0));
-                    all.push((at, at + u64::from(ticks), pitch));
+                    all.push((at, ends(at, at + u64::from(ticks)), pitch));
                     all.sort_unstable();
                     expected = Some(all);
                     desk.draw(at, ticks, pitch).map(|_| ())
@@ -341,7 +432,8 @@ fn random_roll_edits_change_only_what_was_asked() {
                 7 if !ids.is_empty() => {
                     let ticks = grid * (1 + roll(5));
                     expected = Some(expect(&|b| {
-                        (b.written.0, b.written.0 + u64::from(ticks), b.pitch.0)
+                        let to = b.written.0 + u64::from(ticks);
+                        (b.written.0, ends(b.written.0, to), b.pitch.0)
                     }));
                     desk.history
                         .size_notes(&mut desk.project, view, &ids, ticks)

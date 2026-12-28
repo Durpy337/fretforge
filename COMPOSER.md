@@ -30,7 +30,7 @@ Licenses come from the project pages or search listings. Check the license files
 - **Fret typing:** digits write a note at the cursor with the chosen length. A second digit typed quickly makes a two-digit fret. The cursor stays, so a chord is built by moving to another string. Frets beyond the instrument are refused with a message.
 - **Lengths:** whole to 32nd, dotted and triplet. The length applies to the next note, or to the selection.
 - **Full measures:** rests fill the empty space, so a measure is never too short or too long. A longer note replaces what follows it in the measure. A note that would cross the barline is refused with a message.
-- **Measures:** insert, delete and append.
+- **Measures:** insert, delete and append. Right-clicking a measure on the score, or in the measure bar of the piano roll, also offers to delete it (requested 2026-12-28). Undo brings it back.
 - **Selection:** Shift with arrows, or drag. Delete, copy, cut and paste work on it.
 - **Suggested positions:** `N` opens a pitch box. The choices are ranked by the fingering solver, using the notes around the cursor.
 - **Fingering fix:** `Alt+Up/Down` moves a note to the next string at the same pitch, and a menu lists every possible position. A string that is in use is shown as unavailable.
@@ -62,7 +62,9 @@ Built with layout A, approved on 2026-12-27 with overlapping notes and without p
 
 - **Switch:** Tab and Piano roll, at the right end of the techniques row. When there is too little width it becomes one icon button. The options menu always has the switch too, and very narrow windows only show it there while the tab is open.
 - **One song, two views:** tab and roll share the notes, cursor, selection, techniques, copy and paste, and undo history. A selection on the roll that skips notes in between does not become a stretch in the tab, so nothing extra is selected.
-- **Mouse:** click an empty spot to write a note with the toolbar's length. Drag a note to move it, drag its right edge to change its length, drag from an empty spot to select. Shift+click adds or removes a note. Clicking a piano key plays it. Escape cancels a drag.
+- **Mouse:** click an empty spot to write a note. Right-click a note to delete it. Drag a note to move it, drag its right edge to change its length, drag from an empty spot to select. Shift+click adds or removes a note. Clicking a piano key plays it. Escape cancels a drag. A dragged note is heard at each new pitch while the song is stopped. Dragging with the middle button pans the page. During playback, a page that was moved away from the playhead stays there until the playhead comes back into view.
+- **Note length:** a new note has the toolbar's length, or the length of the last note that was resized with the mouse. Choosing a length in the toolbar goes first again. **Keep last note length** in the Grid menu turns this off (requested 2026-12-28, on by default).
+- **Past the end:** the grid goes on in gray after the last measure, like FL Studio (requested 2026-12-28). Notes there are saved with the song but are not in the score, the tab, playback or MIDI export. A note counts only if all of it is inside the song. A note drawn or stretched from inside the song stops at the end, and a note moved over the end turns gray as a whole. Adding a measure at the end takes in the notes that then fit. Techniques can be added once a note is in the song. The cursor stays in the song.
 - **Keys:** `Ctrl+Up/Down` moves the selection by a semitone, `Ctrl+Shift+Up/Down` by an octave, `Alt+Left/Right` by one grid step. `Enter` writes a note at the cursor. `Q` moves the selection to the grid. Fret digits stay in the tab view.
 - **Grid:** 1/4 to 1/32 and triplets. Off is offered only for imported MIDI parts.
 - **Loudness:** bars below the notes, from 1 to 127. Short pages leave them out.
@@ -79,7 +81,7 @@ Research: [FL Studio](https://www.image-line.com/fl-studio-learning/fl-studio-on
 
 - `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.
-- The file format did not change, and there are no new dependencies.
+- `Track::spare` holds the notes past the end, counted from the end of the song, so measures added or deleted earlier keep them in place. Files without such notes are the same as before. Older versions open files with them, but drop them when saving. There are no new dependencies.
 - `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
 - The page uses the Practice score view through `Viewport::edit`. Practice never sets it, so it stays read-only.
 - `Audition::retime_later` follows an edit at once and prepares its sound 0.45 s after the last edit, or when playback starts.

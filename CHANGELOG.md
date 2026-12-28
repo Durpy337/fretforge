@@ -6,11 +6,17 @@
 
 - **Composer** can show a part as a piano roll. Switch between **Tab** and **Piano roll** at the end of the techniques row, or in the options menu.
 - Click to write a note, drag it to move it, and drag its right edge to change its length. Drag over an empty area to select several notes.
+- Right-click a note to delete it.
+- New notes keep the length of the last note you resized. Turn this off with **Keep last note length** in the Grid menu.
+- The grid goes on in gray past the end of the song. Notes there are saved but stay silent until measures are added for them.
+- A dragged note is heard at each new pitch. Drag with the middle mouse button to move around.
 - Each note shows its fret. Notes keep their string when they can, and pitches the instrument cannot play are shaded.
 - Bars under the notes set how loud each one is.
 - Notes follow a grid from 1/4 to 1/32, with triplets. **Move to grid** (Q) tidies the selected notes.
 - Notes can ring under other notes.
+- Right-click a measure on the score, or its number on the piano roll, to delete it. Undo brings it back with its notes.
 - Imported MIDI guitar and bass parts can now have their rhythm edited, on the piano roll.
+- Tips no longer squeeze long text into the width of the previous tip.
 - Tab and piano roll share the selection, techniques, copy and paste, and undo.
 
 ### Milestone 010-B — Techniques, tempo and time signature

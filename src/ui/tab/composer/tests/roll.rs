@@ -247,3 +247,231 @@ fn the_fretboard_writes_on_the_chosen_string() {
     assert_eq!(page.fret(0, 0, 1), Some(9));
     assert_eq!(page.sounds().len(), 1);
 }
+
+#[test]
+fn dragged_notes_are_heard_at_each_new_pitch() {
+    let mut page = Page::roll();
+    page.click(page.at(0, 52));
+    let from = page.at(120, 52);
+    let heard = |page: &Page| page.app.session.composer.roll.heard;
+    page.frame(vec![Event::PointerMoved(from)]);
+    page.button(from, true, Modifiers::NONE);
+    for pitch in [55, 57, 52] {
+        page.frame(vec![Event::PointerMoved(page.at(120, pitch))]);
+        assert_eq!(heard(&page), Some(pitch));
+    }
+    page.button(page.at(120, 52), false, Modifiers::NONE);
+    page.frame(vec![]);
+    assert_eq!(heard(&page), None);
+}
+
+#[test]
+fn the_middle_button_pans_without_touching_notes() {
+    let mut page = Page::roll();
+    page.click(page.at(0, 52));
+    let before = page.project().clone();
+    let press = |page: &mut Page, at, pressed| {
+        page.frame(vec![Event::PointerButton {
+            pos: at,
+            button: PointerButton::Middle,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    };
+    let offset = |page: &Page| page.app.session.composer.roll.offset;
+    let start = offset(&page);
+    let from = page.at(960, 52);
+    let to = from - vec2(200.0, -60.0);
+    page.frame(vec![Event::PointerMoved(from)]);
+    press(&mut page, from, true);
+    page.frame(vec![Event::PointerMoved(from - vec2(100.0, -30.0))]);
+    page.frame(vec![Event::PointerMoved(to)]);
+    press(&mut page, to, false);
+    page.frame(vec![]);
+    let moved = offset(&page) - start;
+    assert!((moved - vec2(200.0, -60.0)).length() < 1.0, "{moved:?}");
+    assert_eq!(page.project(), &before);
+    assert_eq!(page.picked(), 1);
+    // During playback the page stays where it was put.
+    page.app.session.playback.play(std::time::Instant::now());
+    for _ in 0..3 {
+        page.frame(vec![]);
+    }
+    assert_eq!(page.app.session.playback.state(), State::Playing);
+    let from = page.at(960, 52);
+    page.frame(vec![Event::PointerMoved(from)]);
+    press(&mut page, from, true);
+    page.frame(vec![Event::PointerMoved(from - vec2(250.0, 0.0))]);
+    press(&mut page, from - vec2(250.0, 0.0), false);
+    for _ in 0..3 {
+        page.frame(vec![]);
+    }
+    assert!(offset(&page).x > 200.0, "{:?}", offset(&page));
+    page.app.session.playback.pause(std::time::Instant::now());
+    // The page stops at its edges.
+    let from = page.at(1920, 52);
+    page.frame(vec![Event::PointerMoved(from)]);
+    press(&mut page, from, true);
+    page.frame(vec![Event::PointerMoved(from + vec2(700.0, 0.0))]);
+    press(&mut page, from, false);
+    page.frame(vec![]);
+    assert_eq!(offset(&page).x, 0.0);
+}
+
+#[test]
+fn a_right_clicked_measure_can_be_deleted_and_brought_back() {
+    for on_roll in [true, false] {
+        let mut page = Page::roll();
+        page.click(page.at(480, 52));
+        page.click(page.at(1920, 55));
+        let (scale, _) = page.app.session.composer.roll.drawn.unwrap();
+        let ruler = pos2(scale.x(2400.0), 0.0);
+        let before = page.project().clone();
+        if !on_roll {
+            page.app.toggle_roll();
+        }
+        for _ in 0..3 {
+            page.frame(vec![]);
+        }
+        let ruler_y = page.app.session.composer.roll.ruler_y;
+        let at = if on_roll {
+            pos2(ruler.x, ruler_y)
+        } else {
+            let note = page.app.session.composer.viewport.edit_rect.unwrap();
+            note.center()
+        };
+        page.frame(vec![Event::PointerMoved(at)]);
+        // Quick clicks arrive within one frame.
+        page.frame(
+            [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec(),
+        );
+        page.frame(vec![Event::PointerGone]);
+        let (measure, _) = page.app.session.composer.bar_menu.unwrap();
+        assert_eq!(measure, 1, "roll: {on_roll}");
+        assert_eq!(page.project(), &before, "nothing goes before it is chosen");
+        page.frame(vec![]);
+        page.click(at + vec2(30.0, 24.0));
+        assert_eq!(page.project().song.measures.len(), 3, "roll: {on_roll}");
+        assert_eq!(page.sounds().len(), 1);
+        assert!(page.app.session.composer.bar_menu.is_none());
+        page.press(Key::Z, CTRL);
+        assert_eq!(page.project(), &before);
+        page.press(Key::Y, CTRL);
+        assert_eq!(page.project().song.measures.len(), 3);
+    }
+}
+
+#[test]
+fn right_clicking_a_note_deletes_only_that_note() {
+    let mut page = Page::roll();
+    page.click(page.at(0, 52));
+    page.click(page.at(960, 55));
+    let before = page.project().clone();
+    let click = |page: &mut Page, tick: u64, pitch: i16| {
+        let at = page.at(tick, pitch);
+        page.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            page.frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        page.frame(vec![]);
+    };
+    click(&mut page, 1500, 52);
+    assert_eq!(page.project(), &before, "an empty spot");
+    click(&mut page, 120, 52);
+    assert_eq!(page.sounds(), [(960, 1440, 55, 95)]);
+    assert_eq!(page.picked(), 1, "the other note stays selected");
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &before);
+    // A quick click can end, with the pointer gone, in the frame it started.
+    let at = page.at(120, 52);
+    let mut events = vec![Event::PointerMoved(at)];
+    events.extend([true, false].map(|pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }));
+    events.push(Event::PointerGone);
+    page.frame(events);
+    assert_eq!(page.sounds(), [(960, 1440, 55, 95)]);
+}
+
+#[test]
+fn new_notes_get_the_length_of_the_last_resized_note() {
+    let mut page = Page::roll();
+    page.click(page.at(0, 52));
+    let resize = |page: &mut Page, end: u64, to: u64| {
+        let edge = page.at(end, 52) - vec2(7.0, 0.0);
+        page.drag(edge, edge + (page.at(to, 52) - page.at(end, 52)));
+    };
+    // Five sixteenths have no single note value.
+    resize(&mut page, 480, 600);
+    page.click(page.at(960, 55));
+    assert_eq!(page.sounds()[1], (960, 1560, 55, 95));
+    // Choosing a length in the toolbar goes first again.
+    let ctx = page.ctx.clone();
+    page.app.session.composer.roll.picked.clear();
+    let eighth = Length {
+        value: 3,
+        ..Length::default()
+    };
+    page.app
+        .composer_command(&ctx, super::super::Command::Length(eighth));
+    page.click(page.at(1920, 55));
+    assert_eq!(page.sounds()[2], (1920, 2160, 55, 95));
+    // The option turns it off.
+    page.app.preferences.tablature.keep_length = false;
+    resize(&mut page, 600, 720);
+    page.click(page.at(2880, 55));
+    assert_eq!(page.sounds()[3], (2880, 3120, 55, 95));
+}
+
+#[test]
+fn notes_can_be_kept_past_the_end_of_the_song() {
+    let mut page = Page::roll();
+    let ctx = page.ctx.clone();
+    while page.project().song.measures.len() > 1 {
+        let last = page.project().song.measures.len() as u32 - 1;
+        page.app.delete_measure(&ctx, last);
+    }
+    page.frame(vec![]);
+    page.click(page.at(0, 52));
+    let score = page.project().song.tracks[0].events.clone();
+    page.click(page.at(2400, 55));
+    assert_eq!(page.sounds()[1], (2400, 2880, 55, 95));
+    assert_eq!(page.picked(), 1);
+    assert_eq!(page.app.session.composer.place.measure, 0);
+    assert_eq!(page.project().song.tracks[0].events, score);
+    // It moves like any other note, also into the song and back out.
+    page.drag(page.at(2520, 55), page.at(1080, 57));
+    assert_eq!(page.sounds()[1], (960, 1440, 57, 95));
+    assert!(page.project().song.tracks[0].spare.is_empty());
+    page.drag(page.at(1080, 57), page.at(2520, 55));
+    assert_eq!(page.project().song.tracks[0].events, score);
+    // The tab leaves it out, and nothing breaks there.
+    page.app.toggle_roll();
+    page.frame(vec![]);
+    page.app.toggle_roll();
+    for _ in 0..3 {
+        page.frame(vec![]);
+    }
+    // A new measure takes it in.
+    page.key(Key::Insert);
+    assert_eq!(page.project().song.measures.len(), 2);
+    assert!(page.project().song.tracks[0].spare.is_empty());
+    assert_eq!(page.sounds()[1], (2400, 2880, 55, 95));
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project().song.tracks[0].spare.len(), 1);
+}

@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::{EditError, Place, Result, Shift, measures::Change, repair, repair_markers, starts};
 use crate::{
     music::{
-        ArticulationSpan, ChannelPerformance, Event, Fingering, Measure, Song, Tempo, Tick, Track,
-        Tuplet,
+        ArticulationSpan, ChannelPerformance, Event, Fingering, Measure, Song, SpareNote, Tempo,
+        Tick, Track, Tuplet,
     },
     project::{Arrangement, Project},
     recording::Recording,
@@ -86,6 +86,7 @@ struct TrackDelta {
     events: Delta<Event>,
     spans: Delta<ArticulationSpan>,
     tuplets: Delta<Tuplet>,
+    spare: Delta<SpareNote>,
     performance: Option<[Option<ChannelPerformance>; 2]>,
 }
 
@@ -96,6 +97,7 @@ impl TrackDelta {
             events: Delta::between(&old.events, &new.events),
             spans: Delta::between(&old.articulation_spans, &new.articulation_spans),
             tuplets: Delta::between(&old.tuplets, &new.tuplets),
+            spare: Delta::between(&old.spare, &new.spare),
             performance: (old.performance != new.performance)
                 .then(|| [old.performance.clone(), new.performance.clone()]),
         }
@@ -105,6 +107,7 @@ impl TrackDelta {
         self.events.is_empty()
             && self.spans.is_empty()
             && self.tuplets.is_empty()
+            && self.spare.is_empty()
             && self.performance.is_none()
     }
 
@@ -113,6 +116,7 @@ impl TrackDelta {
         self.events.weight()
             + self.spans.weight()
             + self.tuplets.weight()
+            + self.spare.weight()
             + lanes.map(|lane| lane.events.len()).sum::<usize>()
     }
 }
@@ -217,6 +221,7 @@ impl<L> Step<L> {
             delta.events.apply(&mut track.events, undo)?;
             delta.spans.apply(&mut track.articulation_spans, undo)?;
             delta.tuplets.apply(&mut track.tuplets, undo)?;
+            delta.spare.apply(&mut track.spare, undo)?;
             if let Some(lanes) = &delta.performance {
                 track.performance.clone_from(&lanes[to]);
             }

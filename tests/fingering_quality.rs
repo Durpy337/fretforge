@@ -247,6 +247,7 @@ fn build(passage: &Passage) -> Result<(Project, BTreeMap<Uuid, Fingering>)> {
         mixer: Default::default(),
         events,
         articulation_spans: Vec::new(),
+        spare: Vec::new(),
         tuplets: Vec::new(),
         performance: None,
     });

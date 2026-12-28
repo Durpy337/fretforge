@@ -286,6 +286,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             events,
             articulation_spans: spans,
             tuplets: Vec::new(),
+            spare: Vec::new(),
             performance: None,
         });
     }

@@ -84,7 +84,15 @@ fn show_at(response: &Response, description: impl Into<String>, side: Option<Rec
     );
     tip.show(|ui| {
         ui.multiply_opacity(alpha);
-        ui.label(Type::Tooltip.text(description));
+        // egui remembers the width of the last tip shown by the same control. Text that is
+        // already laid out keeps its own width instead of being squeezed into that one.
+        let text = ui.painter().layout(
+            description.into(),
+            Type::Tooltip.font(),
+            ui.visuals().text_color(),
+            ui.spacing().tooltip_width,
+        );
+        ui.label(text);
     });
 }
 
@@ -122,6 +130,54 @@ fn opacity(phase: &mut Option<Fade>, active: bool, reduced: bool, now: f64) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_tip_after_a_short_one_keeps_its_own_width() {
+        let ctx = egui::Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        let mut widest = 0.0_f32;
+        for frame in 0..60 {
+            let text = if frame < 30 {
+                "E3"
+            } else {
+                "D#2 can't be played on this instrument."
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                time: Some(f64::from(frame) * 0.1),
+                events: if frame == 0 {
+                    vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0))]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let area =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0));
+                    let mut response = ui.interact(area, Id::new("roll"), egui::Sense::click());
+                    response.rect = egui::Rect::from_center_size(
+                        egui::pos2(100.0, 100.0),
+                        egui::vec2(2.0, 17.0),
+                    );
+                    show(&response, text);
+                });
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(shape) = shape.shape
+                    && shape.galley.text().starts_with("D#2")
+                {
+                    assert_eq!(shape.galley.rows.len(), 1);
+                    widest = widest.max(shape.galley.size().x);
+                }
+            }
+        }
+        assert!(widest > 150.0, "{widest}");
+    }
 
     #[test]
     fn tooltip_fade_stops_and_reduced_motion_dismisses_immediately() {

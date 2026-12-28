@@ -67,6 +67,7 @@ fn study() -> (Project, Uuid) {
             })
             .collect(),
         articulation_spans: Vec::new(),
+        spare: Vec::new(),
         tuplets: Vec::new(),
         performance: None,
     });

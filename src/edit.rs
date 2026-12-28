@@ -19,7 +19,7 @@ pub use history::{Applied, History, Local};
 pub use measures::{Loss, Shift, sync_points};
 pub use notes::{Choice, choices, free_choices, suggest};
 pub use rhythm::{Length, in_tuplet, next_place, previous_place};
-pub use roll::{Block, NoteClip, blocks, place_at, snap};
+pub use roll::{Block, NoteClip, blocks, grown, place_at, snap};
 pub use technique::{Bend, BendShape, Pick, Technique, bend, has};
 
 use std::fmt;

@@ -32,7 +32,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - A fretboard you can show or hide, for writing and moving notes.
 - Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
 - Click a tempo or time signature on the score to change it.
-- **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, and let notes ring under others. It also edits the rhythm of imported MIDI guitar and bass parts.
+- **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts.
 
 ### Practice
 

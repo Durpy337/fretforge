@@ -76,6 +76,8 @@ pub(in crate::ui) struct Composer {
     message: Option<(String, f64)>,
     /// A measure whose sync points need a warning before it is deleted.
     confirm: Option<(u32, usize)>,
+    /// The measure that was right-clicked, and where.
+    bar_menu: Option<(u32, egui::Pos2)>,
     neck_start: u16,
     /// Size of the score when last drawn.
     size: egui::Vec2,
@@ -96,6 +98,12 @@ impl Composer {
         self.menu = false;
         self.pitch = None;
         self.mark = None;
+        self.bar_menu = None;
+    }
+
+    fn open_bar_menu(&mut self, measure: u32, at: egui::Pos2) {
+        self.close_lists();
+        self.bar_menu = Some((measure, at));
     }
 
     /// Replaces the tempo map as one step for undo.
@@ -363,6 +371,7 @@ impl FretForge {
             above.max.y -= roll::lane_height(score);
         }
         self.composer_message(ui, above);
+        self.measure_menu(ui);
         self.confirm_measure(ui.ctx());
         self.show_tempo_editor(ui);
     }
@@ -440,6 +449,9 @@ impl FretForge {
             Some(viewport::Interaction::Mark(mark, rect)) => {
                 self.session.composer.close_lists();
                 self.open_mark(mark, Some(rect));
+            }
+            Some(viewport::Interaction::Measure(measure, at)) => {
+                self.session.composer.open_bar_menu(measure as u32, at);
             }
             _ => {}
         }
@@ -607,8 +619,11 @@ impl FretForge {
     fn hear_selected(&mut self) {
         let pitch = self.view().and_then(|view| {
             let project = &self.session.document.as_ref()?.project;
-            let note = self.session.composer.selected(project, view)?;
-            Some(note.pitch)
+            let composer = &self.session.composer;
+            composer
+                .selected(project, view)
+                .map(|note| note.pitch)
+                .or_else(|| composer.roll.spare().map(|block| block.pitch))
         });
         if let Some(pitch) = pitch {
             self.hear_pitch(pitch);
@@ -762,18 +777,7 @@ impl FretForge {
                     self.move_cursor(Place::new(at, 0), false);
                 }
             }
-            Command::DeleteMeasure => {
-                let points = self
-                    .session
-                    .document
-                    .as_ref()
-                    .map_or(0, |doc| edit::sync_points(&doc.project, measure));
-                if points > 0 {
-                    self.session.composer.confirm = Some((measure, points));
-                } else {
-                    self.delete_measure(ctx, measure);
-                }
-            }
+            Command::DeleteMeasure => self.ask_delete_measure(ctx, measure),
             Command::Delete => {
                 let selected = self
                     .session
@@ -893,6 +897,13 @@ impl FretForge {
                     }
                 })
                 .collect();
+            if ids.is_empty() && !self.session.composer.roll.picked.is_empty() {
+                self.say(
+                    ctx,
+                    "This note is past the end of the song. Add measures first.",
+                );
+                return;
+            }
             let place = self.session.composer.place;
             self.edit(ctx, |history, project, view, _| {
                 history.technique(project, view, place, Pick::Notes(&ids), technique)
@@ -945,6 +956,50 @@ impl FretForge {
         });
         if fits.is_some() {
             self.session.composer.length = length;
+            self.session.composer.roll.kept = None;
+        }
+    }
+
+    /// Deletes a measure, after a question if that also deletes sync points.
+    fn ask_delete_measure(&mut self, ctx: &egui::Context, measure: u32) {
+        let points = self
+            .session
+            .document
+            .as_ref()
+            .map_or(0, |doc| edit::sync_points(&doc.project, measure));
+        if points > 0 {
+            self.session.composer.confirm = Some((measure, points));
+        } else {
+            self.delete_measure(ctx, measure);
+        }
+    }
+
+    /// The menu of a right-clicked measure, in both views.
+    fn measure_menu(&mut self, ui: &Ui) {
+        let Some((measure, at)) = self.session.composer.bar_menu else {
+            return;
+        };
+        let mut open = true;
+        let chosen = egui::Popup::new(
+            egui::Id::new("composer_measure_menu"),
+            ui.ctx().clone(),
+            at,
+            ui.layer_id(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .open_bool(&mut open)
+        .width(210.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let label = format!("Delete measure {}", measure + 1);
+            design::list_row(ui, false, &label, "", &label).clicked()
+        })
+        .is_some_and(|menu| menu.inner);
+        if chosen {
+            self.session.composer.bar_menu = None;
+            self.ask_delete_measure(ui.ctx(), measure);
+        } else if !open {
+            self.session.composer.bar_menu = None;
         }
     }
 

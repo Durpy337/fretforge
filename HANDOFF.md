@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-speed.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-speed-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-final.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-final-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -26,7 +26,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - **Passed without changes:** 13 live tab-switching checks (position, track, mute, solo, speed, unsaved marks, one song playing at a time). Home, Practice, Arrange, Mixer and Settings were captured at 1280 x 720 (125% dark and 100% dark on the second monitor) and 1366 x 768 (125% light), and Home, Practice and Mixer at 2020 x 1340 (125% light). The leftmost tab scrolls fully into view when chosen.
 - **Fixed:** `design/focus.rs` makes Tab skip scroll areas, scroll bars and menu backgrounds, and returns focus to the opening button when a menu closes from the keyboard. Thin draggable controls must call `focus::keep`. Mixer controls name their track. The New Song beat unit has a name. The stacked player divider shows focus. Reduced motion also stops animated scrolling, busy spinners and caret blinking. Bold gradients back off where status text fell below 4.5:1. `design::count` writes counts with the right singular or plural.
 - **Added at the user's request:** an **Instrument volumes** button after Fretboard in the Practice toolbar, with one slider per track. It and the Mixer edit the same stored value through `Document::mix_tracks`. Narrow windows list it in Practice options.
-- **For the user to decide:** Esc does not close Find Songs Online; sidebar tips open over the next icon; the scroll bar overlaps the right edge of cards on Home and in menus.
+- **Three small changes, approved and committed.** Esc closes Find Songs Online (an open list closes first, through `focus::popup_was_open`). Sidebar tips use `tooltips::show_beside`. Scrolling content stops 12 px short of its bar everywhere except the score, the sidebar and the search table, which call `design::overlay_scroll`. Checked live at 1280 x 720 and 1000 x 560.
 
 008-D.3-E (guitar sound) is in the archive. The user has not yet given listening notes. Nylon is liked and FluidR3 steel is "too robotic", so a better steel recording could be looked for later.
 

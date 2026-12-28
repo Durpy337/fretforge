@@ -280,6 +280,7 @@ impl Search {
         let hint =
             "Select to inspect this song. Use the up and down arrows to move between results.";
         let reset_scroll = std::mem::take(&mut self.reset_scroll);
+        super::super::design::overlay_scroll(ui);
         let horizontal = ScrollArea::horizontal()
             .id_salt("catalog_columns")
             .max_width(ui.available_width())

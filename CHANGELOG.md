@@ -11,6 +11,9 @@
 - Reduced motion also stops animated scrolling, busy spinners and the blinking text cursor.
 - With Bold gradients, status text on cards keeps its full contrast.
 - Counts read correctly, such as "1 track" instead of "1 tracks".
+- Esc closes Find Songs Online. If a list is open in it, Esc closes the list first.
+- Sidebar tips open to the right, so they no longer cover the next icon.
+- Scroll bars sit beside cards, menus and dialogs instead of on top of them.
 - Playback goes back to saving processor time after a few late frames, instead of staying busy until it stops.
 - Fixed optimized (release) builds, which failed to compile.
 

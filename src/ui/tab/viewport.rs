@@ -426,6 +426,7 @@ impl Viewport {
             }
         }
 
+        crate::ui::design::overlay_scroll(ui);
         let mut area = ScrollArea::both()
             .id_salt("tablature_viewport")
             .max_height(height)

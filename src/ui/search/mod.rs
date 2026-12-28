@@ -448,6 +448,13 @@ impl Search {
         if !self.open {
             return None;
         }
+        if !super::design::focus::popup_was_open(ctx)
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("catalog_query")));
+            self.close();
+            return None;
+        }
         let region = ctx.content_rect().shrink(8.0);
         let width = (region.width() - 24.0).max(1.0);
         let mut open = self.open;

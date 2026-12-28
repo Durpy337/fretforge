@@ -49,6 +49,11 @@ pub(crate) fn count(number: impl std::fmt::Display, noun: &str) -> String {
     format!("{number} {noun}{plural}")
 }
 
+/// Lets scroll bars in this area float over content that must keep its full width.
+pub(crate) fn overlay_scroll(ui: &mut egui::Ui) {
+    ui.spacing_mut().scroll.floating_allocated_width = 0.0;
+}
+
 /// Shows that work is under way. The text beside it says so when motion is reduced.
 pub(crate) fn busy(ui: &mut egui::Ui) {
     if ui.style().animation_time > 0.0 {
@@ -138,6 +143,8 @@ pub(super) fn apply(ctx: &Context, theme: Theme, look: Look, reduced_motion: boo
     style.spacing.menu_margin = Margin::same(spacing::COMPACT as i8);
     style.spacing.scroll.bar_width = spacing::DEFAULT;
     style.spacing.scroll.floating_width = spacing::SMALL;
+    // Content that scrolls stops short of its bar, even when the bar widens under the pointer.
+    style.spacing.scroll.floating_allocated_width = spacing::DEFAULT + spacing::SMALL;
     style.spacing.scroll.foreground_color = true;
     style.spacing.scroll.dormant_handle_opacity = 0.45;
     style.spacing.tooltip_width = 280.0;

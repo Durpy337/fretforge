@@ -111,6 +111,7 @@ impl FretForge {
             .frame(Frame::new().fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = ROW_GAP;
+                design::overlay_scroll(ui);
                 ui.add_space(spacing::COMPACT);
                 padded(ui, |ui| {
                     let label = if collapsed {
@@ -132,7 +133,7 @@ impl FretForge {
                         );
                     });
                     if !moving {
-                        design::tooltips::show(&toggle, label);
+                        design::tooltips::show_beside(&toggle, label);
                     }
                     if toggle.clicked() {
                         self.preferences.sidebar_collapsed = !collapsed;
@@ -201,7 +202,7 @@ impl FretForge {
                                     response.scroll_to_me(None);
                                 }
                                 if !moving {
-                                    design::tooltips::show(&response, workspace.label());
+                                    design::tooltips::show_beside(&response, workspace.label());
                                 }
                                 if response.clicked() {
                                     self.preferences.workspace = workspace;

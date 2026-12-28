@@ -1,6 +1,6 @@
 //! Keyboard and pointer help for compact controls.
 
-use eframe::egui::{self, Frame, Id, Key, Margin, Response, Tooltip};
+use eframe::egui::{self, Frame, Id, Key, Margin, RectAlign, Response, Tooltip};
 
 use super::{Type, motion, spacing};
 
@@ -32,6 +32,15 @@ pub(crate) fn update_input(ctx: &egui::Context) {
 
 /// Show help with native popup positioning and pointer grace. Call on each rendered frame.
 pub(crate) fn show(response: &Response, description: impl Into<String>) {
+    show_at(response, description, None);
+}
+
+/// Like [`show`], but to the right, for controls stacked in a column.
+pub(crate) fn show_beside(response: &Response, description: impl Into<String>) {
+    show_at(response, description, Some(RectAlign::RIGHT));
+}
+
+fn show_at(response: &Response, description: impl Into<String>, side: Option<RectAlign>) {
     let ctx = &response.ctx;
     let keyboard = response.has_focus()
         && ctx.data(|data| data.get_temp::<bool>(keyboard_help()).unwrap_or(false));
@@ -62,6 +71,9 @@ pub(crate) fn show(response: &Response, description: impl Into<String>) {
     }
 
     let mut tip = Tooltip::for_widget(response).gap(spacing::COMPACT);
+    if let Some(side) = side {
+        tip.popup = tip.popup.align(side);
+    }
     tip.popup = tip.popup.frame(
         Frame::popup(&ctx.style())
             .inner_margin(Margin::symmetric(

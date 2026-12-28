@@ -229,3 +229,55 @@ fn enter_keeps_catalog_query_focused_for_the_next_typing_pass() {
     draw(vec![egui::Event::Text(" tone".into())]);
     assert_eq!(search.pattern, "clean tone");
 }
+
+#[test]
+fn escape_closes_an_open_list_first_and_then_the_window() {
+    let ctx = Context::default();
+    super::super::design::initialize(&ctx, super::super::preferences::Theme::Dark, true);
+    let mut search = Search::default();
+    let mut prefs = Preferences::default();
+    let list = egui::Id::new("test list");
+    let mut frame = |search: &mut Search, open_list: bool, escape: bool| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..Default::default()
+        };
+        if escape {
+            input.events.push(egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            super::super::design::focus::update(ctx);
+            if open_list {
+                egui::Popup::open_id(ctx, list);
+            }
+            // The list closes on Escape before the window is shown.
+            egui::Popup::new(
+                list,
+                ctx.clone(),
+                egui::Pos2::new(40.0, 40.0),
+                egui::LayerId::background(),
+            )
+            .open_memory(None)
+            .show(|ui| ui.label("List"));
+            search.show(ctx, &mut prefs);
+        });
+    };
+    search.open();
+    frame(&mut search, false, false);
+    frame(&mut search, true, false);
+    frame(&mut search, false, false);
+    frame(&mut search, false, true);
+    assert!(search.is_open());
+    frame(&mut search, false, false);
+    frame(&mut search, false, true);
+    assert!(!search.is_open());
+}

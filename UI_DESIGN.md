@@ -188,4 +188,7 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - A menu closed from the keyboard returns focus to its button.
 - Reduced motion also covers animated scrolling, spinners (`design::busy`) and the text cursor. The playback cursor keeps moving.
 - Write counts with `design::count`. Give repeated controls a spoken name that says what they belong to.
+- Scrolling content stops short of its scroll bar. Only the score, the sidebar and the search table let the bar float over them (`design::overlay_scroll`).
+- Tips for controls stacked in a column open to the right (`tooltips::show_beside`).
+- Esc closes the frontmost list or menu first, then the window behind it.
 - **Instrument volumes** sits after Fretboard in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.

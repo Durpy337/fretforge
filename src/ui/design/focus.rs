@@ -63,6 +63,13 @@ fn is_scrolling(response: &Response) -> bool {
         && !response.ctx.data(|data| data.get_temp(id)).unwrap_or(false)
 }
 
+/// Whether a popup was open when this frame began. Escape then belongs to the popup, which can
+/// already have closed by the time a window behind it looks at the key.
+pub(crate) fn popup_was_open(ctx: &Context) -> bool {
+    ctx.data(|data| data.get_temp::<State>(Id::new("fretforge_focus")))
+        .is_some_and(|state| state.popup_open)
+}
+
 /// Call once at the start of each frame, before any control is shown.
 pub(crate) fn update(ctx: &Context) {
     let id = Id::new("fretforge_focus");

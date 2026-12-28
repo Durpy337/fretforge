@@ -19,6 +19,8 @@ pub(super) struct PitchBox {
 
 /// What a row of the list offers.
 struct Offer {
+    /// The pitch, where the rows differ in it.
+    pitch: Option<Pitch>,
     choice: Choice,
     current: bool,
     suggested: bool,
@@ -62,6 +64,7 @@ impl FretForge {
         let offers = choices
             .into_iter()
             .map(|choice| Offer {
+                pitch: None,
                 current: Some(choice.position) == current,
                 suggested: Some(choice.position) == suggested,
                 choice,
@@ -96,7 +99,7 @@ impl FretForge {
         }
     }
 
-    fn tuning(&self, view: View) -> Option<Tuning> {
+    pub(super) fn tuning(&self, view: View) -> Option<Tuning> {
         view.tuning(&self.session.document.as_ref()?.project)
             .ok()
             .cloned()
@@ -111,7 +114,32 @@ impl FretForge {
         };
         let composer = &self.session.composer;
         let pitch = Pitch::parse(&entry.text);
+        let fret = Fret::parse(&entry.text);
         let mut offers = Vec::new();
+        if let Some(fret) = &fret
+            && let Some(project) = self.session.document.as_ref().map(|doc| &doc.project)
+        {
+            // Frets are written as on the keys, so a note on the same string is replaced.
+            let current = composer.string;
+            offers = fret
+                .positions(&tuning, current)
+                .into_iter()
+                .filter_map(|position| {
+                    Some(Offer {
+                        pitch: Some(view.tuning(project).ok()?.pitch_at(position).ok()?),
+                        choice: Choice {
+                            position,
+                            busy: false,
+                        },
+                        current: false,
+                        suggested: false,
+                    })
+                })
+                .collect();
+            if let Some(first) = offers.first_mut() {
+                first.suggested = true;
+            }
+        }
         if let Some(pitch) = pitch
             && let Some(project) = self.session.document.as_ref().map(|doc| &doc.project)
         {
@@ -127,6 +155,7 @@ impl FretForge {
             offers = choices
                 .into_iter()
                 .map(|choice| Offer {
+                    pitch: None,
                     current: false,
                     suggested: Some(choice.position) == best,
                     choice,
@@ -136,10 +165,10 @@ impl FretForge {
         }
         let mut close = false;
         let picked = panel(ctx, score, anchor, offers.len() + 1, |ui| {
-            ui.label(Type::Button.text("Note name"));
+            ui.label(Type::Button.text("Note or fret"));
             let field = ui.add(
                 design::text_field(&mut entry.text)
-                    .hint_text("For example E3 or F#4")
+                    .hint_text("E3, or 4 A for fret 4 on A")
                     .desired_width(f32::INFINITY),
             );
             if !entry.shown {
@@ -150,9 +179,9 @@ impl FretForge {
             if ui.input(|input| input.key_pressed(Key::Escape)) {
                 close = true;
             }
-            if pitch.is_none() {
+            if pitch.is_none() && fret.is_none() {
                 if !entry.text.trim().is_empty() {
-                    ui.label(Type::Secondary.text("Type a letter and an octave, such as E3."));
+                    ui.label(Type::Secondary.text("Type a note such as E3, or a fret such as 4."));
                 }
                 if accept {
                     field.request_focus();
@@ -160,7 +189,11 @@ impl FretForge {
                 return None;
             }
             if offers.is_empty() {
-                ui.label(Type::Secondary.text("This instrument can't play that note."));
+                ui.label(Type::Secondary.text(if fret.is_some() {
+                    "This instrument has no such fret or string."
+                } else {
+                    "This instrument can't play that note."
+                }));
                 return None;
             }
             let picked = rows(ui, &tuning, &offers);
@@ -176,6 +209,48 @@ impl FretForge {
             // Clicking the score closes the box by moving the cursor.
             self.session.composer.pitch = Some(entry);
         }
+    }
+}
+
+/// A fret, with the string if it was named: "4", "4 A" or "4 E2".
+struct Fret {
+    fret: u16,
+    string: String,
+}
+
+impl Fret {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let digits = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        Some(Self {
+            fret: text[..digits].parse().ok()?,
+            string: text[digits..].trim().to_uppercase(),
+        })
+    }
+
+    /// The matching positions: the string of the cursor first, then from the highest string.
+    fn positions(&self, tuning: &Tuning, current: u32) -> Vec<Fingering> {
+        if self.fret > tuning.fret_count() {
+            return Vec::new();
+        }
+        let open = tuning.open_strings();
+        let named = |string: u32| {
+            let name = open[string as usize].to_string().to_uppercase();
+            let letter = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
+            self.string.is_empty() || self.string == name || self.string == letter
+        };
+        let mut strings: Vec<u32> = (0..open.len() as u32).filter(|s| named(*s)).collect();
+        strings.sort_by_key(|string| {
+            let pitch = open[*string as usize];
+            (*string != current, std::cmp::Reverse(pitch))
+        });
+        let fret = self.fret;
+        strings
+            .into_iter()
+            .map(|string| Fingering { string, fret })
+            .collect()
     }
 }
 
@@ -199,13 +274,17 @@ fn rows(ui: &mut Ui, tuning: &Tuning, offers: &[Offer]) -> Option<Fingering> {
         } else {
             ""
         };
+        let detail = match offer.pitch {
+            Some(pitch) => pitch.to_string(),
+            None => detail.to_owned(),
+        };
         let label = format!("{title} {detail}");
         let row = ui.add_enabled_ui(!offer.choice.busy, |ui| {
             design::list_row(
                 ui,
                 offer.current || offer.suggested,
                 &title,
-                detail,
+                &detail,
                 label.trim(),
             )
         });

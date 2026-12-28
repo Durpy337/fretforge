@@ -2,7 +2,7 @@
 mod search;
 mod shapes;
 
-pub use shapes::shape;
+pub use shapes::{holds, neck, shape};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -6,7 +6,11 @@ use std::time::Instant;
 use eframe::egui::{self, Align, Align2, Layout, Rect, Response, Stroke, Ui, Vec2, pos2, vec2};
 use fretforge::{audio::bank::Preset, music::Track};
 
-use super::{FretForge, layout::Mode, practice_controls, tuning};
+use super::{
+    FretForge,
+    layout::{Mode, Shows},
+    practice_controls, tuning,
+};
 use crate::ui::{
     design::{self, Icon, Palette, Type, spacing, tooltips},
     projects::{TrackSettings, Transition},
@@ -410,36 +414,57 @@ impl FretForge {
 
     pub(super) fn practice_view_controls(&mut self, ui: &mut Ui, bounds: Rect) {
         let tablature_hidden = self.roll_shown();
+        let fretted = self.tablature_has_staff();
         let display = &mut self.preferences.tablature;
         // The piano roll always runs in one line.
         if !tablature_hidden {
-            let previous = display.mode;
-            let caption = if display.mode == Mode::Wrapped {
-                "Wrapped tablature"
-            } else {
-                "Horizontal tablature"
-            };
+            let previous = (display.mode, display.shows);
+            let shows = [
+                (Shows::Tablature, "Tablature"),
+                (Shows::Both, "Tablature and notation"),
+                (Shows::Notation, "Notation only"),
+            ];
+            let modes = [(Mode::Wrapped, "Wrapped"), (Mode::Horizontal, "Horizontal")];
+            let shown = shows.iter().find(|(show, _)| *show == display.shows);
+            let mode = modes.iter().find(|(mode, _)| *mode == display.mode);
+            let caption = format!(
+                "{} \u{b7} {}",
+                shown
+                    .filter(|_| fretted)
+                    .map_or("Tablature", |(_, name)| name),
+                mode.map_or("", |(_, name)| name).to_lowercase()
+            );
             let layout = toolbar_button(
                 ui,
-                "Tablature layout",
+                "Score view",
                 "",
                 Some(Icon::Panel),
                 LAYOUT_WIDTH,
                 true,
                 None,
             );
-            tooltips::show(&layout, format!("Tablature layout · {caption}"));
-            popup(&layout, bounds, 220.0, "Tablature layout", |ui| {
-                for (mode, label) in [
-                    (Mode::Wrapped, "Wrapped tablature"),
-                    (Mode::Horizontal, "Horizontal tablature"),
-                ] {
+            tooltips::show(&layout, format!("Score view · {caption}"));
+            popup(&layout, bounds, 230.0, "Score shows", |ui| {
+                ui.add_enabled_ui(fretted, |ui| {
+                    for (show, label) in shows {
+                        if crate::ui::design::option(ui, &mut display.shows, show, label).clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                });
+                if !fretted {
+                    ui.label(Type::Secondary.text("Notation needs a part with strings."));
+                }
+                ui.separator();
+                ui.label(Type::Section.text("Layout"));
+                for (mode, label) in modes {
                     if crate::ui::design::option(ui, &mut display.mode, mode, label).clicked() {
                         ui.close();
                     }
                 }
             });
-            if display.mode != previous {
+            if (display.mode, display.shows) != previous {
                 self.session
                     .practice
                     .viewport

@@ -10,9 +10,10 @@ use uuid::Uuid;
 use crate::ui::design::Type;
 
 use super::{
-    layout::{GRACE_SCALE, Hit, Layout, System, Techniques},
+    layout::{GRACE_SCALE, Hit, Layout, Shows, System, Techniques},
     loop_view::{Appearance, LoopView, edge_x},
     score::TabScore,
+    staff,
     symbols::{Mark, Symbol, paint_mark},
 };
 
@@ -42,18 +43,18 @@ pub(super) struct Scene<'a> {
 /// Reach of a sounding note's glow in logical pixels.
 const HALO: f32 = 10.0;
 
-struct Palette {
-    background: Color32,
-    staff: Color32,
-    ink: Color32,
-    secondary: Color32,
-    accent: Color32,
-    warning: Color32,
-    measure: Color32,
-    beat: Color32,
-    playback: Color32,
-    graphite: Color32,
-    graphite_edge: Color32,
+pub(super) struct Palette {
+    pub(super) background: Color32,
+    pub(super) staff: Color32,
+    pub(super) ink: Color32,
+    pub(super) secondary: Color32,
+    pub(super) accent: Color32,
+    pub(super) warning: Color32,
+    pub(super) measure: Color32,
+    pub(super) beat: Color32,
+    pub(super) playback: Color32,
+    pub(super) graphite: Color32,
+    pub(super) graphite_edge: Color32,
 }
 
 fn chip_radius(rect: Rect) -> f32 {
@@ -123,8 +124,8 @@ impl Scene<'_> {
         let accent = crate::ui::design::Palette::of(ui).accent;
         if let Some((from, to)) = edit.selection {
             for system in &layout.systems[layout.visible_systems(self.bounds)] {
-                let top = system.top + system.staff - 11.0 * m.unit;
-                let bottom = top + layout.staff_height + 22.0 * m.unit;
+                let top = system.top + system.notes - 11.0 * m.unit;
+                let bottom = layout.bottom(system) + 11.0 * m.unit;
                 for index in layout.visible_measures(system, self.bounds) {
                     let spec = &self.score.measures[index];
                     let (start, end) = (from.max(spec.start), to.min(spec.end));
@@ -176,12 +177,32 @@ impl Scene<'_> {
         let half = if grace.is_some() { 10.0 } else { 14.0 } * m.unit;
         ui.painter().rect_filled(
             Rect::from_min_max(
-                self.at(x - half, staff - 11.0 * m.unit),
-                self.at(x + half, staff + layout.staff_height + 11.0 * m.unit),
+                self.at(x - half, system.top + system.notes - 11.0 * m.unit),
+                self.at(x + half, layout.bottom(system) + 11.0 * m.unit),
             ),
             5,
             accent.gamma_multiply(0.09),
         );
+        if layout.options.shows == Shows::Notation {
+            // The box is around the selected note, or on the middle line.
+            let head = geom
+                .notation
+                .iter()
+                .flat_map(|staff| &staff.heads)
+                .find(|head| {
+                    let glyph = &geom.columns[head.column].glyphs[head.glyph];
+                    let note = &spec.columns[head.column].events[glyph.event].notes[glyph.note];
+                    Some(note.id) == edit.note
+                });
+            let origin = self.at(geom.x, staff);
+            return Some(head.map_or_else(
+                || {
+                    let size = vec2(2.3, 1.9) * m.staff_gap;
+                    Rect::from_center_size(self.at(x, staff + 2.0 * m.staff_gap), size)
+                },
+                |head| staff::Staff::ring(head, origin, m.staff_gap),
+            ));
+        }
         let center = self.at(x, staff + edit.row as f32 * m.gap);
         Some(Rect::from_center_size(
             center,
@@ -190,7 +211,9 @@ impl Scene<'_> {
     }
 
     pub(super) fn recording_line(&self, tick: f64) -> Option<[Pos2; 2]> {
-        let (_, p) = self.layout.point_at(tick)?;
+        let (system, p) = self.layout.point_at(tick)?;
+        let system = &self.layout.systems[system];
+        let (top, bottom) = (system.top + system.notes, self.layout.bottom(system));
         let left = self.bounds.left()
             + if self.layout.options.mode == super::layout::Mode::Horizontal {
                 self.layout.gutter
@@ -200,14 +223,9 @@ impl Scene<'_> {
         let margin = self.layout.metrics.unit * 6.0;
         (p.x >= left
             && p.x <= self.bounds.right()
-            && p.y + self.layout.staff_height + margin >= self.bounds.top()
-            && p.y - margin <= self.bounds.bottom())
-        .then(|| {
-            [
-                self.at(p.x, p.y - margin),
-                self.at(p.x, p.y + self.layout.staff_height + margin),
-            ]
-        })
+            && bottom + margin >= self.bounds.top()
+            && top - margin <= self.bounds.bottom())
+        .then(|| [self.at(p.x, top - margin), self.at(p.x, bottom + margin)])
     }
 
     fn at(&self, x: f32, y: f32) -> Pos2 {
@@ -229,7 +247,8 @@ impl Scene<'_> {
         for system_index in layout.visible_systems(self.bounds) {
             let system = &layout.systems[system_index];
             let staff_top = system.top + system.staff;
-            let staff_bottom = staff_top + layout.staff_height;
+            let staff_bottom = layout.bottom(system);
+            let all_top = system.top + system.notes;
             let visible = layout.visible_measures(system, self.bounds);
             let mut beat_range = None;
             if let (Some(active), Some(pos)) = (active, overlay.position)
@@ -262,7 +281,7 @@ impl Scene<'_> {
                 }
                 painter.rect_filled(
                     Rect::from_min_max(
-                        self.at(left, staff_top - 8.0 * m.unit),
+                        self.at(left, all_top - 8.0 * m.unit),
                         self.at(right, staff_bottom + 8.0 * m.unit),
                     ),
                     3,
@@ -291,7 +310,7 @@ impl Scene<'_> {
                     if left < right {
                         painter.rect_filled(
                             Rect::from_min_max(
-                                self.at(left, staff_top - 8.0 * m.unit),
+                                self.at(left, all_top - 8.0 * m.unit),
                                 self.at(right, staff_bottom + 8.0 * m.unit),
                             ),
                             1,
@@ -319,7 +338,13 @@ impl Scene<'_> {
                 .max(self.bounds.left())
                 .max(pinned + layout.gutter);
             let right = system.width.min(self.bounds.right());
-            for (row, label) in self.score.strings.iter().enumerate() {
+            if layout.options.shows != Shows::Tablature && left < right {
+                for row in 0..5 {
+                    let y = self.at(0.0, all_top + row as f32 * m.staff_gap).y;
+                    painter.hline(self.at(left, 0.0).x..=self.at(right, 0.0).x, y, line);
+                }
+            }
+            for (row, label) in self.shown_strings() {
                 let y = staff_top + row as f32 * m.gap;
                 if y < self.bounds.top() - m.gap || y > self.bounds.bottom() + m.gap {
                     continue;
@@ -347,8 +372,8 @@ impl Scene<'_> {
                 && p.x >= left
                 && p.x <= right
             {
-                let head = self.at(p.x, p.y - 10.0 * m.unit);
-                let bottom = self.at(p.x, p.y + layout.staff_height + 10.0 * m.unit);
+                let head = self.at(p.x, all_top - 10.0 * m.unit);
+                let bottom = self.at(p.x, staff_bottom + 10.0 * m.unit);
                 painter.line_segment(
                     [head, bottom],
                     Stroke::new(overlay.thickness + 2.0, palette.background),
@@ -385,6 +410,7 @@ impl Scene<'_> {
                 for segment in self.segments(system, visible.clone()) {
                     self.paint_segment(painter, &palette, segment);
                 }
+                self.paint_ties(painter, &palette, system, visible.clone());
             }
             if !overlay.glow.is_empty() {
                 for index in visible.clone() {
@@ -433,7 +459,7 @@ impl Scene<'_> {
                     3,
                     palette.background,
                 );
-                for (row, label) in self.score.strings.iter().enumerate() {
+                for (row, label) in self.shown_strings() {
                     let y = staff_top + row as f32 * m.gap;
                     if y + m.gap >= self.bounds.top() && y - m.gap <= self.bounds.bottom() {
                         painter.text(
@@ -563,7 +589,7 @@ impl Scene<'_> {
         } else {
             0.0
         };
-        let top = staff - bar_extension;
+        let top = system.top + system.notes - bar_extension;
         let bottom = staff + self.layout.staff_height + bar_extension;
         let staff_line = Stroke::new(1.0_f32, palette.secondary);
         painter.vline(
@@ -578,13 +604,50 @@ impl Scene<'_> {
                 staff_line,
             );
         }
-        if data.repeat_start {
-            self.repeat(painter, palette, left + 4.0 * m.unit, top, bottom, 1.0);
-        }
-        if data.repeat_end.is_some() {
-            self.repeat(painter, palette, right - 4.0 * m.unit, top, bottom, -1.0);
-        }
         let system_start = index == system.range.start;
+        let mut staves = vec![(staff - bar_extension, bottom)];
+        if system.notes < system.staff {
+            staves.push((top, top + 4.0 * m.staff_gap));
+        }
+        for (top, bottom) in staves {
+            if data.repeat_start {
+                let x = left + measure.lead + 4.0 * m.unit;
+                self.repeat(painter, palette, x, top, bottom, 1.0);
+            }
+            if data.repeat_end.is_some() {
+                self.repeat(painter, palette, right - 4.0 * m.unit, top, bottom, -1.0);
+            }
+        }
+        if let (Some(clef), Some(notation)) = (self.score.clef, &measure.notation) {
+            let gap = m.staff_gap;
+            let corner = self.at(left, top);
+            if system_start {
+                staff::paint_clef(painter, corner, clef, gap, palette.ink);
+            }
+            if data.meter_changed {
+                let meter = (&*data.meter.0, &*data.meter.1);
+                let at = self.at(self.meter_x(index, system_start), top);
+                staff::paint_meter(painter, at, meter, gap, palette.ink);
+            }
+            notation.paint(painter, corner, gap, palette.ink);
+            for head in &notation.heads {
+                let glyph = &measure.columns[head.column].glyphs[head.glyph];
+                let note = &data.columns[head.column].events[glyph.event].notes[glyph.note];
+                let glow = overlay.glow.get(&note.id).copied().unwrap_or(0.0);
+                let color = palette.ink.lerp_to_gamma(palette.playback, glow);
+                let colors = (color, palette.secondary, palette.background);
+                notation.paint_head(head, painter, corner, gap, colors);
+                let hovered = matches!(overlay.hovered, Some(Hit::Note { measure, column, glyph, .. })
+                    if (measure, column, glyph) == (index, head.column, head.glyph));
+                let selected = overlay.selected.is_some_and(|(_, id)| id == Some(note.id));
+                if selected || hovered {
+                    let ring = staff::Staff::ring(head, corner, gap);
+                    let width = if selected { 2.0 } else { 1.0_f32 };
+                    let line = Stroke::new(width, palette.accent);
+                    painter.rect_stroke(ring, 5, line, StrokeKind::Inside);
+                }
+            }
+        }
         if !data.ending_passes.is_empty() {
             let y = system.top + 5.0 * m.unit;
             let a = self.at(left, y);
@@ -612,7 +675,8 @@ impl Scene<'_> {
             }
         }
         let heading_top = system.top + system.ending_space;
-        let heading = if self.meter_shown(index, system_start) {
+        // The staff has a time signature of its own.
+        let heading = if measure.notation.is_none() && self.meter_shown(index, system_start) {
             &data.heading
         } else {
             &data.heading_short
@@ -706,7 +770,8 @@ impl Scene<'_> {
                     palette.accent,
                 );
             }
-            for (glyph_index, g) in col.glyphs.iter().enumerate() {
+            let frets = col.glyphs.iter().enumerate();
+            for (glyph_index, g) in frets.filter(|(_, g)| !g.on_staff) {
                 let note = &source.events[g.event].notes[g.note];
                 let rect = g.rect.translate(self.at(x, staff).to_vec2());
                 if !rect.intersects(painter.clip_rect()) {
@@ -795,11 +860,17 @@ impl Scene<'_> {
                     self.draw_mark(painter, spec, rect, &font, palette.accent);
                 }
             }
+            if measure.notation.is_some() {
+                continue;
+            }
             for rhythm in &col.rhythm {
                 let event = &source.events[rhythm.event];
                 let y = system.top + system.rhythm + rhythm.lane as f32 * m.rhythm_step;
                 rhythm_args.event(self.at(x, y), rhythm, event.notes.is_empty());
             }
+        }
+        if measure.notation.is_some() {
+            return;
         }
         for beam in &measure.beams {
             if left + beam.right < self.bounds.left() || left + beam.left > self.bounds.right() {
@@ -839,6 +910,76 @@ impl Scene<'_> {
         }
     }
 
+    /// Ties between the notes above the tablature. Without tablature the links do this.
+    fn paint_ties(
+        &self,
+        painter: &Painter,
+        palette: &Palette,
+        system: &System,
+        visible: std::ops::Range<usize>,
+    ) {
+        let layout = self.layout;
+        let u = layout.metrics.unit;
+        let (from, to) = (layout.starts[visible.start], layout.starts[visible.end]);
+        let (start, end) = (
+            layout.starts[system.range.start],
+            layout.starts[system.range.end],
+        );
+        for geom in &layout.links[layout.overlapping_links(self.score, from, to)] {
+            let link = &self.score.links[geom.index];
+            let Some((a, b)) = geom.heads else {
+                continue;
+            };
+            if link.start >= end || link.end < start {
+                continue;
+            }
+            let x = |tick: Tick| layout.measures[layout.measure_at(tick as f64)].x;
+            let left = if link.start < start {
+                layout.gutter + layout.measures[system.range.start].lead
+            } else {
+                x(link.start) + a.right()
+            };
+            let right = if link.end >= end {
+                system.width - 5.0 * u
+            } else {
+                x(link.end) + b.left()
+            };
+            if left < right {
+                let y = system.top + system.notes + a.center().y;
+                let points = NoteLink::new(
+                    eframe::egui::pos2(left, y),
+                    eframe::egui::pos2(right, y),
+                    Symbol::Tie,
+                    false,
+                    false,
+                    u,
+                );
+                let screen = |p: Pos2| p + self.origin.to_vec2();
+                let control = points.control.unwrap_or(points.from);
+                painter.add(
+                    eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                        [screen(points.from), screen(control), screen(points.to)],
+                        false,
+                        Color32::TRANSPARENT,
+                        Stroke::new(1.3 * u, palette.ink),
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The rows of the tablature, if it is shown.
+    fn shown_strings(&self) -> impl Iterator<Item = (usize, &String)> {
+        let shown = self.layout.options.shows != Shows::Notation;
+        let strings = self.score.strings.iter().enumerate();
+        strings.filter(move |_| shown)
+    }
+
+    fn meter_x(&self, measure: usize, system_start: bool) -> f32 {
+        let clef = if system_start { staff::CLEF_ROOM } else { 0.0 };
+        self.layout.measures[measure].x + clef * self.layout.metrics.staff_gap
+    }
+
     fn meter_shown(&self, measure: usize, system_start: bool) -> bool {
         !self.layout.options.changes_only
             || system_start
@@ -874,6 +1015,17 @@ impl Scene<'_> {
                 .size()
         };
         for system in &layout.systems[layout.visible_systems(self.bounds)] {
+            for index in layout.visible_measures(system, self.bounds) {
+                let geometry = &layout.measures[index];
+                if geometry.notation.is_some() && self.score.measures[index].meter_changed {
+                    let x = self.meter_x(index, index == system.range.start);
+                    let corner = self.at(x, system.top + system.notes);
+                    let rect = staff::meter_rect(corner, m.staff_gap).expand(3.0);
+                    if rect.contains(at) {
+                        return Some((ScoreMark::Meter(index), rect));
+                    }
+                }
+            }
             let heading_top = system.top + system.ending_space;
             let row = self.at(0.0, heading_top).y..=self.at(0.0, heading_top + 40.0 * m.unit).y;
             if !row.contains(&at.y) {
@@ -883,7 +1035,8 @@ impl Scene<'_> {
                 let start = index == system.range.start;
                 let left = layout.measures[index].x;
                 let data = &self.score.measures[index];
-                if self.meter_shown(index, start)
+                if layout.measures[index].notation.is_none()
+                    && self.meter_shown(index, start)
                     && let Some(meter) = data.heading.split("   ").nth(1)
                 {
                     let lead = size(format!("{}   ", index + 1)).x;

@@ -23,18 +23,23 @@ struct Search<'a> {
 }
 
 /// The easiest full shape of a chord. Busy strings and pitches that already sound are left alone.
+/// The root can be asked for on one string.
 pub fn shape(
     tuning: &Tuning,
     root: Pitch,
     kind: ChordKind,
     busy: &BTreeSet<u32>,
     sounding: &BTreeSet<Pitch>,
+    on: Option<u32>,
 ) -> Option<Vec<Fingering>> {
     let open = tuning.open_strings();
     let mut order: Vec<u32> = (0..open.len() as u32).collect();
     order.sort_by_key(|string| open[*string as usize]);
     let mut best = None;
     for (index, &string) in order.iter().enumerate() {
+        if on.is_some_and(|on| on != string) {
+            continue;
+        }
         let Ok(fret) = u16::try_from(root.0 - open[string as usize].0) else {
             continue;
         };
@@ -68,6 +73,74 @@ pub fn shape(
         }
     }
     best.map(|(_, shape)| shape)
+}
+
+/// Every way to hold these pitches with one hand, from the head of the neck to the body. A muted
+/// string inside a shape counts only where no shape goes without one.
+pub fn holds(tuning: &Tuning, pitches: &[Pitch], busy: &BTreeSet<u32>) -> Vec<Vec<Fingering>> {
+    fn go(
+        choices: &[Vec<Fingering>],
+        held: &mut Vec<Fingering>,
+        found: &mut dyn FnMut(&[Fingering]),
+    ) {
+        let Some(next) = choices.get(held.len()) else {
+            found(held);
+            return;
+        };
+        for at in next {
+            let frets = || held.iter().chain([at]).map(|at| at.fret).filter(|f| *f > 0);
+            let span = frets().max().unwrap_or(0) - frets().min().unwrap_or(0);
+            if span <= REACH && held.iter().all(|other| other.string != at.string) {
+                held.push(*at);
+                go(choices, held, found);
+                held.pop();
+            }
+        }
+    }
+    let open = tuning.open_strings();
+    let mut order: Vec<u32> = (0..open.len() as u32).collect();
+    order.sort_by_key(|string| open[*string as usize]);
+    let rank = |string: u32| order.iter().position(|other| *other == string).unwrap_or(0);
+    let choices: Vec<Vec<_>> = pitches
+        .iter()
+        .map(|pitch| {
+            super::positions(tuning, *pitch)
+                .filter(|at| !busy.contains(&at.string))
+                .collect()
+        })
+        .collect();
+    let mut found = Vec::new();
+    // More notes than strings can't be held, and trying would take long.
+    if pitches.len() <= open.len().min(ABOVE + 1) {
+        go(&choices, &mut Vec::new(), &mut |held| {
+            let on: Vec<_> = held
+                .iter()
+                .zip(pitches)
+                .map(|(at, pitch)| (rank(at.string), *at, *pitch))
+                .collect();
+            let strings = || on.iter().map(|(rank, ..)| *rank);
+            let width = strings().max().unwrap_or(0) - strings().min().unwrap_or(0) + 1;
+            let mut sorted = on.clone();
+            sorted.sort_by_key(|(rank, ..)| *rank);
+            if fingers(&sorted) <= FINGERS {
+                found.push((width - on.len(), held.to_vec()));
+            }
+        });
+    }
+    let least = found.iter().map(|(muted, _)| *muted).min().unwrap_or(0);
+    let mut found: Vec<_> = found
+        .into_iter()
+        .filter(|(muted, _)| *muted == least)
+        .map(|(_, held)| held)
+        .collect();
+    found.sort_by_key(|held| neck(held));
+    found
+}
+
+/// How far up the neck a shape is held.
+pub fn neck(held: &[Fingering]) -> (u32, Vec<u16>) {
+    let sum = held.iter().map(|at| u32::from(at.fret)).sum();
+    (sum, held.iter().map(|at| at.fret).collect())
 }
 
 impl Search<'_> {
@@ -185,6 +258,7 @@ mod tests {
             kind,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            None,
         );
         let Some(found) = found else {
             return "none".into();
@@ -229,6 +303,38 @@ mod tests {
     }
 
     #[test]
+    fn a_power_chord_can_be_held_on_the_low_strings() {
+        let guitar = tuning(&STANDARD);
+        let free = BTreeSet::new();
+        let frets = |shape: Vec<Fingering>| -> Vec<_> {
+            shape.iter().map(|at| (at.string, at.fret)).collect()
+        };
+        let on = |string| {
+            let kind = ChordKind::Power;
+            shape(&guitar, Pitch(45), kind, &free, &free_pitches(), string).map(frets)
+        };
+        assert_eq!(on(None).unwrap(), [(1, 0), (2, 2), (3, 2)]);
+        assert_eq!(on(Some(0)).unwrap(), [(0, 5), (1, 7), (2, 7)]);
+        assert_eq!(on(Some(4)), None, "too low for that string");
+        // The same notes, from the head of the neck to the body.
+        let pitches = [Pitch(45), Pitch(52), Pitch(57)];
+        let found: Vec<_> = holds(&guitar, &pitches, &free)
+            .into_iter()
+            .map(frets)
+            .collect();
+        assert_eq!(
+            found,
+            [vec![(1, 0), (2, 2), (3, 2)], vec![(0, 5), (1, 7), (2, 7)]]
+        );
+        let busy = BTreeSet::from([0]);
+        assert_eq!(holds(&guitar, &pitches, &busy).len(), 1);
+    }
+
+    fn free_pitches() -> BTreeSet<Pitch> {
+        BTreeSet::new()
+    }
+
+    #[test]
     fn every_shape_can_be_played_in_any_tuning() {
         let mut found = 0;
         for open in [
@@ -244,7 +350,7 @@ mod tests {
                 for kind in ChordKind::ALL {
                     for busy in [BTreeSet::new(), BTreeSet::from([1, 3])] {
                         let sounding = BTreeSet::from([Pitch(57)]);
-                        let Some(shape) = shape(&tuning, Pitch(root), kind, &busy, &sounding)
+                        let Some(shape) = shape(&tuning, Pitch(root), kind, &busy, &sounding, None)
                         else {
                             continue;
                         };

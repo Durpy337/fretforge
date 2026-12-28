@@ -2,6 +2,17 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 010-D — Standard notation
+
+- A staff with standard notation can stand above the tablature, or replace it, in Practice and in Composer. Choose **Tablature**, **Tablature and notation** or **Notation only** in the score view menu, beside the zoom.
+- Notes on the staff light up during playback. Click one to play from it, or to select it in Composer.
+- Guitar parts use a treble clef and bass parts a bass clef, both with the small 8 that means they sound an octave lower.
+- In **Composer**, the switch **Tab** is now called **Score**.
+- The note box (N) also takes frets. Type `4` for fret 4 on the cursor's string, or `4 A` for fret 4 on the A string.
+- On the piano roll, hold **Alt** and turn the mouse wheel to play the same notes on other strings. This works for a chord before you write it, and for notes that are there already. Alt+Up/Down does it from the keyboard.
+- The Tool menu can keep the root of new chords on one string.
+- The light that runs around buttons on hover no longer appears on the measure bar of the piano roll or on the X of a song tab.
+
 ### Milestone 010-C2 — More piano roll tools
 
 - **Paint** writes a row of notes while you drag, and **Slice** cuts a note in two. Choose a tool with the button beside the grid.
@@ -15,7 +26,7 @@
 
 ### Milestone 010-C — Piano roll
 
-- **Composer** can show a part as a piano roll. Switch between **Tab** and **Piano roll** at the end of the techniques row, or in the options menu.
+- **Composer** can show a part as a piano roll. Switch between **Score** and **Piano roll** at the end of the techniques row, or in the options menu.
 - Click to write a note, drag it to move it, and drag its right edge to change its length. Drag over an empty area to select several notes.
 - Right-click a note to delete it.
 - New notes keep the length of the last note you resized. Turn this off with **Keep last note length** in the Grid menu.

@@ -247,7 +247,7 @@ type Row = (&'static str, &'static str, Command);
 /// Every command with its key, so nothing depends on the width of the window.
 fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
     let other = if on_roll {
-        "Show tablature"
+        "Show score"
     } else {
         "Show piano roll"
     };

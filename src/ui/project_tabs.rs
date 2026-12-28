@@ -457,6 +457,7 @@ fn show_tab(
     });
     design::consume_keyboard_activation(&response);
     if let Some(close) = &close {
+        design::no_sweep(close);
         close.widget_info(|| {
             WidgetInfo::labeled(
                 WidgetType::Button,

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     score::{MeasureData, TabScore},
+    staff::{self, Staff},
     symbols::{Mark, Symbol},
 };
 
@@ -20,6 +21,15 @@ pub(in crate::ui) enum Mode {
     #[default]
     Wrapped,
     Horizontal,
+}
+
+/// What the score consists of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub(in crate::ui) enum Shows {
+    #[default]
+    Tablature,
+    Both,
+    Notation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -35,6 +45,7 @@ pub(super) struct Options {
     pub width: f32,
     pub zoom: f32,
     pub mode: Mode,
+    pub shows: Shows,
     pub techniques: Techniques,
     pub source_effects: bool,
     pub changes_only: bool,
@@ -60,6 +71,8 @@ pub(super) struct Metrics {
     pub gap: f32,
     pub mark_step: f32,
     pub rhythm_step: f32,
+    /// Distance between the lines of the notation staff.
+    pub staff_gap: f32,
 }
 
 impl Metrics {
@@ -72,6 +85,7 @@ impl Metrics {
             gap: 18.0 * unit,
             mark_step: 17.0 * unit,
             rhythm_step: 27.0 * unit,
+            staff_gap: 8.5 * unit,
         }
     }
 }
@@ -81,6 +95,8 @@ pub(super) struct Glyph {
     pub event: usize,
     pub note: usize,
     pub grace: bool,
+    /// The rectangle belongs to a note head instead of a fret number.
+    pub on_staff: bool,
 }
 
 pub(super) const GRACE_SCALE: f32 = 0.65;
@@ -132,12 +148,35 @@ pub(super) struct Measure {
     pub columns: Vec<Column>,
     pub beams: Vec<Beam>,
     pub tuplets: Vec<TupletGeometry>,
+    pub notation: Option<Staff>,
+    /// Room before the first beat for a clef and a time signature.
+    pub lead: f32,
     marks: usize,
     unresolved: usize,
     voices: usize,
 }
 
 impl Measure {
+    /// Moves the content to make room at the start.
+    fn make_room(&mut self, dx: f32) {
+        self.lead += dx;
+        self.width += dx;
+        for column in &mut self.columns {
+            column.x += dx;
+        }
+        for beam in &mut self.beams {
+            beam.left += dx;
+            beam.right += dx;
+        }
+        for tuplet in &mut self.tuplets {
+            tuplet.left += dx;
+            tuplet.right += dx;
+        }
+        if let Some(staff) = &mut self.notation {
+            staff.shift(dx);
+        }
+    }
+
     pub fn x_at(&self, tick: f64, start: Tick, end: Tick, pad: f32) -> f32 {
         let upper = self
             .columns
@@ -184,7 +223,10 @@ pub(super) struct System {
     pub top: f32,
     pub height: f32,
     pub width: f32,
+    /// Top line of the tablature, or of the notation if that is all there is.
     pub staff: f32,
+    /// Top line of the notation above the tablature. The same as `staff` without one.
+    pub notes: f32,
     pub rhythm: f32,
     pub link_y: f32,
     pub ending_space: f32,
@@ -197,6 +239,8 @@ pub(super) struct LinkGeometry {
     pub prefix_end: Tick,
     /// Glyph bounds in score coordinates, relative vertically to each staff.
     pub endpoints: Option<(Rect, Rect)>,
+    /// Note heads of a tie, relative to the notation above the tablature.
+    pub heads: Option<(Rect, Rect)>,
     pub below: bool,
 }
 
@@ -215,13 +259,29 @@ pub(super) struct Layout {
 impl Layout {
     pub fn new(score: &TabScore, options: Options, width: impl Fn(&str, f32) -> f32) -> Self {
         let metrics = Metrics::new(options);
-        let staff_height = score.strings.len().saturating_sub(1) as f32 * metrics.gap;
+        let options = Options {
+            // Drums and keyboards have no staff here.
+            shows: if score.clef.is_some() {
+                options.shows
+            } else {
+                Shows::Tablature
+            },
+            ..options
+        };
+        let written = options.shows != Shows::Tablature;
+        let only = options.shows == Shows::Notation;
+        let staff_height = if only {
+            4.0 * metrics.staff_gap
+        } else {
+            score.strings.len().saturating_sub(1) as f32 * metrics.gap
+        };
         let gutter = score
             .strings
             .iter()
+            .filter(|_| !only)
             .map(|label| width(label, metrics.text_font))
             .fold(0.0, f32::max)
-            + 22.0 * metrics.unit;
+            + if only { 10.0 } else { 22.0 } * metrics.unit;
         let linked: HashSet<_> = score
             .links
             .iter()
@@ -232,15 +292,14 @@ impl Layout {
             .iter()
             .map(|measure| engrave(measure, staff_height, options, metrics, &width, &linked))
             .collect();
-        let links = link_lanes(score, &measures, options, metrics, &width);
-        let mut systems = Vec::new();
+        let mut ranges = Vec::new();
         let mut start = 0;
-        let mut top = 0.0;
-        let mut widest = options.width;
         while start < measures.len() {
             let mut right = gutter;
             let mut end = start;
-            let (mut marks, mut unresolved, mut voices) = (0, 0, 0);
+            if written {
+                measures[start].make_room(staff::CLEF_ROOM * metrics.staff_gap);
+            }
             while let Some(measure) = measures.get_mut(end) {
                 if options.mode == Mode::Wrapped
                     && end > start
@@ -249,12 +308,30 @@ impl Layout {
                     break;
                 }
                 measure.x = right;
-                measure.system = systems.len();
+                measure.system = ranges.len();
                 right += measure.width;
+                end += 1;
+            }
+            ranges.push((start..end, right));
+            start = end;
+        }
+        let links = link_lanes(score, &measures, options, metrics, &width);
+        let mut systems = Vec::new();
+        let mut top = 0.0;
+        let mut widest = options.width;
+        for (range, right) in ranges {
+            let (start, end) = (range.start, range.end);
+            let (mut marks, mut unresolved, mut voices) = (0, 0, 0);
+            let (mut above, mut below) = (1.5 * metrics.staff_gap, 2.6 * metrics.staff_gap);
+            for measure in &measures[range] {
                 marks = marks.max(measure.marks);
                 unresolved = unresolved.max(measure.unresolved);
                 voices = voices.max(measure.voices);
-                end += 1;
+                if let Some(staff) = &measure.notation {
+                    let marks = if only { measure.marks } else { 0 };
+                    above = above.max(staff.above + marks as f32 * metrics.mark_step);
+                    below = below.max(staff.below);
+                }
             }
             let system_start = score.measures[start].start;
             let system_end = score.measures[end - 1].end;
@@ -277,10 +354,29 @@ impl Layout {
                 0.0
             };
             let link_y = 44.0 * metrics.unit + ending_space;
-            let staff =
-                link_y + ((lane_count + marks) as f32 * metrics.mark_step) + 10.0 * metrics.unit;
-            let rhythm =
-                staff + staff_height + unresolved as f32 * metrics.gap + 18.0 * metrics.unit;
+            let lanes_end = link_y + lane_count as f32 * metrics.mark_step;
+            let marks = marks as f32 * metrics.mark_step;
+            let (notes, staff) = match options.shows {
+                Shows::Tablature => {
+                    let staff = lanes_end + marks + 10.0 * metrics.unit;
+                    (staff, staff)
+                }
+                Shows::Both => {
+                    let notes = lanes_end + above + 2.0 * metrics.unit;
+                    let bottom = notes + 4.0 * metrics.staff_gap + below;
+                    (notes, bottom + marks + 13.0 * metrics.unit)
+                }
+                Shows::Notation => {
+                    let staff = lanes_end + above + 2.0 * metrics.unit;
+                    (staff, staff)
+                }
+            };
+            let under = if only {
+                below
+            } else {
+                unresolved as f32 * metrics.gap
+            };
+            let rhythm = staff + staff_height + under + 18.0 * metrics.unit;
             let height = rhythm + voices as f32 * metrics.rhythm_step + 9.0 * metrics.unit;
             widest = widest.max(right);
             systems.push(System {
@@ -289,12 +385,12 @@ impl Layout {
                 height,
                 width: right,
                 staff,
+                notes,
                 rhythm,
                 link_y,
                 ending_space,
             });
             top += height + 15.0 * metrics.unit;
-            start = end;
         }
         let starts = score
             .measures
@@ -312,6 +408,15 @@ impl Layout {
             size: vec2(widest, top),
             gutter,
             staff_height,
+        }
+    }
+
+    /// Bottom of the lowest line, or of the lowest note where notes stand below the staff.
+    pub fn bottom(&self, system: &System) -> f32 {
+        if self.options.shows == Shows::Notation {
+            system.top + system.rhythm - 26.0 * self.metrics.unit
+        } else {
+            system.top + system.staff + self.staff_height
         }
     }
 
@@ -450,6 +555,8 @@ fn engrave(
     width: &impl Fn(&str, f32) -> f32,
     linked: &HashSet<Uuid>,
 ) -> Measure {
+    let written = options.shows != Shows::Tablature;
+    let only = options.shows == Shows::Notation;
     let mut columns = Vec::with_capacity(measure.columns.len());
     let mut previous_x = 0.0;
     let mut previous_end = 14.0 * m.unit;
@@ -476,7 +583,12 @@ fn engrave(
                 displayed_ticks = nearby;
                 notation = Rhythm::from_ticks(nearby);
             }
-            if (options.rhythm || event.notes.is_empty()) && !event.grace_only() {
+            if written && !notation.exact {
+                // The staff has no sign for other lengths, so it shows the nearest one.
+                displayed_ticks = super::score::closest_value(event.duration);
+                notation = Rhythm::from_ticks(displayed_ticks);
+            }
+            if (options.rhythm || written || event.notes.is_empty()) && !event.grace_only() {
                 let lane = measure
                     .voices
                     .binary_search(&event.voice)
@@ -521,15 +633,24 @@ fn engrave(
                 };
                 let y = note.row.map_or_else(
                     || {
-                        unresolved += 1;
+                        unresolved += usize::from(!only);
                         staff_height + unresolved as f32 * m.gap
                     },
                     |row| row as f32 * m.gap,
                 );
-                let rect = Rect::from_center_size(
-                    pos2(0.0, y),
-                    vec2(w, m.gap * if grace { 0.65 } else { 0.9 }),
-                );
+                let on_staff = only && note.step.is_some();
+                let rect = if let Some(step) = note.step.filter(|_| only) {
+                    let scale = if grace { GRACE_SCALE } else { 1.0 };
+                    Rect::from_center_size(
+                        pos2(0.0, staff::step_y(step, m.staff_gap)),
+                        vec2(1.5, 1.0) * m.staff_gap * scale,
+                    )
+                } else {
+                    Rect::from_center_size(
+                        pos2(0.0, y),
+                        vec2(w, m.gap * if grace { 0.65 } else { 0.9 }),
+                    )
+                };
                 if !grace {
                     half = half.max(rect.width() * 0.5);
                 }
@@ -538,6 +659,7 @@ fn engrave(
                     event: event_index,
                     note: note_index,
                     grace,
+                    on_staff,
                 });
                 let marks_start = marks.len();
                 if options.techniques != Techniques::Hidden {
@@ -572,7 +694,10 @@ fn engrave(
                                     right += w;
                                     x
                                 };
-                            Rect::from_min_size(pos2(x, y - 10.0 * m.unit), vec2(w, 18.0 * m.unit))
+                            Rect::from_min_size(
+                                pos2(x, rect.center().y - 10.0 * m.unit),
+                                vec2(w, 18.0 * m.unit),
+                            )
                         } else {
                             let w = mark_width(mark, options, m, width);
                             let y = -(mark_row as f32 + 1.0) * m.mark_step;
@@ -597,6 +722,13 @@ fn engrave(
             }
         }
         let mut left_half = half;
+        let mut signs = 0.0;
+        if written {
+            let (left, right) = staff::room(column, m.staff_gap);
+            left_half = left_half.max(left);
+            half = half.max(right);
+            signs = left;
+        }
         let mut slots = BTreeMap::<Tick, Vec<usize>>::new();
         for (index, glyph) in glyphs.iter().enumerate().filter(|(_, glyph)| glyph.grace) {
             let note = &column.events[glyph.event].notes[glyph.note];
@@ -607,7 +739,7 @@ fn engrave(
                 .iter()
                 .filter(|g| !g.grace)
                 .map(|g| g.rect.left())
-                .fold(-4.0 * m.unit, f32::min);
+                .fold((-4.0 * m.unit).min(-signs), f32::min);
             for mark in &marks {
                 if !column.events[mark.event].notes[mark.note].grace && mark.anchored {
                     right = right.min(mark.rect.left());
@@ -622,6 +754,9 @@ fn engrave(
                     left_extent = left_extent.max(-glyph.rect.left());
                     right_extent = right_extent.max(glyph.rect.right());
                     let note = &column.events[glyph.event].notes[glyph.note];
+                    if written && note.sign.is_some() {
+                        left_extent = left_extent.max(2.0 * GRACE_SCALE * m.staff_gap);
+                    }
                     if linked.contains(&note.id) && options.techniques != Techniques::Hidden {
                         gap = 9.0;
                     }
@@ -674,12 +809,12 @@ fn engrave(
         .max(previous_x + last_gap + 6.0 * m.unit)
         .max(width(&measure.heading, m.text_font) + 20.0 * m.unit)
         .max(90.0 * m.unit);
-    let beams = if options.rhythm {
+    let beams = if options.rhythm || written {
         beams(measure, &mut columns, m.unit)
     } else {
         Vec::new()
     };
-    let tuplets = if options.rhythm {
+    let tuplets = if options.rhythm || written {
         let column_x = |offset| {
             columns
                 .binary_search_by_key(&(measure.start + Tick::from(offset)), |column| column.tick)
@@ -701,16 +836,30 @@ fn engrave(
     } else {
         Vec::new()
     };
-    Measure {
+    let notation =
+        written.then(|| Staff::new(measure, &mut columns, &beams, &tuplets, m.staff_gap));
+    if let Some(staff) = notation.as_ref().filter(|_| only) {
+        // Marks stand above the highest note instead of the top string.
+        for mark in columns.iter_mut().flat_map(|column| &mut column.marks) {
+            if !mark.anchored {
+                mark.rect = mark.rect.translate(vec2(0.0, -staff.above));
+            }
+        }
+    }
+    let mut result = Measure {
         x: 0.0,
         width: measure_width,
         system: 0,
         columns,
         beams,
         tuplets,
+        notation,
+        lead: 0.0,
         marks: max_marks,
         unresolved: max_unresolved,
-        voices: if options.rhythm
+        voices: if written {
+            0
+        } else if options.rhythm
             || measure
                 .columns
                 .iter()
@@ -721,7 +870,11 @@ fn engrave(
         } else {
             0
         },
+    };
+    if written && measure.meter_changed {
+        result.make_room(staff::METER_ROOM * m.staff_gap);
     }
+    result
 }
 
 fn beams(data: &MeasureData, columns: &mut [Column], unit: f32) -> Vec<Beam> {
@@ -799,7 +952,19 @@ fn link_lanes(
     width: &impl Fn(&str, f32) -> f32,
 ) -> Vec<LinkGeometry> {
     let mut positions = HashMap::new();
+    let mut heads = HashMap::new();
     for (measure, source) in measures.iter().zip(&score.measures) {
+        for head in measure
+            .notation
+            .iter()
+            .filter(|_| options.shows == Shows::Both)
+            .flat_map(|staff| &staff.heads)
+        {
+            let glyph = &measure.columns[head.column].glyphs[head.glyph];
+            let note = &source.columns[head.column].events[glyph.event].notes[glyph.note];
+            let size = vec2(1.3, 1.0) * m.staff_gap * head.scale;
+            heads.insert(note.id, Rect::from_center_size(head.center, size));
+        }
         for (column, data) in measure.columns.iter().zip(&source.columns) {
             for glyph in &column.glyphs {
                 let note = &data.events[glyph.event].notes[glyph.note];
@@ -859,6 +1024,10 @@ fn link_lanes(
             prefix_end,
             label_width: mark_width(&link.mark, options, m, width),
             endpoints,
+            heads: link
+                .endpoints
+                .filter(|_| link.mark.symbol == Symbol::Tie)
+                .and_then(|(a, b)| Some((*heads.get(&a)?, *heads.get(&b)?))),
             below,
         });
     }
@@ -913,6 +1082,23 @@ impl Layout {
                     measure: index,
                     column,
                     glyph,
+                });
+            }
+            let on_staff = pos2(x, p.y - system.top - system.notes);
+            let gap = self.metrics.staff_gap;
+            if let Some(head) = measure.notation.iter().flat_map(|s| &s.heads).find(|head| {
+                let size = vec2(1.5, 1.1) * gap * head.scale;
+                head.column == column
+                    && Rect::from_center_size(head.center, size).contains(on_staff)
+            }) {
+                let g = &col.glyphs[head.glyph];
+                let data = &score.measures[index].columns[column].events[g.event].notes[g.note];
+                return Some(Hit::Note {
+                    id: data.id,
+                    tick: data.onset,
+                    measure: index,
+                    column,
+                    glyph: head.glyph,
                 });
             }
             if let Some(mark) = col.marks.iter().position(|g| g.rect.contains(local)) {

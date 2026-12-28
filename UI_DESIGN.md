@@ -172,7 +172,7 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - `Look` (`src/ui/design/look.rs`) holds the preset, optional custom color and gradient strength, and derives a `Palette` from them. Get colors from `Palette::of(ui)`. `Palette::for_theme` is only the neutral starting point. Violet keeps the original hand-tuned shades. A test checks contrast for every preset, strength and several extreme custom colors.
 - Playback, recording, success, warning and error colors never follow the theme.
 - `src/ui/design/surface.rs` paints gradients as a few triangles. The header, transport, page corners, cards, primary buttons and selected segments use them.
-- Edge Sweep is drawn once per frame for the hovered control, so buttons need no extra code. It covers enabled controls that only sense clicks and are up to 64 px tall. It is reserved for icon buttons and buttons with backgrounds, so the logo, window controls, text buttons, list options, links, check boxes and switches use `no_sweep`, `flat` or `Chrome::Text`. Use `sweep_radius` for a different corner radius. It lasts 450 ms and then requests no frames.
+- Edge Sweep is drawn once per frame for the hovered control, so buttons need no extra code. It covers enabled controls that only sense clicks and are up to 64 px tall. It is reserved for icon buttons and buttons with backgrounds, so the logo, window controls, the X of song tabs, the piano roll's measure bar and keys, text buttons, list options, links, check boxes and switches use `no_sweep`, `flat` or `Chrome::Text`. Use `sweep_radius` for a different corner radius. It lasts 450 ms and then requests no frames.
 - Buttons with a background have a 1 px `outline` edge at rest and an `accent` edge under the pointer. `Chrome::Icon` shows it only while its background is visible, `Chrome::Filled` always shows it, and `Chrome::Row` and `Chrome::Text` never do.
 - Fret numbers use the chosen Graphite Capsule style: one width for one and two digits, the same height, and digits centered by their ink. Capsules stay neutral in every theme. Only a sounding note tints them.
 - The startup logo (`src/ui/splash.rs`) measures distance from the logo outline, so the glow follows its shape. It runs in a separate click-through window on Windows only and never delays loading.
@@ -214,6 +214,16 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - The roll replaces the score at full height, with keys on the left, measures above and loudness bars below. The corner above the keys holds the grid, the tool, the menu for selected notes and the View menu. The tool button shows a picture of the current tool.
 - Notes use the primary color with their fret inside. Selected notes use the accent color with a strong outline. While a note is dragged to another pitch it shows the pitch name, in the error color where the instrument cannot play it.
 - Rows of black keys are darker, and pitches the instrument cannot play are gray.
+- A small preview of the string and fret of a chord's root follows the pointer where there is room.
 - The switch is a two-part control at the right end of the techniques row, or an icon button when there is less room. The tablature layout button is hidden while the roll is shown, because the roll always runs in one line.
 - Past the end of the song the grid goes on under a gray tint, with gray measure numbers and gray notes. A strong line marks the end.
 - The zoom setting is shared with the tablature. Ctrl+wheel zooms around the pointer.
+
+## 010-D Standard notation
+
+- The score view menu holds two short lists: what the score shows, and wrapped or horizontal layout. Parts without strings show the notation choices disabled, with the reason below.
+- The staff shares its columns, barlines, playback line and highlights with the tablature. Its lines are 8.5 px apart at 100% zoom.
+- Stems and beams move to the staff, so the rhythm row under the tablature is hidden while a staff is shown. The time signature moves there too.
+- Technique marks stay with the tablature. In notation only they stand above or beside the notes.
+- Notes, stems and signs use the score's ink color. Sounding notes take the playback color, and selected notes get an accent outline.
+- Clefs come from the bundled Noto Music font. It has no sharps, rests or bass clef that work here, so `staff.rs` draws those.

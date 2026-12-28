@@ -11,11 +11,98 @@ use fretforge::{
 use uuid::Uuid;
 
 use super::{
-    layout::{Hit, Layout, Mode, Options, Techniques, zoom},
+    layout::{Hit, Layout, Mode, Options, Shows, Techniques, zoom},
     paint::Scene,
     score::TabScore,
     viewport::{Cache, follow_goal},
 };
+
+#[test]
+fn the_staff_shares_columns_with_the_tablature() -> TestResult {
+    let project = demo()?;
+    let song = &project.song;
+    for track in &song.tracks {
+        staff_shares_columns(song, track)?;
+    }
+    Ok(())
+}
+
+fn staff_shares_columns(song: &Song, track: &Track) -> TestResult {
+    let score = TabScore::new(song, track, &Timeline::new(song)).ok_or("score")?;
+    let make = |shows, mode| {
+        let options = Options {
+            shows,
+            ..options(1200.0, mode)
+        };
+        Layout::new(&score, options, measure_text)
+    };
+    for mode in [Mode::Wrapped, Mode::Horizontal] {
+        let tab = make(Shows::Tablature, mode);
+        assert!(
+            tab.measures
+                .iter()
+                .all(|measure| measure.notation.is_none())
+        );
+        assert!(
+            tab.systems
+                .iter()
+                .all(|system| system.notes == system.staff)
+        );
+        for shows in [Shows::Both, Shows::Notation] {
+            let layout = make(shows, mode);
+            for (measure, data) in layout.measures.iter().zip(&score.measures) {
+                let system = &layout.systems[measure.system];
+                let staff = measure.notation.as_ref().ok_or("staff")?;
+                let glyphs: usize = measure.columns.iter().map(|c| c.glyphs.len()).sum();
+                assert_eq!(staff.heads.len(), glyphs);
+                // Nothing leaves the measure or runs into the tablature below.
+                assert!(system.top + system.notes - staff.above >= system.top);
+                if shows == Shows::Both {
+                    let bottom = system.notes + 4.0 * layout.metrics.staff_gap + staff.below;
+                    assert!(bottom < system.staff);
+                }
+                for head in &staff.heads {
+                    assert!(head.center.x > measure.lead && head.center.x < measure.width);
+                    let at = pos2(
+                        measure.x + head.center.x,
+                        system.top + system.notes + head.center.y,
+                    );
+                    let column = &measure.columns[head.column];
+                    let glyph = &column.glyphs[head.glyph];
+                    let id = data.columns[head.column].events[glyph.event].notes[glyph.note].id;
+                    assert!(
+                        matches!(layout.hit(&score, at), Some(Hit::Note { id: hit, .. }) if hit == id)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn accidentals_are_written_once_in_a_measure() -> TestResult {
+    let project = demo()?;
+    let song = &project.song;
+    let score = TabScore::new(song, &song.tracks[0], &Timeline::new(song)).ok_or("score")?;
+    for measure in &score.measures {
+        let mut altered = std::collections::HashMap::new();
+        for note in measure
+            .columns
+            .iter()
+            .flat_map(|column| &column.events)
+            .flat_map(|event| &event.notes)
+        {
+            let step = note.step.ok_or("step")?;
+            if note.tied {
+                assert_eq!(note.sign, None);
+            } else if let Some(sign) = note.sign {
+                assert_ne!(altered.insert(step, sign), Some(sign));
+            }
+        }
+    }
+    Ok(())
+}
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -28,6 +115,7 @@ fn options(width: f32, mode: Mode) -> Options {
         width,
         zoom: 1.0,
         mode,
+        shows: Shows::Tablature,
         techniques: Techniques::Full,
         source_effects: true,
         rhythm: true,

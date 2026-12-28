@@ -1,5 +1,8 @@
 //! The piano roll page: mouse, keys and what it shares with the tablature.
-use fretforge::{edit::blocks, music::ChannelPerformance};
+use fretforge::{
+    edit::{self, Block, blocks},
+    music::ChannelPerformance,
+};
 
 use super::*;
 
@@ -690,4 +693,65 @@ fn the_chord_tool_writes_a_whole_chord_from_its_root() {
     page.press(Key::Z, CTRL);
     page.press(Key::Enter, Modifiers::NONE);
     assert_eq!(page.sounds().len(), 3);
+}
+
+#[test]
+fn alt_and_the_wheel_switch_where_notes_are_played() {
+    use fretforge::music::ChordKind;
+    const ALT: Modifiers = Modifiers::ALT;
+    let mut page = Page::roll();
+    page.app.session.composer.roll.tool = Tool::Chord;
+    page.app.session.composer.roll.chord = ChordKind::Power;
+    // Smooth scrolling spreads one notch over some frames, with the key still held.
+    let wheel = |page: &mut Page, y: f32| {
+        for y in [y, 0.0, 0.0, 0.0, 0.0, 0.0] {
+            page.frame(vec![Event::MouseWheel {
+                unit: eframe::egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, y),
+                modifiers: ALT,
+            }]);
+        }
+    };
+    let held = |page: &Page| -> Vec<_> {
+        let blocks = edit::blocks(page.project(), page.app.view().unwrap());
+        let at = blocks.iter().map(|block| block.position.unwrap());
+        at.map(|at| (at.string, at.fret)).collect()
+    };
+    // Before writing: the root goes from the open A string to fret 5 of the low E string.
+    page.frame(vec![Event::PointerMoved(page.at(490, 45))]);
+    page.frame(vec![]);
+    let offset = page.app.session.composer.roll.offset;
+    wheel(&mut page, -1.0);
+    assert!(page.sounds().is_empty(), "nothing is written yet");
+    assert_eq!(
+        page.app.session.composer.roll.offset, offset,
+        "no scrolling"
+    );
+    page.click(page.at(490, 45));
+    let mut low = held(&page);
+    low.sort_unstable();
+    assert_eq!(low, [(0, 5), (1, 7), (2, 7)]);
+    // The next chord starts on the same string.
+    page.click(page.at(1000, 47));
+    assert!(held(&page).contains(&(0, 7)));
+    page.press(Key::Z, CTRL);
+    // Afterwards: the written chord moves as a whole, as one step.
+    page.click(page.at(490, 45));
+    page.app.session.composer.roll.picked = edit::blocks(page.project(), page.app.view().unwrap())
+        .iter()
+        .map(Block::id)
+        .collect();
+    let written = page.project().clone();
+    page.press(Key::ArrowUp, ALT);
+    let mut open = held(&page);
+    open.sort_unstable();
+    assert_eq!(open, [(1, 0), (2, 2), (3, 2)]);
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &written);
+    // A single note under the pointer works too, also with the other tools.
+    page.app.session.composer.roll.tool = Tool::Draw;
+    page.app.session.composer.roll.picked.clear();
+    page.frame(vec![Event::PointerMoved(page.at(490, 57))]);
+    wheel(&mut page, 1.0);
+    assert!(held(&page).contains(&(3, 2)));
 }

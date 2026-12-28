@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D and 010-E have not started, and each needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is under way: step 1 of 3 is built. 010-E has not started. Each step needs its own approval.
 
 ## Stages
 
@@ -8,7 +8,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-B:** techniques, tempo and time signature editing in the same undo history.
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
-- **010-D:** standard notation.
+- **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures. Step 3: writing on the staff.
 - **010-E:** chord and scale libraries, and theory tools.
 
 Each stage needs its own approval.
@@ -33,7 +33,7 @@ Licenses come from the project pages or search listings. Check the license files
 - **Full measures:** rests fill the empty space, so a measure is never too short or too long. A longer note replaces what follows it in the measure. A note that would cross the barline is refused with a message.
 - **Measures:** insert, delete and append. Right-clicking a measure on the score, or in the measure bar of the piano roll, also offers to delete it (requested 2026-12-28). Undo brings it back.
 - **Selection:** Shift with arrows, or drag. Delete, copy, cut and paste work on it.
-- **Suggested positions:** `N` opens a pitch box. The choices are ranked by the fingering solver, using the notes around the cursor.
+- **Suggested positions:** `N` opens a box for a note or a fret. `4` is fret 4 on the cursor's string, `4 A` names the string, and `12 E2` tells two E strings apart (requested 2026-12-28). The choices are ranked by the fingering solver, using the notes around the cursor.
 - **Fingering fix:** `Alt+Up/Down` moves a note to the next string at the same pitch, and a menu lists every possible position. A string that is in use is shown as unavailable.
 - **Undo and redo:** `Ctrl+Z` and `Ctrl+Y`, one step per action, separate for each open song.
 - **Sound:** a new note is heard when it is written. Space plays from the cursor.
@@ -61,7 +61,7 @@ Built with layout A, approved on 2026-12-27: a techniques row below the toolbar,
 
 Built with layout A, approved on 2026-12-27 with overlapping notes and without piano and drum parts. Drawing: `target/ui-menus/proposals/composer-piano-roll.html`.
 
-- **Switch:** Tab and Piano roll, at the right end of the techniques row. When there is too little width it becomes one icon button. The options menu always has the switch too, and very narrow windows only show it there while the tab is open.
+- **Switch:** Score and Piano roll, at the right end of the techniques row. When there is too little width it becomes one icon button. The options menu always has the switch too, and very narrow windows only show it there while the tab is open.
 - **One song, two views:** tab and roll share the notes, cursor, selection, techniques, copy and paste, and undo history. A selection on the roll that skips notes in between does not become a stretch in the tab, so nothing extra is selected.
 - **Mouse:** click an empty spot to write a note. Right-click a note to delete it. Drag a note to move it, drag its right edge to change its length, drag from an empty spot to select. Shift+click adds or removes a note. Clicking a piano key plays it. Escape cancels a drag. A dragged note is heard at each new pitch while the song is stopped. Dragging with the middle button pans the page. During playback, a page that was moved away from the playhead stays there until the playhead comes back into view.
 - **Note length:** a new note has the toolbar's length, or the length of the last note that was resized with the mouse. Choosing a length in the toolbar goes first again. **Keep last note length** in the Grid menu turns this off (requested 2026-12-28, on by default).
@@ -70,6 +70,7 @@ Built with layout A, approved on 2026-12-27 with overlapping notes and without p
 - **Tools (010-C2, step 1):** the button beside the grid switches between Draw, Paint, Slice and Chord. Paint writes a row of notes of the current length at one pitch while dragging, and leaves out places that are taken. Slice cuts a note at the grid line nearest to the click. Marks for the whole note go to both halves, and a slide or hammer-on out of the note goes to the second one.
 - **Strings of moved notes:** a moved note keeps its string if it can, or else takes a free one. Notes moved together may trade strings (`trade` in `roll.rs`). Notes that were not moved never change their string, so a move is refused if they leave no place.
 - **Chord tool (010-C2, step 3):** a click writes a chord of the chosen type, with the clicked note as its lowest. The pointer shows the shape with its frets first. `src/arrangement/shapes.rs` finds it for any tuning: four fingers, one of which can lie across the lowest fret, within four frets, at most one muted string inside, and as many strings as reasonable. Low frets and shapes without awkward stretches win. Chords with four notes may leave out the fifth. Notes that already sound keep their strings, and a chord without a playable shape is refused.
+- **Where notes are played (requested 2026-12-28):** `Alt` and the mouse wheel over the roll switch between the ways to play the same pitches. With the Chord tool on an empty spot it moves the root to another string before the chord is written, and the next chords keep that string. Over a note it moves that note, or the selected notes, to the next position. Up means higher strings and lower frets. `Alt+Up/Down` does the same for a selection. The Tool menu lists the strings under **Root on string**, with Auto as the default. `holds` in `shapes.rs` finds the positions and `History::move_shape` applies them.
 - **Sweep erase:** with the right button held, every note the pointer passes is deleted. It is one step for undo, and Escape cancels it.
 - **Selected notes menu:** Duplicate (`Ctrl+B`) copies the notes right after themselves, at the next grid line. Glue joins selected notes of one pitch, also over gaps, unless an unselected note of that pitch lies between them. Quick legato ends each note where the next selected one starts. A single note reaches to the next note of the part.
 - **View menu (010-C2, step 2):** the eye beside the other menus. A switch shows the notes of other parts, with one switch for each part. They can't be clicked, drums are left out, and rows are added when another part goes lower or higher. The main switch is a saved preference. The choice of parts lasts while the song is open.
@@ -85,7 +86,22 @@ Built with layout A, approved on 2026-12-27 with overlapping notes and without p
 
 Research: [FL Studio](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm), [REAPER](https://www.cockos.com/wiki/index.php/Note_Creation_and_Editing) and [Ableton Live](https://www.ableton.com/en/live-manual/12/editing-midi-notes-and-velocities/) all use a snapping grid and a loudness lane below the notes. This comes from search results, not from testing the programs.
 
+## 010-D behavior
+
+Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals/standard-notation.html`.
+
+- **Choice:** Tablature (default), Tablature and notation, or Notation only. It is one saved preference for Practice and Composer. Drums and parts without strings keep their present view.
+- **Clefs:** treble with an 8 for guitars, plain treble for high instruments, bass with an 8 for basses. `Clef::for_tuning` decides from the tuning.
+- **Accidentals:** written against C major until step 2 adds keys. A sign lasts for its measure, and a tied note repeats none.
+- **Voices:** with two voices the first has its stems up and the others down.
+- **Lengths:** recorded MIDI notes show the nearest length that has a sign. Playback and the saved song keep the exact one.
+- **Editing:** clicking a note on the staff selects it, and frets can be typed as usual. In notation only, an empty spot selects a beat but no string. Writing by clicking on the staff is step 3.
+- **Horizontal layout:** the clef is at the start of the song and scrolls away with it.
+- **Left out:** printing, MusicXML, piano and drum staffs, lyrics.
+
 ## How it fits the code
+
+- `src/notation.rs` names pitches and chooses clefs and accidentals. `src/ui/tab/staff.rs` places and paints the staff from the columns, beams and tuplets of `layout.rs`.
 
 - `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `reshape.rs` paints, cuts, joins and connects them, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.

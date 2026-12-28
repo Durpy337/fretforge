@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit adds the piano roll follow-ups. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit holds 010-D step 1. `d970f0a` before it completes 010-C2. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-C3.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-C3-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D2.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D2-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -24,9 +24,9 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - Live checks, user feedback and speed figures for 010-A to 010-C are in the archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**010-C2, step 3 (chord stamps) is built and pushed**, which completes 010-C2. Steps 1 and 2 are in the archive. Code: `src/music/chord.rs`, `src/arrangement/shapes.rs`, `History::stamp` in `src/edit/reshape.rs`, and the Chord tool in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C7.exe`. All checks passed (452 and 438 tests). Tried live: the menu, an Am7 and its tablature. Not tried live: the preview under the pointer and the sound of a chord. Next concrete step: present a summary of 010-D (standard notation) and wait for approval.
+**010-C2** is finished and pushed (`d970f0a`). Its notes are in the archive.
 
-**010-C2** was approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.
+**010-D (standard notation), step 1 (reading) is built, tried by the user and pushed.** Layout A, approved 2026-12-28 in three steps with a test app after each: reading, key signatures, writing on the staff. The same change holds two requests: frets in the note box (`4`, `4 A`), and `Alt`+wheel or `Alt+Up/Down` on the piano roll to play the same notes on other strings. Test app: `target/ui-menus/FretForge-010-D2.exe`. All checks passed (461 and 447 tests, 12 opt-ins skipped in each). Tried live: all three score views in both themes, bass and small windows, clicking a note head, typing a fret on it, and horizontal playback. The user tested the build on 2026-12-28 and reported that it works well. The Edge Sweep was then taken off the piano roll's measure bar and keys and the X of a song tab. Next concrete step: ask for the go-ahead for step 2 (key signatures).
 
 **Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
 

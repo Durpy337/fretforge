@@ -262,6 +262,15 @@ impl FretForge {
         self.composing() && self.session.composer.roll.on
     }
 
+    /// Whether the part on the page can be written on a staff.
+    pub(super) fn tablature_has_staff(&self) -> bool {
+        if self.composing() {
+            self.session.composer.viewport.score_clef()
+        } else {
+            self.session.practice.viewport.score_clef()
+        }
+    }
+
     fn composing(&self) -> bool {
         self.preferences.workspace == Workspace::Composer && self.score_page()
     }

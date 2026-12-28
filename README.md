@@ -19,6 +19,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Any number of strings, with standard, drop and custom tunings and capo.
 - Bends, slides, hammer-ons, pull-offs, vibrato, palm mutes, harmonics, grace notes and other techniques. Markings can be full, simplified or hidden.
 - Rhythm notation, tuplets, repeats, alternate endings, and tempo and meter changes.
+- Standard notation above the tablature, or on its own, for guitar and bass parts.
 - A moving playback cursor, automatic scrolling, and sounding notes that light up.
 - Click anywhere in the score to play from there. Hover over a note for its pitch, string, fret and length.
 - A searchable notation guide.
@@ -28,11 +29,11 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Write and edit tablature with the keyboard or mouse, with undo and redo.
 - Note lengths from whole to 32nd, dotted notes, triplets, rests and ties. Measures always stay full.
 - Cut, copy and paste, and add or delete measures.
-- Type a note name to get suggested positions, or move a note to another string at the same pitch.
+- Type a note name to get suggested positions, type a fret and string such as `4 A`, or move a note to another string at the same pitch.
 - A fretboard you can show or hide, for writing and moving notes.
 - Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
 - Click a tempo or time signature on the score to change it.
-- **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Other parts can be shown behind the notes, and a key and scale can be highlighted.
+- **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
 
 ### Practice
 
@@ -119,7 +120,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Before the first public release**
 
-- **More in Composer:** standard notation.
+- **More in Composer:** key signatures, and writing notes on the staff.
 - Testing on Windows 11, choosing an open-source license, and preparing a release to download.
 
 **Composer tools**

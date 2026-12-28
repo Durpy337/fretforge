@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use fretforge::{
     engraving::{Notation, Rhythm, grace_link},
-    music::{Articulation, EventKind, Note, Song, Tick, Track, Tuplet, TupletRatio, WrittenValue},
+    music::{
+        Articulation, EventKind, Note, Pitch, Song, Tick, Track, Tuplet, TupletRatio, WrittenValue,
+    },
+    notation::{Accidentals, Clef, Key},
     transport::Timeline,
 };
 use uuid::Uuid;
@@ -15,6 +18,8 @@ use super::{
 
 pub(super) struct TabScore {
     pub strings: Vec<String>,
+    /// Only fretted instruments are written on a staff.
+    pub clef: Option<Clef>,
     pub measures: Vec<MeasureData>,
     pub links: Vec<Link>,
     pub spans: Spans,
@@ -36,6 +41,8 @@ pub(super) struct MeasureData {
     pub beam_ticks: u32,
     pub meter_changed: bool,
     pub initial_tempo: u32,
+    /// Beats and note value of the time signature.
+    pub meter: (String, String),
     pub heading: String,
     pub heading_short: String,
     pub section: Option<String>,
@@ -75,14 +82,42 @@ pub(super) fn nearby_midi_value(ticks: u32) -> Option<u32> {
         .filter(|&candidate| candidate.abs_diff(ticks) <= (candidate / 10).clamp(3, 60))
 }
 
+/// The written length closest to any other one.
+pub(super) fn closest_value(ticks: u32) -> u32 {
+    [1920, 960, 480, 240, 120, 60, 30]
+        .into_iter()
+        .flat_map(|base| [base, base * 3 / 2])
+        .filter(|ticks| Rhythm::from_ticks(*ticks).exact)
+        .min_by_key(|candidate| candidate.abs_diff(ticks))
+        .unwrap_or(480)
+}
+
 impl EventData {
     pub fn grace_only(&self) -> bool {
         !self.notes.is_empty() && self.notes.iter().all(|note| note.grace)
     }
 }
 
+/// How a note looks on the staff.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum HeadShape {
+    #[default]
+    Plain,
+    Dead,
+    Harmonic,
+}
+
 pub(super) struct NoteData {
     pub id: Uuid,
+    pub pitch: Pitch,
+    /// Whether a tie leads to this note.
+    pub tied: bool,
+    /// Lines and spaces above the bottom line of the staff.
+    pub step: Option<i32>,
+    /// The accidental that is written before the note.
+    pub sign: Option<i8>,
+    pub shape: HeadShape,
+    pub ghost: bool,
     pub label: String,
     pub row: Option<usize>,
     pub normal_fret: Option<String>,
@@ -224,6 +259,7 @@ impl TabScore {
                             }
                         });
                         let mut harmonic = false;
+                        let mut shape = HeadShape::Plain;
                         let grace = grace_link(note);
                         let owner = notation
                             .owner(note.id)
@@ -251,6 +287,14 @@ impl TabScore {
                                     pending.push((tick, note.pitch, note.id, *target, mark));
                                 }
                                 _ => marks.push(mark),
+                            }
+                            match articulation {
+                                Articulation::DeadNote => shape = HeadShape::Dead,
+                                Articulation::Harmonic { .. }
+                                | Articulation::HarmonicTechnique { .. } => {
+                                    shape = HeadShape::Harmonic;
+                                }
+                                _ => {}
                             }
                             if row.is_some() {
                                 match articulation {
@@ -323,6 +367,12 @@ impl TabScore {
                         }
                         let glyph = NoteData {
                             id: note.id,
+                            pitch: note.pitch,
+                            tied: incoming.contains_key(&note.id),
+                            step: None,
+                            sign: None,
+                            shape,
+                            ghost,
                             label,
                             row,
                             normal_fret,
@@ -386,6 +436,10 @@ impl TabScore {
                 beat_ticks: measure.meter.beat_ticks().unwrap_or(480),
                 heading,
                 heading_short,
+                meter: (
+                    measure.meter.beats.to_string(),
+                    measure.meter.denominator.to_string(),
+                ),
                 section: measure.section.clone(),
                 meter_changed: index == 0 || song.measures[index - 1].meter != measure.meter,
                 beam_ticks: measure.meter.beat_ticks().unwrap_or(480)
@@ -439,6 +493,13 @@ impl TabScore {
             measure.columns = columns.into_values().collect();
         }
 
+        let clef = tuning.filter(|_| !percussion).map(Clef::for_tuning);
+        if let Some(clef) = clef {
+            for measure in &mut measures {
+                write_staff(measure, clef);
+            }
+        }
+
         let mut links: Vec<_> = pending
             .into_iter()
             .filter_map(|(start, pitch, source, id, mark)| {
@@ -464,6 +525,7 @@ impl TabScore {
         links.sort_by_key(|link| (link.start, link.end));
         Some(Self {
             strings,
+            clef,
             measures,
             links,
             spans: Spans::new(spans),
@@ -486,6 +548,26 @@ impl TabScore {
                 }
             }
             measure.columns = grouped;
+        }
+    }
+}
+
+/// Names the notes of a measure in playing order, so that accidentals are written once.
+fn write_staff(measure: &mut MeasureData, clef: Clef) {
+    let key = Key::default();
+    let mut signs = Accidentals::new(key);
+    for column in &mut measure.columns {
+        let mut notes: Vec<_> = column
+            .events
+            .iter_mut()
+            .flat_map(|e| &mut e.notes)
+            .collect();
+        notes.sort_by_key(|note| (!note.grace, note.onset, note.pitch));
+        // Two voices on one pitch need only one sign.
+        for note in notes {
+            let name = key.name(note.pitch);
+            note.step = Some(clef.step(name));
+            note.sign = signs.sign(name, note.tied);
         }
     }
 }

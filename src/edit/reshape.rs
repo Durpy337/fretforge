@@ -38,7 +38,7 @@ pub fn row(blocks: &[Block], from: Tick, to: Tick, ticks: u32, pitch: Pitch) -> 
 }
 
 /// The shape a chord would get here, with the root as its lowest note. Notes that sound at the
-/// same time keep their strings.
+/// same time keep their strings. A string asked for the root is used where it can hold the chord.
 pub fn chord_shape(
     project: &Project,
     view: View,
@@ -46,29 +46,54 @@ pub fn chord_shape(
     (from, to): (Tick, Tick),
     root: Pitch,
     kind: ChordKind,
+    on: Option<u32>,
 ) -> Result<Vec<Fingering>> {
     let tuning = view.tuning(project)?;
-    let near = || {
-        blocks
-            .iter()
-            .filter(|block| block.written.0 < to && block.written.1 > from)
-    };
-    let busy: BTreeSet<u32> = near()
-        .filter_map(|block| block.position)
-        .map(|position| position.string)
-        .collect();
-    let sounding: BTreeSet<Pitch> = near().map(|block| block.pitch).collect();
-    if let Some(shape) = arrangement::shape(tuning, root, kind, &busy, &sounding) {
+    let (busy, sounding) = taken(blocks, (from, to));
+    let find = |on| arrangement::shape(tuning, root, kind, &busy, &sounding, on);
+    if let Some(shape) = on.and_then(|on| find(Some(on))).or_else(|| find(None)) {
         return Ok(shape);
     }
     let free = BTreeSet::new();
-    if arrangement::shape(tuning, root, kind, &free, &BTreeSet::new()).is_some() {
+    if arrangement::shape(tuning, root, kind, &free, &BTreeSet::new(), None).is_some() {
         fail("The chord doesn't fit beside the notes that are playing there.")
     } else {
         fail(&format!(
             "No playable shape for this chord starts on {root}. Try a lower root."
         ))
     }
+}
+
+/// The strings that can hold the root of a chord here, from the lowest one up.
+pub fn chord_strings(
+    project: &Project,
+    view: View,
+    blocks: &[Block],
+    span: (Tick, Tick),
+    root: Pitch,
+    kind: ChordKind,
+) -> Result<Vec<u32>> {
+    let tuning = view.tuning(project)?;
+    let (busy, sounding) = taken(blocks, span);
+    let mut strings: Vec<u32> = (0..tuning.open_strings().len() as u32)
+        .filter(|on| arrangement::shape(tuning, root, kind, &busy, &sounding, Some(*on)).is_some())
+        .collect();
+    strings.sort_by_key(|string| tuning.open_strings()[*string as usize]);
+    Ok(strings)
+}
+
+/// Strings and pitches of the notes that sound in a stretch of time.
+fn taken(blocks: &[Block], (from, to): (Tick, Tick)) -> (BTreeSet<u32>, BTreeSet<Pitch>) {
+    let near = || {
+        blocks
+            .iter()
+            .filter(|block| block.written.0 < to && block.written.1 > from)
+    };
+    let strings = near().filter_map(|block| block.position);
+    (
+        strings.map(|position| position.string).collect(),
+        near().map(|block| block.pitch).collect(),
+    )
 }
 
 /// Marks that belong to the whole length of a note, not to its start or end.
@@ -123,12 +148,13 @@ impl<L> History<L> {
         view: View,
         at: Tick,
         ticks: u32,
-        root: Pitch,
+        (root, on): (Pitch, Option<u32>),
         kind: ChordKind,
     ) -> Result<Vec<Uuid>> {
         let starts = starts(&project.song);
         let span = roll::span(at, ticks, *starts.last().unwrap_or(&0));
-        let shape = chord_shape(project, view, &blocks(project, view), span, root, kind)?;
+        let blocks = blocks(project, view);
+        let shape = chord_shape(project, view, &blocks, span, root, kind, on)?;
         self.run(project, "Write chord", spot(&starts, at), |project| {
             let new = shape
                 .into_iter()
@@ -140,6 +166,67 @@ impl<L> History<L> {
                 })
                 .collect::<Result<_>>()?;
             roll::put(project, view, new)
+        })
+    }
+
+    /// Holds the same notes elsewhere on the neck. Notes that start together move as one shape. Up
+    /// means higher strings and lower frets, as for a single note.
+    pub fn move_shape(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        up: bool,
+    ) -> Result<()> {
+        let chosen = chosen(project, view, ids)?;
+        let place = near(project, &chosen);
+        let mut chords = BTreeMap::<Tick, Vec<Block>>::new();
+        for block in chosen {
+            chords.entry(block.start).or_default().push(block);
+        }
+        self.run(project, "Change fingering", place, |project| {
+            let mut moved = false;
+            for chord in chords.values() {
+                let own: BTreeSet<Uuid> = chord.iter().map(Block::id).collect();
+                let others: Vec<_> = blocks(project, view)
+                    .into_iter()
+                    .filter(|block| !own.contains(&block.id()))
+                    .collect();
+                let mut busy = BTreeSet::new();
+                for block in chord {
+                    busy.extend(taken(&others, block.written).0);
+                }
+                let pitches: Vec<_> = chord.iter().map(|block| block.pitch).collect();
+                let holds = arrangement::holds(view.tuning(project)?, &pitches, &busy);
+                let now: Option<Vec<_>> = chord.iter().map(|block| block.position).collect();
+                let next = match now.map(|now| arrangement::neck(&now)) {
+                    Some(now) if up => holds.iter().rfind(|held| arrangement::neck(held) < now),
+                    Some(now) => holds.iter().find(|held| arrangement::neck(held) > now),
+                    None => holds.first(),
+                };
+                let Some(next) = next else {
+                    continue;
+                };
+                moved = true;
+                for (block, position) in chord.iter().zip(next) {
+                    for id in &block.ids {
+                        view.set_fingering(project, *id, *position)?;
+                    }
+                    if block.spare && view.arrangement.is_none() {
+                        let spare = view.track_mut(project)?.spare.iter_mut();
+                        for item in spare.filter(|item| item.note.id == block.id()) {
+                            item.note.fingering = Some(*position);
+                        }
+                    }
+                }
+            }
+            if moved {
+                Ok(())
+            } else if up {
+                fail("These notes can't be played any closer to the nut.")
+            } else {
+                fail("These notes can't be played any higher up the neck.")
+            }
         })
     }
 

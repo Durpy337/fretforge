@@ -35,6 +35,8 @@ const ROW: f32 = 17.0;
 /// Rows shown past the lowest and highest pitch of the instrument.
 const MARGIN: i16 = 3;
 const SWITCH: f32 = 176.0;
+/// Wheel movement that switches to the next position. One notch of a mouse wheel is 40.
+const WHEEL: f32 = 30.0;
 
 const GRIDS: [(u32, &str, &str); 6] = [
     (480, "1/4", "1/4"),
@@ -63,7 +65,7 @@ const TOOLS: [(Tool, &str, &str); 4] = [
 ];
 
 /// Song version, part, time, pitch and type of a chord.
-type Stamp = (u64, View, (Tick, Tick), i16, ChordKind);
+type Stamp = (u64, View, (Tick, Tick), i16, ChordKind, Option<u32>);
 
 /// Notes of the other parts, in order of their start.
 pub(super) struct Ghosts {
@@ -85,6 +87,10 @@ pub(super) struct Roll {
     pub tool: Tool,
     /// What the chord tool writes.
     pub chord: ChordKind,
+    /// The string that chords start on, where it can hold them.
+    pub root_string: Option<u32>,
+    /// Wheel movement with Alt held that has not switched a position yet.
+    wheel: f32,
     /// The chord under the pointer: what it was found for, and its shape.
     pub preview: Option<(Stamp, Result<Vec<Fingering>, String>)>,
     drag: Option<Drag>,
@@ -123,6 +129,8 @@ impl Default for Roll {
             grid: 120,
             tool: Tool::default(),
             chord: ChordKind::default(),
+            root_string: None,
+            wheel: 0.0,
             preview: None,
             drag: None,
             sweep: None,
@@ -242,7 +250,7 @@ fn edge_of(rect: Rect) -> f32 {
 pub(super) fn switch(ui: &mut Ui, on: bool) -> bool {
     let mut roll = on;
     ui.allocate_ui(vec2(SWITCH, HIT), |ui| {
-        design::choices(ui, &mut roll, &[(false, "Tab"), (true, "Piano roll")]);
+        design::choices(ui, &mut roll, &[(false, "Score"), (true, "Piano roll")]);
     });
     roll != on
 }
@@ -274,7 +282,7 @@ pub(super) fn small_switch(ui: &mut Ui, on: bool) -> bool {
     tooltips::show(
         &button,
         if on {
-            "Back to tablature"
+            "Back to the score"
         } else {
             "Show the piano roll"
         },
@@ -588,6 +596,22 @@ impl FretForge {
         if offset != old {
             scroll = scroll.scroll_offset(offset);
         }
+        // With Alt held the wheel switches positions and leaves the page where it is.
+        let turned = ui.input_mut(|input| {
+            let over = input
+                .pointer
+                .hover_pos()
+                .is_some_and(|at| notes.contains(at));
+            if !over || !input.modifiers.alt || input.modifiers.ctrl {
+                return 0.0;
+            }
+            input.smooth_scroll_delta = egui::Vec2::ZERO;
+            input.raw_scroll_delta.y
+        });
+        if turned == 0.0 && !ui.input(|input| input.modifiers.alt) {
+            roll.wheel = 0.0;
+        }
+        roll.wheel += turned;
         let output = scroll.show(&mut child, |ui| {
             let (rect, response) =
                 ui.allocate_exact_size(size.max(ui.available_size()), Sense::click_and_drag());
@@ -1049,15 +1073,21 @@ impl FretForge {
             if start < end {
                 to = to.min(end);
             }
-            let wanted = (generation, view, (start, to), pitch, roll.chord);
+            let wanted = (
+                generation,
+                view,
+                (start, to),
+                pitch,
+                roll.chord,
+                roll.root_string,
+            );
             if roll
                 .preview
                 .as_ref()
                 .is_none_or(|(made, _)| *made != wanted)
             {
-                let kind = roll.chord;
-                let found =
-                    edit::chord_shape(project, view, blocks, (start, to), Pitch(pitch), kind);
+                let (root, kind, on) = (Pitch(pitch), roll.chord, roll.root_string);
+                let found = edit::chord_shape(project, view, blocks, (start, to), root, kind, on);
                 roll.preview = Some((wanted, found.map_err(|error| error.0)));
             }
             let cell = |pitch: i16| {
@@ -1081,10 +1111,16 @@ impl FretForge {
                             StrokeKind::Inside,
                         );
                         if rect.width() >= 13.0 {
+                            let open = tuning.open_strings()[position.string as usize];
+                            let label = if rect.width() >= 58.0 {
+                                format!("{} on {open}", position.fret)
+                            } else {
+                                position.fret.to_string()
+                            };
                             painter.with_clip_rect(rect.intersect(notes)).text(
                                 rect.left_center() + vec2(5.0, 0.0),
                                 Align2::LEFT_CENTER,
-                                position.fret,
+                                label,
                                 FontId::new((row * 0.7).min(15.0), Type::Button.font().family),
                                 p.text,
                             );
@@ -1096,6 +1132,19 @@ impl FretForge {
                     refused = Some(reason.clone());
                 }
                 None => {}
+            }
+        }
+        if roll.wheel.abs() >= WHEEL {
+            let up = roll.wheel > 0.0;
+            roll.wheel = 0.0;
+            if let Some(at) = hover {
+                act = Some(match hit(at) {
+                    Some(block) if !roll.picked.contains(&block.id()) => {
+                        Act::Hold(vec![block.id()], up)
+                    }
+                    None if tool == Tool::Chord => Act::Root(slot(at), scale.pitch(at.y), up),
+                    _ => Act::Hold(roll.picked.clone(), up),
+                });
             }
         }
         let slicing = hover
@@ -1213,6 +1262,7 @@ impl FretForge {
         let header = Rect::from_min_max(area.min, pos2(area.right(), notes.top()));
         let ruler = Rect::from_min_max(pos2(notes.left(), header.top()), header.max);
         let ruler_response = ui.interact(ruler, ui.id().with("roll_ruler"), Sense::click());
+        crate::ui::design::no_sweep(&ruler_response);
         ruler_response.widget_info(|| {
             WidgetInfo::labeled(
                 WidgetType::Other,
@@ -1331,6 +1381,7 @@ impl FretForge {
             pos2(notes.left(), notes.bottom()),
         );
         let key_response = ui.interact(keys, ui.id().with("roll_keys"), Sense::click());
+        crate::ui::design::no_sweep(&key_response);
         key_response.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Other, true, "Piano keys. Click one to hear it.")
         });
@@ -1459,6 +1510,22 @@ impl FretForge {
                 for kinds in ChordKind::ALL.chunks(4) {
                     let kinds: Vec<_> = kinds.iter().map(|kind| (*kind, kind.name())).collect();
                     if design::choices(ui, &mut roll.chord, &kinds) {
+                        ui.close();
+                    }
+                }
+                ui.label(Type::Secondary.text("Root on string (Alt+wheel)"));
+                let open = tuning.open_strings();
+                let mut order: Vec<u32> = (0..open.len() as u32).collect();
+                order.sort_by_key(|string| open[*string as usize]);
+                let names = order
+                    .iter()
+                    .map(|string| (Some(*string), open[*string as usize].to_string()));
+                let names: Vec<_> = std::iter::once((None, "Auto".to_owned()))
+                    .chain(names)
+                    .collect();
+                for names in names.chunks(names.len().div_ceil(names.len().div_ceil(8))) {
+                    let names: Vec<_> = names.iter().map(|(at, name)| (*at, &**name)).collect();
+                    if design::choices(ui, &mut roll.root_string, &names) {
                         ui.close();
                     }
                 }
@@ -1621,6 +1688,14 @@ impl FretForge {
                 self.stamp_chord(ctx, view, tick, pitch);
                 self.session.composer.reveal = false;
             }
+            Act::Root(tick, pitch, up) => self.move_root(ctx, view, tick, pitch, up),
+            Act::Hold(ids, up) => {
+                if self.session.composer.roll.picked != ids {
+                    self.pick_notes(view, ids);
+                }
+                self.hold_elsewhere(ctx, view, up);
+                self.session.composer.reveal = false;
+            }
             Act::Slice(id, tick) => {
                 self.reshape(ctx, view, |history, project| {
                     history.slice(project, view, id, tick)
@@ -1777,10 +1852,10 @@ impl FretForge {
     /// Writes a chord of the chosen type and selects its notes.
     fn stamp_chord(&mut self, ctx: &egui::Context, view: View, tick: Tick, root: i16) {
         let composer = &self.session.composer;
-        let kind = composer.roll.chord;
+        let (kind, on) = (composer.roll.chord, composer.roll.root_string);
         let ticks = composer.roll.kept.unwrap_or(composer.length.ticks());
         let written = self.edit(ctx, |history, project, view, _| {
-            history.stamp(project, view, tick, ticks, Pitch(root), kind)
+            history.stamp(project, view, tick, ticks, (Pitch(root), on), kind)
         });
         if let Some(ids) = written {
             self.pick_notes(view, ids);
@@ -1791,6 +1866,79 @@ impl FretForge {
                 .map(|block| block.pitch)
                 .collect();
             self.hear_pitches(&pitches);
+        }
+    }
+
+    /// Starts the next chord on another string.
+    fn move_root(&mut self, ctx: &egui::Context, view: View, tick: Tick, root: i16, up: bool) {
+        let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
+            return;
+        };
+        let composer = &self.session.composer;
+        let roll = &composer.roll;
+        let ticks = roll.kept.unwrap_or(composer.length.ticks());
+        let end = edit::starts(&project.song).last().copied().unwrap_or(0);
+        let mut to = tick + Tick::from(ticks);
+        if tick < end {
+            to = to.min(end);
+        }
+        let (span, root, kind) = ((tick, to), Pitch(root), roll.chord);
+        let blocks = roll.all();
+        let now = edit::chord_shape(project, view, blocks, span, root, kind, roll.root_string);
+        let strings = edit::chord_strings(project, view, blocks, span, root, kind);
+        let (now, strings) = match (now, strings) {
+            (Ok(now), Ok(strings)) => (now, strings),
+            (Err(error), _) | (_, Err(error)) => {
+                self.say(ctx, error.0);
+                return;
+            }
+        };
+        let at = strings
+            .iter()
+            .position(|string| Some(*string) == now.first().map(|at| at.string));
+        let next = at.and_then(|at| {
+            if up {
+                at.checked_add(1)
+            } else {
+                at.checked_sub(1)
+            }
+        });
+        match next.and_then(|next| strings.get(next)) {
+            Some(string) => self.session.composer.roll.root_string = Some(*string),
+            None => {
+                let side = if up { "higher" } else { "lower" };
+                self.say(
+                    ctx,
+                    format!("No {side} string can hold this chord from {root}."),
+                );
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Plays the selected notes at the same pitches elsewhere on the neck.
+    fn hold_elsewhere(&mut self, ctx: &egui::Context, view: View, up: bool) {
+        if self.session.composer.roll.picked.len() == 1
+            && self.session.composer.roll.spare().is_none()
+        {
+            self.move_note(ctx, view, up);
+            self.refresh_blocks(view);
+        } else if self.need_notes(ctx) {
+            let moved = self.change_notes(ctx, view, |history, project, view, ids| {
+                history.move_shape(project, view, ids, up)
+            });
+            if !moved {
+                return;
+            }
+        }
+        // The next chord starts on the same string as the one that was just moved.
+        let roll = &mut self.session.composer.roll;
+        if roll.tool == Tool::Chord && roll.picked.len() > 1 {
+            let notes = roll.blocks.iter().flat_map(|(_, _, blocks)| blocks);
+            let root = notes
+                .filter(|block| roll.picked.contains(&block.id()))
+                .min_by_key(|block| (block.start, block.pitch));
+            roll.root_string = root.and_then(|block| block.position).map(|at| at.string);
         }
     }
 
@@ -2042,6 +2190,23 @@ impl FretForge {
                     self.shift_notes(ctx, view, if forward { step } else { -step }, 0);
                 }
             }
+            Input::Shift { up } => {
+                if composer.roll.picked.is_empty() && composer.roll.tool == Tool::Chord {
+                    let pitch = composer.roll.pitch.unwrap_or(60);
+                    let old = composer.roll.root_string;
+                    self.move_root(ctx, view, tick, pitch, up);
+                    let new = self.session.composer.roll.root_string;
+                    if let Some(string) = new.filter(|_| new != old) {
+                        let name = self.tuning(view).map(|tuning| string_name(&tuning, string));
+                        self.say(
+                            ctx,
+                            format!("Chords start on the {}.", name.unwrap_or_default()),
+                        );
+                    }
+                } else {
+                    self.hold_elsewhere(ctx, view, up);
+                }
+            }
             Input::Write => {
                 let pitch = composer.roll.pitch.unwrap_or(60);
                 if composer.roll.tool == Tool::Chord {
@@ -2150,6 +2315,10 @@ enum Act {
     Slice(Uuid, Tick),
     /// Writes a chord on a root note.
     Stamp(Tick, i16),
+    /// Moves the root of the next chord to another string. True means a higher one.
+    Root(Tick, i16, bool),
+    /// Holds notes elsewhere on the neck.
+    Hold(Vec<Uuid>, bool),
     Mark(ScoreMark, Rect),
     Cursor(Place),
     /// Right-click on a measure.

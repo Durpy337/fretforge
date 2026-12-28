@@ -9,6 +9,7 @@ mod paint;
 pub(super) mod practice_controls;
 pub(super) mod practice_ui;
 mod score;
+mod staff;
 mod symbols;
 mod toolbar;
 pub(super) mod tuning;
@@ -25,7 +26,7 @@ use fretforge::transport::State;
 use serde::{Deserialize, Serialize};
 
 use self::{
-    layout::{Mode, Techniques, zoom},
+    layout::{Mode, Shows, Techniques, zoom},
     symbols::{Mark, Symbol, paint_mark},
     viewport::Viewport,
 };
@@ -42,6 +43,7 @@ pub(super) use viewport::ScrubPhase;
 #[serde(default)]
 pub(super) struct Display {
     mode: Mode,
+    shows: Shows,
     zoom: f32,
     techniques: Techniques,
     source_effects: bool,
@@ -82,6 +84,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             mode: Mode::Wrapped,
+            shows: Shows::default(),
             zoom: 1.0,
             techniques: Techniques::Full,
             source_effects: true,
@@ -344,9 +347,14 @@ impl FretForge {
                     }
                     if score.unresolved > 0 {
                         ui.label(format!(
-                            "{} {} unresolved fingerings. Look for pitch labels below the strings.",
+                            "{} {} unresolved fingerings.{}",
                             crate::ui::design::count(score.unresolved, "note"),
-                            if score.unresolved == 1 { "has" } else { "have" }
+                            if score.unresolved == 1 { "has" } else { "have" },
+                            if display.shows == Shows::Notation && score.clef.is_some() {
+                                ""
+                            } else {
+                                " Look for pitch labels below the strings."
+                            }
                         ));
                     } else if score.strings.is_empty() {
                         ui.label("Pitch and rhythm");

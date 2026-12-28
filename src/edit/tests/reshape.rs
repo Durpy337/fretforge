@@ -158,8 +158,14 @@ fn quick_legato_reaches_the_next_selected_note() {
 fn a_stamped_chord_is_one_step_in_a_playable_shape() {
     let mut desk = Desk::new(2);
     let stamp = |desk: &mut Desk, at, root, kind| {
-        desk.history
-            .stamp(&mut desk.project, desk.view, at, 480, Pitch(root), kind)
+        desk.history.stamp(
+            &mut desk.project,
+            desk.view,
+            at,
+            480,
+            (Pitch(root), None),
+            kind,
+        )
     };
     let before = desk.project.clone();
     let ids = stamp(&mut desk, 480, 40, ChordKind::Major).unwrap();
@@ -220,7 +226,7 @@ fn chords_can_be_stamped_in_triplets_and_in_an_arrangement() {
                 desk.view,
                 at,
                 160,
-                Pitch(38),
+                (Pitch(38), None),
                 ChordKind::Power,
             )
             .unwrap();

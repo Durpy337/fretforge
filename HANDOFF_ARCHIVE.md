@@ -714,3 +714,9 @@ Formatting, locked check, strict Clippy and locked builds passed for both config
 - **Weaker spot:** Copper Switchyard's own tab matches slightly less often (216 to 202 of 314 notes), although the hand travels less.
 - **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (368 and 354 tests, 11 opt-ins skipped in each). Not yet tried in the running app.
 - **User's verdict:** played the six pairs in `target/ui-menus/fingerings-before-after.html` on 2026-12-27 and found every new tab much better than the old one.
+
+## Milestone 010-C2 — More piano roll tools (step 3 and overview)
+
+**010-C2, step 3 (chord stamps) is built and pushed**, which completes 010-C2. Steps 1 and 2 are in the archive. Code: `src/music/chord.rs`, `src/arrangement/shapes.rs`, `History::stamp` in `src/edit/reshape.rs`, and the Chord tool in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C7.exe`. All checks passed (452 and 438 tests). Tried live: the menu, an Am7 and its tablature. Not tried live: the preview under the pointer and the sound of a chord. Next concrete step: present a summary of 010-D (standard notation) and wait for approval.
+
+**010-C2** was approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.

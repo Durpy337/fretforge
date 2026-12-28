@@ -58,7 +58,9 @@ impl Page {
         let modifiers = events
             .iter()
             .find_map(|event| match event {
-                Event::Key { modifiers, .. } => Some(*modifiers),
+                Event::Key { modifiers, .. } | Event::MouseWheel { modifiers, .. } => {
+                    Some(*modifiers)
+                }
                 _ => None,
             })
             .unwrap_or_default();
@@ -200,6 +202,32 @@ fn a_typed_pitch_uses_the_suggested_position() {
     assert!(page.app.session.composer.pitch.is_none());
     assert_eq!((0..6).filter_map(|s| page.fret(0, 0, s)).count(), 1);
     assert!(page.app.session.composer.history.undo_label().is_some());
+}
+
+#[test]
+fn the_note_box_takes_frets_too() {
+    let mut page = Page::new();
+    let mut write = |text: &str| {
+        page.key(Key::N);
+        page.frame(vec![]);
+        page.frame(vec![Event::Text(text.into())]);
+        page.key(Key::Enter);
+        page.frame(vec![]);
+    };
+    write("4 a");
+    write("12E2");
+    // Without a string, the one of the cursor is used. A note there is replaced.
+    write("3");
+    assert_eq!(page.fret(0, 0, 1), Some(4));
+    assert_eq!(page.fret(0, 0, 0), Some(3));
+    let written = page.app.session.document.as_ref().unwrap().project.clone();
+    page.key(Key::N);
+    page.frame(vec![]);
+    page.frame(vec![Event::Text("40".into())]);
+    page.key(Key::Enter);
+    page.key(Key::Escape);
+    let now = &page.app.session.document.as_ref().unwrap().project;
+    assert_eq!(now, &written, "no such fret");
 }
 
 #[test]

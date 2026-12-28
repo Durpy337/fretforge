@@ -12,7 +12,7 @@ use super::{
     Display,
     follow::Follow,
     glow::{Frame, Glow},
-    layout::{Hit, Layout, Mode, Options},
+    layout::{Hit, Layout, Mode, Options, Shows},
     loop_view::{Boundary, LoopView},
     paint::{Overlay, Scene},
     score::TabScore,
@@ -223,6 +223,11 @@ impl Viewport {
         self.follow.reset_motion();
     }
 
+    /// Whether the part can be written on a staff.
+    pub fn score_clef(&self) -> bool {
+        self.cache.score().is_some_and(|score| score.clef.is_some())
+    }
+
     pub fn wheel_zoom(&self, ui: &Ui) -> Option<f32> {
         let rect = self.rect?;
         ui.input(|input| {
@@ -277,6 +282,11 @@ impl Viewport {
             },
             zoom: display.zoom,
             mode: display.mode,
+            shows: if self.score_clef() {
+                display.shows
+            } else {
+                Shows::Tablature
+            },
             techniques: display.techniques,
             source_effects: display.source_effects,
             rhythm: display.rhythm,
@@ -741,8 +751,10 @@ impl Viewport {
                 return Some(Interaction::Edit(EditPoint {
                     measure,
                     tick: layout.seek_tick(measure, local.x),
-                    row: (row >= 0.0 && (row as usize) < score.strings.len())
-                        .then_some(row as usize),
+                    row: (options.shows != Shows::Notation
+                        && row >= 0.0
+                        && (row as usize) < score.strings.len())
+                    .then_some(row as usize),
                     note,
                     extend: dragged && !started || ui.input(|input| input.modifiers.shift),
                     clicked,
@@ -997,7 +1009,7 @@ pub(super) fn follow_goal(
     let system = &layout.systems[index];
     let mut goal = offset;
     let margin = 18.0;
-    let top = point.y - 15.0;
+    let top = system.top + system.notes - 15.0;
     let bottom = point.y + layout.staff_height + 15.0;
     if layout.options.mode == Mode::Wrapped {
         let (top, bottom) = if system.height + margin <= size.y {

@@ -2,6 +2,17 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 010-C — Piano roll
+
+- **Composer** can show a part as a piano roll. Switch between **Tab** and **Piano roll** at the end of the techniques row, or in the options menu.
+- Click to write a note, drag it to move it, and drag its right edge to change its length. Drag over an empty area to select several notes.
+- Each note shows its fret. Notes keep their string when they can, and pitches the instrument cannot play are shaded.
+- Bars under the notes set how loud each one is.
+- Notes follow a grid from 1/4 to 1/32, with triplets. **Move to grid** (Q) tidies the selected notes.
+- Notes can ring under other notes.
+- Imported MIDI guitar and bass parts can now have their rhythm edited, on the piano roll.
+- Tab and piano roll share the selection, techniques, copy and paste, and undo.
+
 ### Milestone 010-B — Techniques, tempo and time signature
 
 - A techniques row in **Composer** adds hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes and harmonics. **More** holds ghost notes, accents, staccato, tremolo picking, tapping, grace notes, dips and dive bombs. Choosing a technique again removes it.
@@ -23,7 +34,7 @@
 - Move a note to another string at the same pitch, from a menu beside it or with Alt+Up and Alt+Down.
 - **Show Fretboard** opens a fretboard below the score. It shows every place the selected note can be played, and clicking a fret writes or moves a note.
 - A new note is heard as it is written, and Space plays from the cursor.
-- Imported MIDI performances allow new pitches, positions and deleting. Their rhythm cannot be edited yet.
+- Imported MIDI performances allow new pitches, positions and deleting. Their rhythm is edited on the piano roll.
 
 ### Milestone 009 — Smarter fingerings
 

@@ -12,6 +12,8 @@ use uuid::Uuid;
 use super::{FretForge, ScoreMark, Workspace};
 use crate::ui::projects::Document;
 
+mod roll;
+
 struct Page {
     app: FretForge,
     ctx: Context,

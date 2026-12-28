@@ -1,0 +1,1204 @@
+//! Piano roll editing: notes with a free start, length and pitch. Tied notes count as one.
+//!
+//! Notes are lifted out of the score and set down again. Nothing else is replaced: a note that
+//! sounds together with others of a different length goes to another voice.
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use uuid::Uuid;
+
+use super::{
+    BUSY, EditError, History, Place, Result, View, event_notes, fail, find_note, grace, note_mut,
+    notes, notes::Choice, rhythm, starts, technique,
+};
+use crate::{
+    arrangement,
+    engraving::grace_link,
+    music::{
+        Articulation, Event, EventKind, Fingering, Note, Pitch, Song, Tick, Track, Tuplet,
+        TupletMember, TupletRatio, WrittenValue,
+    },
+    project::Project,
+};
+
+/// Lengths that can be written without a tie, from the longest.
+const WRITABLE: [u32; 13] = [
+    2880, 1920, 1440, 960, 720, 480, 360, 240, 180, 120, 90, 60, 30,
+];
+/// The finest plain position.
+const FINEST: u32 = 30;
+/// Slots of eighth, 16th and 32nd triplets.
+const TRIPLETS: [(u32, i8); 3] = [(160, 3), (80, 4), (40, 5)];
+const VOICES: u16 = 4;
+
+/// A note as it sounds, with everything tied to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub ids: Vec<Uuid>,
+    pub start: Tick,
+    pub end: Tick,
+    /// Start and end without the time lent to grace notes.
+    pub written: (Tick, Tick),
+    pub pitch: Pitch,
+    pub velocity: u8,
+    pub position: Option<Fingering>,
+    pub grace: bool,
+}
+
+impl Block {
+    /// The note that stands for the block in every edit.
+    pub fn id(&self) -> Uuid {
+        self.ids[0]
+    }
+}
+
+/// Every note of a part in playing order.
+pub fn blocks(project: &Project, view: View) -> Vec<Block> {
+    let Ok(track) = view.track(project) else {
+        return Vec::new();
+    };
+    let starts = starts(&project.song);
+    // Time that grace notes borrow, by where it was taken.
+    let mut before = HashMap::new();
+    let mut after = HashMap::new();
+    for event in &track.events {
+        let Some(on_beat) = grace::borrows(event) else {
+            continue;
+        };
+        if on_beat {
+            after.insert(
+                (event.measure, event.voice, rhythm::end(event)),
+                event.duration_ticks,
+            );
+        } else {
+            before.insert(
+                (event.measure, event.voice, event.offset_ticks),
+                event.duration_ticks,
+            );
+        }
+    }
+    let mut parts: HashMap<Uuid, (&Event, &Note)> = HashMap::new();
+    let mut tied = HashSet::new();
+    for event in &track.events {
+        for note in event_notes(event) {
+            parts.insert(note.id, (event, note));
+            tied.extend(note.tie_to);
+        }
+    }
+    let mut blocks = Vec::new();
+    for event in &track.events {
+        for note in event_notes(event).iter().filter(|n| !tied.contains(&n.id)) {
+            let mut ids = vec![note.id];
+            let (mut last, mut next) = (event, note.tie_to);
+            while let Some((event, note)) = next.and_then(|id| parts.get(&id)) {
+                ids.push(note.id);
+                (last, next) = (event, note.tie_to);
+            }
+            let start = starts[event.measure as usize] + Tick::from(event.offset_ticks);
+            let end = starts[last.measure as usize] + Tick::from(rhythm::end(last));
+            let mut written = (start, end);
+            let mut at = event.offset_ticks;
+            while let Some(ticks) = after.get(&(event.measure, event.voice, at)) {
+                at -= ticks;
+                written.0 -= Tick::from(*ticks);
+            }
+            let mut at = rhythm::end(last);
+            while let Some(ticks) = before.get(&(last.measure, last.voice, at)) {
+                at += ticks;
+                written.1 += Tick::from(*ticks);
+            }
+            blocks.push(Block {
+                ids,
+                start,
+                end,
+                written,
+                pitch: note.pitch,
+                velocity: note.velocity,
+                position: view.fingering(project, note),
+                grace: grace_link(note).is_some(),
+            });
+        }
+    }
+    blocks.sort_by_key(|block| (block.start, block.pitch));
+    blocks
+}
+
+/// Copied notes. Times count from the first one.
+#[derive(Clone)]
+pub struct NoteClip {
+    notes: Vec<(Tick, Tick, Note, Option<Fingering>)>,
+    pub length: Tick,
+}
+
+impl NoteClip {
+    pub fn copy(project: &Project, view: View, ids: &[Uuid]) -> Result<Self> {
+        let track = view.track(project)?;
+        let chosen: Vec<_> = blocks(project, view)
+            .into_iter()
+            .filter(|block| !block.grace && block.ids.iter().any(|id| ids.contains(id)))
+            .collect();
+        let Some(base) = chosen.iter().map(|block| block.written.0).min() else {
+            return fail("Select some notes to copy first.");
+        };
+        let names: HashMap<Uuid, Uuid> = chosen
+            .iter()
+            .flat_map(|block| block.ids.iter().map(|id| (*id, block.id())))
+            .collect();
+        let mut copied = Vec::new();
+        for block in &chosen {
+            let Some((_, head)) = find_note(track, block.id()) else {
+                continue;
+            };
+            let mut note = head.clone();
+            // What leads out of a tied note stands on its last part.
+            if block.ids.len() > 1
+                && let Some((_, last)) = block.ids.last().and_then(|id| find_note(track, *id))
+            {
+                note.articulations
+                    .extend(last.articulations.iter().filter(|m| leaves(m)).cloned());
+            }
+            note.articulations.retain_mut(|mark| match mark {
+                Articulation::Transition { target, .. } => {
+                    names.get(target).map(|id| *target = *id).is_some()
+                }
+                _ => true,
+            });
+            copied.push((
+                block.written.0 - base,
+                block.written.1 - base,
+                note,
+                block.position,
+            ));
+        }
+        Ok(Self {
+            length: copied.iter().map(|(_, end, ..)| *end).max().unwrap_or(0),
+            notes: copied,
+        })
+    }
+}
+
+/// Marks that lead away from the end of a note.
+fn leaves(mark: &Articulation) -> bool {
+    matches!(
+        mark,
+        Articulation::Transition { .. } | Articulation::SlideOut { .. }
+    )
+}
+
+/// The measure and offset of a tick.
+pub fn place_at(starts: &[Tick], tick: Tick) -> Place {
+    let measure = (starts.partition_point(|start| *start <= tick) - 1).min(starts.len() - 2);
+    Place::new(measure as u32, (tick - starts[measure]) as u32)
+}
+
+/// The parts of a stretch of time in each measure.
+fn bars(starts: &[Tick], (from, to): (Tick, Tick)) -> Vec<(u32, u32, u32)> {
+    let first = place_at(starts, from).measure as usize;
+    (first..starts.len() - 1)
+        .take_while(|measure| starts[*measure] < to)
+        .map(|measure| {
+            let (start, end) = (starts[measure], starts[measure + 1]);
+            (
+                measure as u32,
+                (from.max(start) - start) as u32,
+                (to.min(end) - start) as u32,
+            )
+        })
+        .collect()
+}
+
+/// A note outside the score, on its way to a new place.
+struct Loose {
+    parts: Vec<Note>,
+    /// Length of the first part, which bends are drawn over.
+    first: u32,
+    span: (Tick, Tick),
+}
+
+/// A part of a measure for one chord.
+struct Piece {
+    offset: u32,
+    ticks: u32,
+    /// The triplet to create for it: start, slot length and note value.
+    group: Option<(u32, u32, i8)>,
+}
+
+/// The pieces in each measure.
+type Plan = Vec<(u32, Vec<Piece>)>;
+
+fn overlapping(track: &Track, measure: u32, voice: u16, from: u32, to: u32) -> Vec<&Event> {
+    track
+        .events
+        .iter()
+        .filter(|event| {
+            (event.measure, event.voice) == (measure, voice)
+                && event.offset_ticks < to
+                && rhythm::end(event) > from
+        })
+        .collect()
+}
+
+/// Whether a stretch is silent, or holds a chord of exactly this length to join.
+fn fits(track: &Track, measure: u32, voice: u16, from: u32, to: u32) -> bool {
+    let found = overlapping(track, measure, voice, from, to);
+    found.iter().all(|event| event.kind == EventKind::Rest)
+        || matches!(found.as_slice(), [event]
+            if (event.offset_ticks, rhythm::end(event)) == (from, to) && !grace::is_grace(event))
+}
+
+fn groups(track: &Track, measure: u32, voice: u16) -> impl Iterator<Item = (u32, u32)> {
+    track
+        .tuplets
+        .iter()
+        .filter(move |group| (group.measure, group.voice) == (measure, voice))
+        .filter_map(Tuplet::bounds)
+}
+
+/// Splits a stretch into lengths that can be written, if this voice has room for it.
+fn pieces(
+    track: &Track,
+    bar: u32,
+    voice: u16,
+    (measure, from, to): (u32, u32, u32),
+) -> Option<Vec<Piece>> {
+    if track.performance.is_some() {
+        return fits(track, measure, voice, from, to).then(|| {
+            vec![Piece {
+                offset: from,
+                ticks: to - from,
+                group: None,
+            }]
+        });
+    }
+    let mut pieces = Vec::new();
+    let mut at = from;
+    let mut add = |offset, ticks, group| {
+        pieces.push(Piece {
+            offset,
+            ticks,
+            group,
+        });
+    };
+    while at < to {
+        if let Some((_, member)) = rhythm::slot(track, Place::new(measure, at), voice) {
+            let end = at + member.duration;
+            if member.offset != at || end > to || !fits(track, measure, voice, at, end) {
+                return None;
+            }
+            add(at, member.duration, None);
+            at = end;
+            continue;
+        }
+        let stop = groups(track, measure, voice)
+            .map(|(start, _)| start)
+            .filter(|start| *start > at)
+            .fold(to, u32::min);
+        let on = |unit: u32| at.is_multiple_of(unit) && stop.is_multiple_of(unit);
+        let mut until = stop;
+        if !on(FINEST) {
+            let (unit, power) = TRIPLETS.into_iter().find(|(unit, _)| on(*unit))?;
+            let cell = unit * 3;
+            let start = at / cell * cell;
+            if at > start || start + cell > stop {
+                if start + cell > bar
+                    || groups(track, measure, voice).any(|(a, b)| a < start + cell && b > start)
+                    || overlapping(track, measure, voice, start, start + cell)
+                        .iter()
+                        .any(|event| event.kind != EventKind::Rest)
+                {
+                    return None;
+                }
+                let end = stop.min(start + cell);
+                while at < end {
+                    add(at, unit, Some((start, unit, power)));
+                    at += unit;
+                }
+                continue;
+            }
+            until = at + (stop - at) / cell * cell;
+        }
+        while at < until {
+            let ticks = WRITABLE.into_iter().find(|ticks| at + ticks <= until)?;
+            if !fits(track, measure, voice, at, at + ticks) {
+                return None;
+            }
+            add(at, ticks, None);
+            at += ticks;
+        }
+    }
+    Some(pieces)
+}
+
+fn track_mut(song: &mut Song, id: Uuid) -> Result<&mut Track> {
+    song.tracks
+        .iter_mut()
+        .find(|track| track.id == id)
+        .ok_or_else(|| EditError("This part no longer exists.".into()))
+}
+
+/// Merges rests and drops voices and triplets that hold nothing else.
+fn tidy(song: &mut Song, id: Uuid, measure: u32) -> Result<()> {
+    let track = track_mut(song, id)?;
+    if track.performance.is_some() {
+        return Ok(());
+    }
+    let mut voices = BTreeMap::new();
+    for event in track.events.iter().filter(|e| e.measure == measure) {
+        *voices.entry(event.voice).or_insert(false) |= event.kind != EventKind::Rest;
+    }
+    let Some((&first, _)) = voices.iter().next() else {
+        return Ok(());
+    };
+    let sounding = voices.values().any(|sounds| *sounds);
+    let keep = |voice: u16| voices[&voice] || (!sounding && voice == first);
+    let busy: Vec<_> = track
+        .events
+        .iter()
+        .filter(|event| event.measure == measure && event.kind != EventKind::Rest)
+        .map(|event| (event.voice, event.offset_ticks))
+        .collect();
+    track.tuplets.retain(|group| {
+        group.measure != measure
+            || group.bounds().is_some_and(|(from, to)| {
+                busy.iter()
+                    .any(|(voice, at)| *voice == group.voice && (from..to).contains(at))
+            })
+    });
+    let slots: Vec<_> = track
+        .tuplets
+        .iter()
+        .filter(|group| group.measure == measure)
+        .filter_map(|group| Some((group.voice, group.bounds()?)))
+        .collect();
+    track.events.retain(|event| {
+        event.measure != measure
+            || event.kind != EventKind::Rest
+            || slots.iter().any(|(voice, (from, to))| {
+                *voice == event.voice && (*from..*to).contains(&event.offset_ticks)
+            })
+    });
+    let voices: Vec<_> = voices
+        .keys()
+        .copied()
+        .filter(|voice| keep(*voice))
+        .collect();
+    for voice in voices {
+        rhythm::fill_measure(song, id, measure, voice)?;
+    }
+    Ok(())
+}
+
+/// Puts a note into the score and returns the notes it became, tied together.
+fn set_down(song: &mut Song, id: Uuid, starts: &[Tick], loose: Loose) -> Result<Vec<Uuid>> {
+    let bars = bars(starts, loose.span);
+    let track = track_mut(song, id)?;
+    let recorded = track.performance.is_some();
+    let highest = track.events.iter().map(|event| event.voice).max();
+    let limit = highest
+        .map_or(0, |voice| voice.saturating_add(1))
+        .max(VOICES);
+    let mut best: Option<(u32, u16, Plan)> = None;
+    for voice in 0..=limit {
+        let mut plan = Vec::new();
+        let mut opened = 0;
+        for &(measure, from, to) in &bars {
+            let bar = (starts[measure as usize + 1] - starts[measure as usize]) as u32;
+            let Some(pieces) = pieces(track, bar, voice, (measure, from, to)) else {
+                break;
+            };
+            let mut here = track.events.iter().filter(|event| event.measure == measure);
+            // A second voice in a measure is only for notes that need it.
+            if !recorded && here.clone().next().is_some() && !here.any(|e| e.voice == voice) {
+                opened += 1;
+            }
+            plan.push((measure, pieces));
+        }
+        if plan.len() == bars.len() && best.as_ref().is_none_or(|(least, ..)| opened < *least) {
+            best = Some((opened, voice, plan));
+        }
+        if matches!(best, Some((0, ..))) {
+            break;
+        }
+    }
+    let Some((_, voice, plan)) = best else {
+        return fail(
+            "A note doesn't line up with the measure there. Choose another grid, or move the \
+             notes to the grid first.",
+        );
+    };
+    let mut parts = loose.parts;
+    let mut leaving: Vec<Articulation> = Vec::new();
+    if let Some(last) = parts.last_mut() {
+        leaving.extend(last.articulations.iter().filter(|m| leaves(m)).cloned());
+        last.articulations.retain(|mark| !leaves(mark));
+    }
+    let count = plan.iter().map(|(_, pieces)| pieces.len()).sum();
+    parts.truncate(count);
+    while parts.len() < count {
+        parts.push(Note {
+            id: Uuid::new_v4(),
+            articulations: Vec::new(),
+            ..parts[0].clone()
+        });
+    }
+    for index in 0..count {
+        parts[index].tie_to = parts.get(index + 1).map(|next| next.id);
+    }
+    parts[count - 1].articulations.extend(leaving);
+    let ids: Vec<_> = parts.iter().map(|note| note.id).collect();
+    let mut parts = parts.into_iter();
+    for (measure, pieces) in plan {
+        rhythm::fill_measure(song, id, measure, voice)?;
+        let track = track_mut(song, id)?;
+        for piece in pieces {
+            let place = Place::new(measure, piece.offset);
+            if let Some((start, unit, power)) = piece.group
+                && rhythm::slot(track, place, voice).is_none()
+            {
+                open_triplet(track, (measure, voice), start, unit, power)?;
+            }
+            let Some(note) = parts.next() else {
+                break;
+            };
+            let first = note.id == ids[0];
+            let mut event = Event {
+                measure,
+                voice,
+                offset_ticks: piece.offset,
+                duration_ticks: piece.ticks,
+                kind: EventKind::Chord(vec![note]),
+            };
+            if first {
+                rhythm::rescale(&mut event, loose.first, piece.ticks);
+            }
+            let end = piece.offset + piece.ticks;
+            let chord = track.events.iter_mut().find(|other| {
+                (Place::of(other), other.voice) == (place, voice) && other.kind != EventKind::Rest
+            });
+            if let Some(chord) = chord {
+                if let (EventKind::Chord(all), EventKind::Chord(new)) =
+                    (&mut chord.kind, event.kind)
+                {
+                    all.extend(new);
+                }
+                continue;
+            }
+            if rhythm::slot(track, place, voice).is_some() {
+                track.events.retain(|other| {
+                    (other.measure, other.voice) != (measure, voice)
+                        || !(piece.offset..end).contains(&other.offset_ticks)
+                });
+            } else if !recorded {
+                let to = rhythm::clear(track, measure, voice, piece.offset, end)?;
+                rhythm::fill(track, measure, voice, end, to);
+            }
+            rhythm::insert(track, event);
+        }
+    }
+    Ok(ids)
+}
+
+fn open_triplet(
+    track: &mut Track,
+    (measure, voice): (u32, u16),
+    start: u32,
+    unit: u32,
+    power: i8,
+) -> Result<()> {
+    let end = start + unit * 3;
+    let to = rhythm::clear(track, measure, voice, start, end)?;
+    rhythm::fill(track, measure, voice, end, to);
+    let slots = [start, start + unit, start + unit * 2];
+    for offset_ticks in slots {
+        rhythm::insert(
+            track,
+            Event {
+                measure,
+                voice,
+                offset_ticks,
+                duration_ticks: unit,
+                kind: EventKind::Rest,
+            },
+        );
+    }
+    track.tuplets.push(Tuplet {
+        measure,
+        voice,
+        ratio: TupletRatio {
+            actual: 3,
+            normal: 2,
+        },
+        members: slots
+            .map(|offset| TupletMember {
+                note: None,
+                offset,
+                duration: unit,
+                value: WrittenValue { power, dots: 0 },
+            })
+            .to_vec(),
+    });
+    Ok(())
+}
+
+/// What a note becomes. Notes that would not change are left alone.
+struct Move {
+    block: Block,
+    span: (Tick, Tick),
+    pitch: Pitch,
+}
+
+/// A note's position in the view being edited, and in the part itself.
+type Positions = (Option<Fingering>, Option<Fingering>);
+
+/// Applies moves. `strict` refuses notes that would lose their string.
+fn replace_at(project: &mut Project, view: View, moves: Vec<Move>, strict: bool) -> Result<()> {
+    let moves: Vec<_> = moves
+        .into_iter()
+        .filter(|item| item.span != item.block.written || item.pitch != item.block.pitch)
+        .collect();
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let starts = starts(&project.song);
+    let end = *starts.last().unwrap_or(&0);
+    for item in &moves {
+        if !(0..=127).contains(&item.pitch.0) {
+            return fail("That note is outside the playable range.");
+        }
+        if item.span.1 > end {
+            return fail("The song ends here. Add a measure first.");
+        }
+    }
+    let original = View {
+        arrangement: None,
+        ..view
+    };
+    let old: Vec<_> = moves
+        .iter()
+        .map(|item| {
+            let note = find_note(view.track(project)?, item.block.id()).map(|(_, note)| note);
+            Ok((
+                item.block.position,
+                note.and_then(|note| original.fingering(project, note)),
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let (timed, tuned): (Vec<_>, Vec<_>) = moves
+        .iter()
+        .enumerate()
+        .partition(|(_, item)| item.span != item.block.written);
+    let mut chains: Vec<Vec<Uuid>> = moves.iter().map(|item| item.block.ids.clone()).collect();
+    for (_, item) in &tuned {
+        let track = view.track_mut(project)?;
+        for id in &item.block.ids {
+            if let Some(note) = note_mut(track, *id) {
+                note.pitch = item.pitch;
+            }
+        }
+    }
+    if !timed.is_empty() {
+        let ids: HashSet<Uuid> = timed
+            .iter()
+            .flat_map(|(_, item)| item.block.ids.iter().copied())
+            .collect();
+        let touched: BTreeSet<u32> = timed
+            .iter()
+            .flat_map(|(_, item)| [item.block.written, item.span])
+            .flat_map(|span| bars(&starts, span))
+            .map(|(measure, ..)| measure)
+            .collect();
+        // Grace notes step aside and come back in front of the notes they lead to.
+        let lifted = grace::lift(view.track_mut(project)?, |event| {
+            touched.contains(&event.measure)
+                || event_notes(event)
+                    .iter()
+                    .any(|note| grace_link(note).is_some_and(|(target, _)| ids.contains(&target)))
+        });
+        let track = view.track_mut(project)?;
+        let recorded = track.performance.is_some();
+        let mut taken: HashMap<Uuid, (u32, Note)> = HashMap::new();
+        track.events.retain_mut(|event| {
+            let ticks = event.duration_ticks;
+            let EventKind::Chord(notes) = &mut event.kind else {
+                return true;
+            };
+            notes.retain(|note| {
+                let stay = !ids.contains(&note.id);
+                if !stay {
+                    taken.insert(note.id, (ticks, note.clone()));
+                }
+                stay
+            });
+            if notes.is_empty() {
+                event.kind = EventKind::Rest;
+                return !recorded;
+            }
+            true
+        });
+        for measure in &touched {
+            tidy(&mut project.song, view.track, *measure)?;
+        }
+        let mut order: Vec<_> = timed.iter().collect();
+        order.sort_by_key(|(_, item)| (item.span, item.pitch));
+        for (index, item) in order {
+            let mut parts = Vec::new();
+            let mut first = 0;
+            for id in &item.block.ids {
+                if let Some((ticks, mut note)) = taken.remove(id) {
+                    if parts.is_empty() {
+                        first = ticks;
+                    }
+                    note.pitch = item.pitch;
+                    note.fingering = None;
+                    parts.push(note);
+                }
+            }
+            if parts.is_empty() {
+                return fail("That note no longer exists.");
+            }
+            chains[*index] = set_down(
+                &mut project.song,
+                view.track,
+                &starts,
+                Loose {
+                    parts,
+                    first,
+                    span: item.span,
+                },
+            )?;
+        }
+        grace::reseat(&mut project.song, view.track, lifted)?;
+    }
+    let changed: Vec<Uuid> = chains.iter().flatten().copied().collect();
+    drop_distant_links(view.track_mut(project)?, &starts, &changed);
+    technique::relink(view.track_mut(project)?, &changed);
+    let shift: Vec<i16> = moves
+        .iter()
+        .map(|item| item.pitch.0 - item.block.pitch.0)
+        .collect();
+    let strings = |pick: fn(&Positions) -> Option<Fingering>| {
+        chains
+            .iter()
+            .zip(&old)
+            .zip(&shift)
+            .map(|((ids, old), shift)| Hold {
+                ids: ids.clone(),
+                old: pick(old),
+                shift: *shift,
+                needed: pick(old).is_some() || *shift != 0,
+            })
+            .collect::<Vec<_>>()
+    };
+    settle(project, view, &strings(|old| old.0), strict)?;
+    settle_elsewhere(project, view, &strings(|old| old.1))
+}
+
+/// A hammer-on or slide leads to the note right after it. Moving either ends it.
+fn drop_distant_links(track: &mut Track, starts: &[Tick], changed: &[Uuid]) {
+    let changed: HashSet<_> = changed.iter().copied().collect();
+    let spans: HashMap<Uuid, (u16, Tick)> = track
+        .events
+        .iter()
+        .flat_map(|event| {
+            let start = starts[event.measure as usize] + Tick::from(event.offset_ticks);
+            event_notes(event)
+                .iter()
+                .map(move |note| (note.id, (event.voice, start)))
+        })
+        .collect();
+    for event in &mut track.events {
+        let end = starts[event.measure as usize] + Tick::from(rhythm::end(event));
+        let voice = event.voice;
+        let EventKind::Chord(notes) = &mut event.kind else {
+            continue;
+        };
+        for note in notes {
+            let own = changed.contains(&note.id);
+            note.articulations.retain(|mark| match mark {
+                Articulation::Transition { target, .. } if own || changed.contains(target) => {
+                    spans.get(target) == Some(&(voice, end))
+                }
+                _ => true,
+            });
+        }
+    }
+}
+
+/// A changed note that needs a string.
+struct Hold {
+    ids: Vec<Uuid>,
+    old: Option<Fingering>,
+    /// Semitones since it had the old position.
+    shift: i16,
+    needed: bool,
+}
+
+/// Gives changed notes a string: the one they had, or else the best free one.
+fn settle(project: &mut Project, view: View, holds: &[Hold], strict: bool) -> Result<()> {
+    let starts = starts(&project.song);
+    for id in holds.iter().flat_map(|hold| &hold.ids) {
+        view.clear_fingering(project, *id)?;
+    }
+    let mut waiting = Vec::new();
+    for hold in holds {
+        let track = view.track(project)?;
+        let Some((event, note)) = find_note(track, hold.ids[0]) else {
+            continue;
+        };
+        let Some((last, _)) = hold.ids.last().and_then(|id| find_note(track, *id)) else {
+            continue;
+        };
+        let place = Place::of(event);
+        let from = starts[event.measure as usize] + Tick::from(event.offset_ticks);
+        let to = starts[last.measure as usize] + Tick::from(rhythm::end(last));
+        let pitch = note.pitch;
+        let kept = hold.old.and_then(|old| {
+            let fret = u16::try_from(old.fret as i16 + hold.shift).ok()?;
+            let position = Fingering { fret, ..old };
+            (view.tuning(project).ok()?.pitch_at(position) == Ok(pitch)).then_some(position)
+        });
+        let used = notes::used_strings(project, view, track, &starts, (from, to), &hold.ids);
+        match kept.filter(|position| !used.contains(&position.string)) {
+            Some(position) => {
+                for id in &hold.ids {
+                    view.set_fingering(project, *id, position)?;
+                }
+            }
+            None => waiting.push((hold, place, (from, to), pitch)),
+        }
+    }
+    for (hold, place, (from, to), pitch) in waiting {
+        let tuning = view.tuning(project)?;
+        let used = notes::used_strings(
+            project,
+            view,
+            view.track(project)?,
+            &starts,
+            (from, to),
+            &hold.ids,
+        );
+        let choices: Vec<_> = arrangement::positions(tuning, pitch)
+            .map(|position| Choice {
+                position,
+                busy: used.contains(&position.string),
+            })
+            .collect();
+        let best = notes::suggest(
+            project,
+            view,
+            place,
+            (to - from) as u32,
+            &choices,
+            &hold.ids,
+        );
+        match best {
+            Some(position) => {
+                for id in &hold.ids {
+                    view.set_fingering(project, *id, position)?;
+                }
+            }
+            None if !hold.needed || !strict => {}
+            None if choices.is_empty() => {
+                return Err(EditError(format!(
+                    "{pitch} can't be played on this instrument."
+                )));
+            }
+            None => {
+                return Err(EditError(format!(
+                    "No string is free for {pitch} there. Another note is still playing."
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keeps the other views of a part usable after an edit in one of them.
+fn settle_elsewhere(project: &mut Project, view: View, holds: &[Hold]) -> Result<()> {
+    // New tied parts sit where their first part does.
+    for item in project
+        .arrangements
+        .iter_mut()
+        .filter(|item| item.track_id == view.track && Some(item.id) != view.arrangement)
+    {
+        for hold in holds {
+            if let Some(position) = item.fingerings.get(&hold.ids[0]).copied() {
+                for id in &hold.ids[1..] {
+                    item.fingerings.insert(*id, position);
+                }
+            }
+        }
+    }
+    let original = View {
+        arrangement: None,
+        ..view
+    };
+    if view.arrangement.is_none() || original.tuning(project).is_err() {
+        return Ok(());
+    }
+    settle(project, original, holds, false)
+}
+
+/// The nearest grid line, counted from the start of the measure.
+pub fn snap(starts: &[Tick], tick: Tick, grid: u32) -> Tick {
+    let place = place_at(starts, tick);
+    let start = starts[place.measure as usize];
+    let end = starts[place.measure as usize + 1];
+    let grid = Tick::from(grid.max(1));
+    let offset = Tick::from(place.offset);
+    (start + (offset + grid / 2) / grid * grid).min(end)
+}
+
+fn chosen(project: &Project, view: View, ids: &[Uuid]) -> Result<Vec<Block>> {
+    let ids: HashSet<_> = ids.iter().collect();
+    let found: Vec<_> = blocks(project, view)
+        .into_iter()
+        .filter(|block| block.ids.iter().any(|id| ids.contains(id)))
+        .collect();
+    if found.is_empty() {
+        return fail("Select a note first.");
+    }
+    Ok(found)
+}
+
+/// Grace notes have no time of their own.
+fn timed(blocks: Vec<Block>) -> Result<Vec<Block>> {
+    let timed: Vec<_> = blocks.into_iter().filter(|block| !block.grace).collect();
+    if timed.is_empty() {
+        return fail("A grace note follows its main note. Move or change that note instead.");
+    }
+    Ok(timed)
+}
+
+fn near(project: &Project, blocks: &[Block]) -> Place {
+    let first = blocks.iter().map(|block| block.start).min().unwrap_or(0);
+    place_at(&starts(&project.song), first)
+}
+
+impl<L> History<L> {
+    /// Writes a note anywhere, at a chosen position or the best free one. Returns its first part.
+    pub fn draw(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        ticks: u32,
+        pitch: Pitch,
+        position: Option<Fingering>,
+    ) -> Result<Uuid> {
+        let starts = starts(&project.song);
+        let place = place_at(&starts, at);
+        self.run(project, "Write note", place, |project| {
+            view.tuning(project)?;
+            let span = (at, at + Tick::from(ticks));
+            if span.1 > *starts.last().unwrap_or(&0) {
+                return fail("The song ends here. Add a measure first.");
+            }
+            let track = view.track(project)?;
+            let velocity = track
+                .events
+                .iter()
+                .rfind(|event| Place::of(event) <= place && !event_notes(event).is_empty())
+                .map_or(notes::VELOCITY, |event| event_notes(event)[0].velocity);
+            let note = Note {
+                id: Uuid::new_v4(),
+                pitch,
+                fingering: None,
+                velocity,
+                tie_to: None,
+                articulations: Vec::new(),
+            };
+            if let Some(position) = position {
+                let track = view.track(project)?;
+                let used = notes::used_strings(project, view, track, &starts, span, &[]);
+                if used.contains(&position.string) {
+                    return fail(BUSY);
+                }
+            }
+            let ids = add(project, view, vec![(span, note, position)])?;
+            Ok(ids[0])
+        })
+    }
+
+    /// Moves notes in time and pitch together.
+    pub fn shift_notes(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        ticks: i64,
+        semitones: i16,
+    ) -> Result<()> {
+        let blocks = chosen(project, view, ids)?;
+        if ticks != 0 {
+            timed(blocks.clone())?;
+        }
+        self.run(project, "Move notes", near(project, &blocks), |project| {
+            let moves = blocks
+                .into_iter()
+                .map(|block| {
+                    let ticks = if block.grace { 0 } else { ticks };
+                    let at = |tick: Tick| {
+                        tick.checked_add_signed(ticks)
+                            .ok_or_else(|| EditError("The song starts here.".into()))
+                    };
+                    Ok(Move {
+                        span: (at(block.written.0)?, at(block.written.1)?),
+                        pitch: Pitch(block.pitch.0.saturating_add(semitones)),
+                        block,
+                    })
+                })
+                .collect::<Result<_>>()?;
+            replace_at(project, view, moves, true)
+        })
+    }
+
+    /// Moves the end of notes. None gets shorter than `least`.
+    pub fn stretch_notes(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        ticks: i64,
+        least: u32,
+    ) -> Result<()> {
+        self.respan(project, view, ids, |(start, end)| {
+            let least = Tick::from(least.max(1)).min(end - start);
+            let end = end.saturating_add_signed(ticks);
+            (start, end.max(start + least))
+        })
+    }
+
+    /// Gives notes one length.
+    pub fn size_notes(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        ticks: u32,
+    ) -> Result<()> {
+        self.respan(project, view, ids, |(start, _)| {
+            (start, start + Tick::from(ticks))
+        })
+    }
+
+    fn respan(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        change: impl Fn((Tick, Tick)) -> (Tick, Tick),
+    ) -> Result<()> {
+        let blocks = timed(chosen(project, view, ids)?)?;
+        self.run(
+            project,
+            "Change length",
+            near(project, &blocks),
+            |project| {
+                let moves = blocks
+                    .into_iter()
+                    .map(|block| Move {
+                        span: change(block.written),
+                        pitch: block.pitch,
+                        block,
+                    })
+                    .collect();
+                replace_at(project, view, moves, true)
+            },
+        )
+    }
+
+    /// Moves starts and lengths to the grid.
+    pub fn tidy_notes(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        ids: &[Uuid],
+        grid: u32,
+    ) -> Result<()> {
+        let blocks = timed(chosen(project, view, ids)?)?;
+        self.run(project, "Move to grid", near(project, &blocks), |project| {
+            let starts = starts(&project.song);
+            let last = *starts.last().unwrap_or(&0);
+            let step = Tick::from(grid.max(1));
+            let mut moves: Vec<_> = blocks
+                .into_iter()
+                .map(|block| {
+                    let (from, to) = block.written;
+                    let mut start = snap(&starts, from, grid);
+                    if start >= last {
+                        start = snap(&starts, from.saturating_sub(step / 2 + 1), grid);
+                    }
+                    let length = ((to - from + step / 2) / step * step).max(step);
+                    Move {
+                        span: (start, (start + length).min(last)),
+                        pitch: block.pitch,
+                        block,
+                    }
+                })
+                .collect();
+            // Played notes often overlap a little. The next note on a string ends the last one.
+            let ours: HashSet<Uuid> = moves.iter().map(|item| item.block.id()).collect();
+            let mut onsets: Vec<(u32, Tick)> = moves
+                .iter()
+                .filter_map(|item| Some((item.block.position?.string, item.span.0)))
+                .collect();
+            onsets.extend(
+                self::blocks(project, view)
+                    .iter()
+                    .filter(|block| !ours.contains(&block.id()))
+                    .filter_map(|block| Some((block.position?.string, block.start))),
+            );
+            onsets.sort_unstable();
+            for item in &mut moves {
+                if let Some(position) = item.block.position {
+                    let next =
+                        onsets.partition_point(|onset| *onset <= (position.string, item.span.0));
+                    if let Some((_, start)) = onsets
+                        .get(next)
+                        .filter(|(string, _)| *string == position.string)
+                    {
+                        item.span.1 = item.span.1.min(*start);
+                    }
+                }
+            }
+            let recorded = view.track(project)?.performance.is_some();
+            replace_at(project, view, moves, !recorded)
+        })
+    }
+
+    /// Sets how hard notes are played, from 1 to 127.
+    pub fn loudness(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        levels: &[(Uuid, u8)],
+    ) -> Result<()> {
+        let ids: Vec<_> = levels.iter().map(|(id, _)| *id).collect();
+        let blocks = chosen(project, view, &ids)?;
+        self.run(
+            project,
+            "Change loudness",
+            near(project, &blocks),
+            |project| {
+                let track = view.track_mut(project)?;
+                for block in &blocks {
+                    let level = levels.iter().find(|(id, _)| block.ids.contains(id));
+                    for id in &block.ids {
+                        if let (Some((_, level)), Some(note)) = (level, note_mut(track, *id)) {
+                            note.velocity = (*level).clamp(1, 127);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub fn delete_notes(&mut self, project: &mut Project, view: View, ids: &[Uuid]) -> Result<()> {
+        let blocks = chosen(project, view, ids)?;
+        self.run(project, "Delete notes", near(project, &blocks), |project| {
+            let starts = starts(&project.song);
+            let touched: BTreeSet<u32> = blocks
+                .iter()
+                .flat_map(|block| bars(&starts, block.written))
+                .map(|(measure, ..)| measure)
+                .collect();
+            let track = view.track_mut(project)?;
+            notes::remove(
+                track,
+                blocks.into_iter().flat_map(|block| block.ids).collect(),
+            );
+            let lifted = grace::lift(track, |event| touched.contains(&event.measure));
+            for measure in touched {
+                tidy(&mut project.song, view.track, measure)?;
+            }
+            grace::reseat(&mut project.song, view.track, lifted)
+        })
+    }
+
+    /// Adds copied notes from a place on, next to what is there. Returns the new notes.
+    pub fn paste_notes(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        clip: &NoteClip,
+    ) -> Result<Vec<Uuid>> {
+        let starts = starts(&project.song);
+        if at + clip.length > *starts.last().unwrap_or(&0) {
+            return fail("Add more measures first. The copied notes run past the end of the song.");
+        }
+        self.run(project, "Paste", place_at(&starts, at), |project| {
+            let ids: HashMap<Uuid, Uuid> = clip
+                .notes
+                .iter()
+                .map(|(_, _, note, _)| (note.id, Uuid::new_v4()))
+                .collect();
+            let new = clip
+                .notes
+                .iter()
+                .map(|(from, to, note, position)| {
+                    let mut note = note.clone();
+                    note.id = ids[&note.id];
+                    note.tie_to = None;
+                    note.fingering = None;
+                    for mark in &mut note.articulations {
+                        if let Articulation::Transition { target, .. } = mark
+                            && let Some(id) = ids.get(target)
+                        {
+                            *target = *id;
+                        }
+                    }
+                    ((at + from, at + to), note, *position)
+                })
+                .collect();
+            add(project, view, new)
+        })
+    }
+}
+
+/// Adds new notes and returns their first parts.
+fn add(
+    project: &mut Project,
+    view: View,
+    new: Vec<((Tick, Tick), Note, Option<Fingering>)>,
+) -> Result<Vec<Uuid>> {
+    let starts = starts(&project.song);
+    let touched: BTreeSet<u32> = new
+        .iter()
+        .flat_map(|(span, ..)| bars(&starts, *span))
+        .map(|(measure, ..)| measure)
+        .collect();
+    let lifted = grace::lift(view.track_mut(project)?, |event| {
+        touched.contains(&event.measure)
+    });
+    for measure in touched {
+        tidy(&mut project.song, view.track, measure)?;
+    }
+    let mut holds = Vec::new();
+    for (span, note, old) in new {
+        let first = bars(&starts, span).first().map_or(0, |(_, a, b)| b - a);
+        let ids = set_down(
+            &mut project.song,
+            view.track,
+            &starts,
+            Loose {
+                parts: vec![note],
+                first,
+                span,
+            },
+        )?;
+        holds.push(Hold {
+            ids,
+            old,
+            shift: 0,
+            needed: true,
+        });
+    }
+    grace::reseat(&mut project.song, view.track, lifted)?;
+    let changed: Vec<_> = holds.iter().flat_map(|hold| hold.ids.clone()).collect();
+    drop_distant_links(view.track_mut(project)?, &starts, &changed);
+    settle(project, view, &holds, true)?;
+    settle_elsewhere(project, view, &holds)?;
+    Ok(holds.into_iter().map(|hold| hold.ids[0]).collect())
+}

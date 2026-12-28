@@ -3,6 +3,7 @@ mod bar;
 mod choices;
 mod marks;
 mod neck;
+mod roll;
 mod sound;
 mod techniques;
 #[cfg(test)]
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Event, Key, Modifiers, Rect, Ui, UiBuilder, pos2, vec2};
 use fretforge::{
-    edit::{self, Bend, Clip, EditError, History, Length, Pick, Place, Technique, View},
+    edit::{self, Bend, Clip, EditError, History, Length, NoteClip, Pick, Place, Technique, View},
     music::{
         Event as ScoreEvent, EventKind, Fingering, HarmonicKind, Note, Song, Tempo, Tick, Track,
         VibratoWidth,
@@ -41,6 +42,8 @@ const MESSAGE_TIME: f64 = 5.0;
 #[derive(Default)]
 pub(in crate::ui) struct ComposerTools {
     clip: Option<Clip>,
+    /// The same notes for the piano roll, or notes copied there.
+    notes: Option<NoteClip>,
     sound: sound::Sound,
 }
 
@@ -78,6 +81,7 @@ pub(in crate::ui) struct Composer {
     size: egui::Vec2,
     /// The edited view of the track, with rests drawn in empty measures.
     shown: Option<(u64, View, Track)>,
+    roll: roll::Roll,
 }
 
 impl Composer {
@@ -118,6 +122,12 @@ impl Composer {
     }
 
     fn selected<'a>(&self, project: &'a Project, view: View) -> Option<&'a Note> {
+        if self.roll.on {
+            return match self.picked_notes(project, view).as_slice() {
+                [(note, _)] => Some(note),
+                _ => None,
+            };
+        }
         if let Some(id) = self.unplaced {
             let track = view.track(project).ok()?;
             return track
@@ -128,8 +138,39 @@ impl Composer {
         edit::note_at(project, view, self.place, self.string)
     }
 
+    /// The first and last tied part of each note selected on the piano roll.
+    fn picked_notes<'a>(&self, project: &'a Project, view: View) -> Vec<(&'a Note, &'a Note)> {
+        let Ok(track) = view.track(project) else {
+            return Vec::new();
+        };
+        let picked = &self.roll.picked;
+        if picked.is_empty() {
+            return Vec::new();
+        }
+        let all = || track.events.iter().flat_map(notes);
+        let follow: std::collections::HashMap<Uuid, &Note> = all()
+            .filter(|note| note.tie_to.is_some() || picked.contains(&note.id))
+            .chain(all().filter(|note| note.tie_to.is_none()))
+            .map(|note| (note.id, note))
+            .collect();
+        picked
+            .iter()
+            .filter_map(|id| {
+                let first = *follow.get(id)?;
+                let mut last = first;
+                while let Some(next) = last.tie_to.and_then(|id| follow.get(&id)) {
+                    last = next;
+                }
+                Some((first, last))
+            })
+            .collect()
+    }
+
     /// The length of the note at the cursor, or the one chosen for new notes.
     fn current_length(&self, track: &Track) -> Length {
+        if self.roll.on {
+            return self.roll_length();
+        }
         edit::event_at(track, self.place)
             .filter(|event| !notes(event).is_empty())
             .and_then(|event| {
@@ -185,6 +226,8 @@ enum Command {
     GraceKey,
     Tempo,
     Meter,
+    /// Switches between tablature and piano roll.
+    Roll,
 }
 
 impl FretForge {
@@ -199,6 +242,11 @@ impl FretForge {
                 .is_some_and(|document| !document.project.song.tracks.is_empty()),
             _ => false,
         }
+    }
+
+    /// Whether the piano roll stands in for the tablature.
+    pub(super) fn roll_shown(&self) -> bool {
+        self.composing() && self.session.composer.roll.on
     }
 
     fn composing(&self) -> bool {
@@ -249,7 +297,13 @@ impl FretForge {
             .as_ref()
             .map_or(1, |document| document.project.song.tracks.len());
         self.session.practice.track = self.session.practice.track.min(count - 1);
-        if let Some(scale) = self.session.composer.viewport.wheel_zoom(ui) {
+        let scale = if self.session.composer.roll.on {
+            let zoom = ui.input(|input| input.zoom_delta());
+            (zoom != 1.0).then_some(zoom)
+        } else {
+            self.session.composer.viewport.wheel_zoom(ui)
+        };
+        if let Some(scale) = scale {
             let display = &mut self.preferences.tablature;
             display.zoom = super::zoom(display.zoom * scale);
         }
@@ -297,10 +351,18 @@ impl FretForge {
             let mut child =
                 ui.new_child(UiBuilder::new().id_salt("composer_score").max_rect(score));
             child.set_clip_rect(score.intersect(ui.clip_rect()));
-            self.composer_score(&mut child, view, &strings);
+            if self.session.composer.roll.on {
+                self.roll(&mut child, score, view);
+            } else {
+                self.composer_score(&mut child, view, &strings);
+            }
             self.composer_lists(ui.ctx(), score, view);
         }
-        self.composer_message(ui, score);
+        let mut above = score;
+        if self.session.composer.roll.on {
+            above.max.y -= roll::lane_height(score);
+        }
+        self.composer_message(ui, above);
         self.confirm_measure(ui.ctx());
         self.show_tempo_editor(ui);
     }
@@ -451,6 +513,7 @@ impl FretForge {
         composer.reveal = true;
         composer.unplaced = None;
         composer.typed = None;
+        composer.roll.picked.clear();
         composer.close_lists();
         // The player follows the cursor, so every Play button starts from here.
         let playback = &mut self.session.playback;
@@ -520,6 +583,9 @@ impl FretForge {
 
     /// Writes a fret at the cursor and plays it.
     fn write_fret(&mut self, ctx: &egui::Context, position: Fingering) -> bool {
+        if self.session.composer.roll.on {
+            return self.write_roll_fret(ctx, position);
+        }
         let composer = &self.session.composer;
         let (place, length) = (composer.place, composer.length);
         let written = self
@@ -539,6 +605,17 @@ impl FretForge {
     }
 
     fn hear_selected(&mut self) {
+        let pitch = self.view().and_then(|view| {
+            let project = &self.session.document.as_ref()?.project;
+            let note = self.session.composer.selected(project, view)?;
+            Some(note.pitch)
+        });
+        if let Some(pitch) = pitch {
+            self.hear_pitch(pitch);
+        }
+    }
+
+    fn hear_pitch(&mut self, pitch: fretforge::music::Pitch) {
         let Some(view) = self.view() else {
             return;
         };
@@ -548,12 +625,10 @@ impl FretForge {
         let Some(project) = self.session.document.as_ref().map(|d| &d.project) else {
             return;
         };
-        if let Some(note) = self.session.composer.selected(project, view)
-            && let Ok(track) = view.track(project)
-        {
+        if let Ok(track) = view.track(project) {
             self.composer
                 .sound
-                .play(track, note.pitch, &self.preferences.audio);
+                .play(track, pitch, &self.preferences.audio);
         }
     }
 
@@ -613,6 +688,10 @@ impl FretForge {
         let composer = &mut self.session.composer;
         composer.typed = None;
         composer.close_lists();
+        if composer.roll.on && self.roll_command(ctx, view, command) {
+            return;
+        }
+        let composer = &self.session.composer;
         let (from, to) = composer.range();
         let (place, string, chosen) = (composer.place, composer.string, composer.length);
         let measure = place.measure;
@@ -728,18 +807,31 @@ impl FretForge {
                     self.open_mark(ScoreMark::Tempo(tick), None);
                 }
             }
+            Command::Roll => self.toggle_roll(),
             Command::Meter => self.open_mark(ScoreMark::Meter(measure as usize), None),
             Command::Copy | Command::Cut => {
                 let cut = command == Command::Cut;
                 let clip = self.edit(ctx, |history, project, view, _| {
-                    if cut {
+                    let inside = |note: &edit::Block, starts: &[Tick]| {
+                        (from..=to).contains(&edit::place_at(starts, note.start))
+                    };
+                    let starts = edit::starts(&project.song);
+                    let ids: Vec<_> = edit::blocks(project, view)
+                        .iter()
+                        .filter(|note| inside(note, &starts))
+                        .map(edit::Block::id)
+                        .collect();
+                    let notes = NoteClip::copy(project, view, &ids).ok();
+                    let clip = if cut {
                         history.cut(project, view, from, to)
                     } else {
                         Clip::copy(project, view, from, to)
-                    }
+                    };
+                    Ok((clip?, notes))
                 });
-                if let Some(clip) = clip {
+                if let Some((clip, notes)) = clip {
                     self.composer.clip = Some(clip);
+                    self.composer.notes = notes;
                     // Windows only reports Ctrl+V when its clipboard holds text.
                     ctx.copy_text("FretForge tablature".into());
                     if cut {
@@ -749,7 +841,7 @@ impl FretForge {
             }
             Command::Paste => {
                 let Some(clip) = self.composer.clip.clone() else {
-                    self.say(ctx, "Copy or cut some notes first.");
+                    self.paste_notes(ctx, view);
                     return;
                 };
                 let after = self.edit(ctx, |history, project, view, _| {
@@ -772,7 +864,7 @@ impl FretForge {
     }
 
     /// The selected stretch, or else the note at the cursor.
-    fn pick(&self, view: View) -> Option<Pick> {
+    fn pick(&self, view: View) -> Option<Pick<'static>> {
         let composer = &self.session.composer;
         if composer.anchor.is_some() {
             let (from, to) = composer.range();
@@ -785,6 +877,28 @@ impl FretForge {
     }
 
     fn apply_technique(&mut self, ctx: &egui::Context, view: View, technique: Technique) {
+        if self.session.composer.roll.on {
+            let ids: Vec<Uuid> = self
+                .session
+                .document
+                .as_ref()
+                .map(|doc| self.session.composer.picked_notes(&doc.project, view))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(first, last)| {
+                    if technique.leaves() {
+                        last.id
+                    } else {
+                        first.id
+                    }
+                })
+                .collect();
+            let place = self.session.composer.place;
+            self.edit(ctx, |history, project, view, _| {
+                history.technique(project, view, place, Pick::Notes(&ids), technique)
+            });
+            return;
+        }
         let Some(pick) = self.pick(view) else {
             self.say(ctx, "Select a note first.");
             return;
@@ -798,7 +912,7 @@ impl FretForge {
     fn apply_grace(&mut self, ctx: &egui::Context, view: View, on_beat: bool) {
         let note = match self.pick(view) {
             Some(Pick::Note(note)) => note,
-            Some(Pick::Range(..)) => {
+            Some(Pick::Range(..) | Pick::Notes(_)) => {
                 self.say(ctx, "Select a single note to give it a grace note.");
                 return;
             }
@@ -813,7 +927,9 @@ impl FretForge {
         });
         // The cursor goes to a new grace note, so its fret can be typed right away.
         if let Some(place) = moved {
+            let picked = std::mem::take(&mut self.session.composer.roll.picked);
             self.move_cursor(place, false);
+            self.session.composer.roll.picked = picked;
         }
     }
 
@@ -933,6 +1049,7 @@ impl FretForge {
         };
         // Arrow keys and Space belong to a button reached with Tab.
         let on_button = ctx.memory(|memory| memory.focused().is_some());
+        let on_roll = self.session.composer.roll.on;
         let mut keys = Vec::new();
         ctx.input_mut(|input| {
             input.events.retain(|event| {
@@ -946,7 +1063,10 @@ impl FretForge {
                         modifiers,
                         repeat,
                         ..
-                    } => input_for(*key, *modifiers, *repeat, on_button),
+                    } => match roll_input_for(*key, *modifiers, on_button).filter(|_| on_roll) {
+                        Some(input) => Some(input),
+                        None => input_for(*key, *modifiers, *repeat, on_button),
+                    },
                     _ => None,
                 };
                 keys.extend(used);
@@ -959,6 +1079,9 @@ impl FretForge {
     }
 
     fn composer_input(&mut self, ctx: &egui::Context, view: View, strings: &[usize], input: Input) {
+        if self.session.composer.roll.on && self.roll_input(ctx, view, input) {
+            return;
+        }
         let composer = &mut self.session.composer;
         let (place, step) = (composer.place, composer.length.ticks());
         let row = strings
@@ -1029,7 +1152,7 @@ impl FretForge {
                 };
                 self.composer_command(ctx, Command::Length(length));
             }
-            Input::Held => {}
+            Input::Held | Input::Pitch(_) | Input::Step { .. } | Input::Write | Input::Tidy => {}
             Input::Play => {
                 let now = Instant::now();
                 if self.session.source == PlaybackSource::YouTube {
@@ -1113,6 +1236,46 @@ enum Input {
     Escape,
     /// A held key that acts only once.
     Held,
+    /// Moves notes on the piano roll by semitones.
+    Pitch(i16),
+    /// Moves notes on the piano roll by one grid step.
+    Step {
+        forward: bool,
+    },
+    /// Writes a note at the cursor of the piano roll.
+    Write,
+    /// Moves notes to the grid.
+    Tidy,
+}
+
+/// Keys that only the piano roll has.
+fn roll_input_for(key: Key, modifiers: Modifiers, on_button: bool) -> Option<Input> {
+    let plain = modifiers.is_none();
+    let ctrl = modifiers.ctrl && !modifiers.alt;
+    let alt = modifiers.alt && !modifiers.ctrl && !modifiers.shift;
+    Some(match key {
+        Key::Q if plain => Input::Tidy,
+        Key::Enter if plain && !on_button => Input::Write,
+        Key::ArrowUp | Key::ArrowDown if ctrl && !on_button => {
+            let step = if modifiers.shift { 12 } else { 1 };
+            Input::Pitch(if key == Key::ArrowUp { step } else { -step })
+        }
+        Key::ArrowLeft | Key::ArrowRight if alt && !on_button => Input::Step {
+            forward: key == Key::ArrowRight,
+        },
+        _ => return None,
+    })
+}
+
+/// The string whose open pitch is closest below a pitch.
+fn closest_row(tuning: &fretforge::music::Tuning, pitch: i16) -> u32 {
+    let open = tuning.open_strings();
+    (0..open.len())
+        .min_by_key(|string| {
+            let distance = pitch - open[*string].0;
+            (distance < 0, distance.abs())
+        })
+        .unwrap_or(0) as u32
 }
 
 fn input_for(key: Key, modifiers: Modifiers, repeat: bool, on_button: bool) -> Option<Input> {

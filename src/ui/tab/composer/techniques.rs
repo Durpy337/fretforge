@@ -8,7 +8,7 @@ use fretforge::{
     project::Project,
 };
 
-use super::{Command, Composer, FretForge, notes};
+use super::{Command, Composer, FretForge, notes, roll};
 use crate::ui::{
     design::{self, Chrome, Icon, Palette, Type, tooltips},
     tab::toolbar::{self, GAP, HIT},
@@ -104,22 +104,25 @@ fn button_width(ui: &Ui, label: &str, menu: bool) -> f32 {
     (text + 36.0 + if menu { 16.0 } else { 0.0 }).ceil()
 }
 
-/// Whether the whole row fits.
-pub(super) fn row_fits(ui: &Ui) -> bool {
-    let needed: f32 = ROW
-        .iter()
+fn row_width(ui: &Ui) -> f32 {
+    ROW.iter()
         .map(|(label, _, _, act)| match act {
             Act::Divider => DIVIDER + GAP,
             Act::Toggle(_) => button_width(ui, label, false) + GAP,
             Act::Open(_) => button_width(ui, label, true) + GAP,
         })
-        .sum();
-    needed <= ui.available_width()
+        .sum()
+}
+
+/// Whether the whole row fits, with at least the small switch.
+pub(super) fn row_fits(ui: &Ui) -> bool {
+    row_width(ui) + roll::SMALL_WIDTH <= ui.available_width()
 }
 
 /// The techniques that the selected notes have in common.
 pub(super) struct Marks<'a> {
-    notes: Vec<&'a Note>,
+    /// First and last part of each note. They differ for tied notes on the piano roll.
+    notes: Vec<(&'a Note, &'a Note)>,
     /// Whether the selected note has a grace note, and whether that is played on the beat.
     grace: Option<bool>,
 }
@@ -127,7 +130,9 @@ pub(super) struct Marks<'a> {
 impl<'a> Marks<'a> {
     pub fn of(composer: &Composer, project: &'a Project, view: View) -> Self {
         let track = view.track(project).ok();
-        let notes = if composer.anchor.is_some() {
+        let notes: Vec<_> = if composer.roll.on {
+            composer.picked_notes(project, view)
+        } else if composer.anchor.is_some() {
             let (from, to) = composer.range();
             track.map_or_else(Vec::new, |track| {
                 track
@@ -137,13 +142,15 @@ impl<'a> Marks<'a> {
                         (from..=to).contains(&edit::Place::new(event.measure, event.offset_ticks))
                     })
                     .flat_map(notes)
+                    .map(|note| (note, note))
                     .collect()
             })
         } else {
-            composer.selected(project, view).into_iter().collect()
+            let note = composer.selected(project, view);
+            note.map(|note| (note, note)).into_iter().collect()
         };
         let grace = match notes.as_slice() {
-            [note] if composer.anchor.is_none() => track
+            [(note, _)] if composer.roll.on || composer.anchor.is_none() => track
                 .and_then(|track| edit::grace(track, note.id))
                 .map(|(_, on_beat)| on_beat),
             _ => None,
@@ -152,14 +159,17 @@ impl<'a> Marks<'a> {
     }
 
     pub fn has(&self, technique: T) -> bool {
-        !self.notes.is_empty() && self.notes.iter().all(|note| edit::has(note, technique))
+        !self.notes.is_empty()
+            && self.notes.iter().all(|(first, last)| {
+                edit::has(if technique.leaves() { last } else { first }, technique)
+            })
     }
 
     fn bend(&self) -> Option<Bend> {
-        let first = edit::bend(self.notes.first()?)?;
+        let first = edit::bend(self.notes.first()?.0)?;
         self.notes
             .iter()
-            .all(|note| edit::bend(note) == Some(first))
+            .all(|(note, _)| edit::bend(note) == Some(first))
             .then_some(first)
     }
 
@@ -333,28 +343,50 @@ impl FretForge {
                 ui.set_min_height(HEIGHT);
                 ui.set_min_width(ui.available_width());
                 ui.spacing_mut().item_spacing.x = GAP;
-                if !editable {
-                    ui.disable();
-                }
-                for (label, glyph, help, act) in ROW {
-                    match act {
-                        Act::Divider => toolbar::divider(ui),
-                        Act::Toggle(technique) => {
-                            let lit = marks.has(technique);
-                            if button(ui, label, glyph, lit, false, help).clicked() {
-                                command = Some(Command::Technique(technique));
+                let space = ui.available_width();
+                let wide = row_width(ui) + roll::SWITCH_WIDTH <= space;
+                let switch = if wide {
+                    roll::SWITCH_WIDTH
+                } else {
+                    roll::SMALL_WIDTH
+                };
+                let left = ui.cursor().left();
+                ui.scope(|ui| {
+                    if !editable {
+                        ui.disable();
+                    }
+                    for (label, glyph, help, act) in ROW {
+                        match act {
+                            Act::Divider => toolbar::divider(ui),
+                            Act::Toggle(technique) => {
+                                let lit = marks.has(technique);
+                                if button(ui, label, glyph, lit, false, help).clicked() {
+                                    command = Some(Command::Technique(technique));
+                                }
+                            }
+                            Act::Open(menu) => {
+                                let lit = marks.any(menu);
+                                let opener = button(ui, label, glyph, lit, true, help);
+                                let title = if menu == Menu::More { help } else { label };
+                                let picked = toolbar::popup(&opener, bounds, 260.0, title, |ui| {
+                                    menu_rows(ui, &marks, menu)
+                                });
+                                command = command.or(picked.flatten());
                             }
                         }
-                        Act::Open(menu) => {
-                            let lit = marks.any(menu);
-                            let opener = button(ui, label, glyph, lit, true, help);
-                            let title = if menu == Menu::More { help } else { label };
-                            let picked = toolbar::popup(&opener, bounds, 260.0, title, |ui| {
-                                menu_rows(ui, &marks, menu)
-                            });
-                            command = command.or(picked.flatten());
-                        }
                     }
+                });
+                let used = ui.cursor().left() - left;
+                ui.add_space((space - used - switch).max(0.0));
+                let on = self.session.composer.roll.on;
+                if editable
+                    && if wide {
+                        roll::switch(ui, on)
+                    } else {
+                        roll::small_switch(ui, on)
+                    }
+                {
+                    command = Some(Command::Roll);
                 }
             },
         );

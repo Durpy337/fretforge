@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A and 010-B are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-C to 010-E have not started, and each needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D and 010-E have not started, and each needs its own approval.
 
 ## Stages
 
@@ -56,12 +56,31 @@ Built with layout A, approved on 2026-12-27: a techniques row below the toolbar,
 - **Left out:** trill, pick strokes, slap, pop, sweeps, scrapes, rasgueado and volume tremolo. They can be imported and shown.
 - **In no stage yet:** editing repeats, alternate endings and section names.
 
+## 010-C behavior
+
+Built with layout A, approved on 2026-12-27 with overlapping notes and without piano and drum parts. Drawing: `target/ui-menus/proposals/composer-piano-roll.html`.
+
+- **Switch:** Tab and Piano roll, at the right end of the techniques row. When there is too little width it becomes one icon button. The options menu always has the switch too, and very narrow windows only show it there while the tab is open.
+- **One song, two views:** tab and roll share the notes, cursor, selection, techniques, copy and paste, and undo history. A selection on the roll that skips notes in between does not become a stretch in the tab, so nothing extra is selected.
+- **Mouse:** click an empty spot to write a note with the toolbar's length. Drag a note to move it, drag its right edge to change its length, drag from an empty spot to select. Shift+click adds or removes a note. Clicking a piano key plays it. Escape cancels a drag.
+- **Keys:** `Ctrl+Up/Down` moves the selection by a semitone, `Ctrl+Shift+Up/Down` by an octave, `Alt+Left/Right` by one grid step. `Enter` writes a note at the cursor. `Q` moves the selection to the grid. Fret digits stay in the tab view.
+- **Grid:** 1/4 to 1/32 and triplets. Off is offered only for imported MIDI parts.
+- **Loudness:** bars below the notes, from 1 to 127. Short pages leave them out.
+- **Frets:** each note shows its fret. A moved note keeps its string when it can, otherwise the fingering solver picks a free position. Pitches the instrument cannot play are shaded and refused with a message.
+- **Imported MIDI:** notes can be moved, resized and added with their recorded timing. Recorded pitch-wheel and pedal data stays where it is.
+- **Written parts:** measures stay full. A note that crosses a barline, or has a length that no single note has, becomes tied notes, which the roll treats as one. Notes of one start and length share a chord.
+- **Overlapping notes:** a note that sounds together with notes of another start or length goes to a second voice, and nothing is replaced. A voice that is no longer needed goes away.
+- **Copy and paste:** pasting on the roll adds notes beside what is there. Pasting in the tab still replaces the stretch it covers, unless the notes were copied on the roll.
+- **Not included:** piano and drum parts, turning an imported MIDI part into a written one, showing other parts behind the notes, drawing bend curves, and recording from a MIDI keyboard. Loudness has no keys yet.
+
+Research: [FL Studio](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll.htm), [REAPER](https://www.cockos.com/wiki/index.php/Note_Creation_and_Editing) and [Ableton Live](https://www.ableton.com/en/live-manual/12/editing-midi-notes-and-velocities/) all use a snapping grid and a loudness lane below the notes. This comes from search results, not from testing the programs.
+
 ## How it fits the code
 
-- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
+- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.
 - The file format did not change, and there are no new dependencies.
-- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
+- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
 - The page uses the Practice score view through `Viewport::edit`. Practice never sets it, so it stays read-only.
 - `Audition::retime_later` follows an edit at once and prepares its sound 0.45 s after the last edit, or when playback starts.
 - `Places` in `practice_controls.rs` holds the loop, bookmarks and recording loop that move with the measures.
@@ -72,4 +91,4 @@ Built with layout A, approved on 2026-12-27: a techniques row below the toolbar,
 - **Fingering fixes:** they change the view being edited, either the original track or the chosen arrangement, and leave the other alone.
 - **Ties, slides and hammer-ons:** deleting a note removes links that point to it.
 - **Video sync, loops and bookmarks:** adding or removing measures moves everything after them. Sync points store the measure structure they were made with, so they need to be moved with the music, with a warning if a synced measure is deleted.
-- **Imported MIDI:** its notes do not sit on a grid. 010-A allows fingering fixes, new pitches and deleting there. Rhythm editing for those tracks waits for the piano roll.
+- **Imported MIDI:** its notes do not sit on a grid. 010-A allows fingering fixes, new pitches and deleting there. Their rhythm is edited on the piano roll only.

@@ -8,6 +8,7 @@ mod history;
 mod measures;
 mod notes;
 mod rhythm;
+mod roll;
 mod technique;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ pub use history::{Applied, History, Local};
 pub use measures::{Loss, Shift, sync_points};
 pub use notes::{Choice, choices, free_choices, suggest};
 pub use rhythm::{Length, in_tuplet, next_place, previous_place};
+pub use roll::{Block, NoteClip, blocks, place_at, snap};
 pub use technique::{Bend, BendShape, Pick, Technique, bend, has};
 
 use std::fmt;
@@ -57,8 +59,8 @@ impl From<ValidationError> for EditError {
 type Result<T, E = EditError> = std::result::Result<T, E>;
 
 const BUSY: &str = "Another note is still playing on that string.";
-const RECORDED: &str =
-    "This part keeps its recorded MIDI timing, so its rhythm can't be changed here.";
+const RECORDED: &str = "This part keeps its recorded MIDI timing, so its rhythm can't be changed in the tab. \
+     Use the piano roll instead.";
 
 fn fail<T>(text: &str) -> Result<T> {
     Err(EditError(text.into()))
@@ -135,6 +137,17 @@ impl View {
             .ok_or_else(|| EditError("This part no longer exists.".into()))
     }
 
+    fn clear_fingering(self, project: &mut Project, note: Uuid) -> Result<()> {
+        if let Some(id) = self.arrangement(project).map(|item| item.id) {
+            if let Some(item) = project.arrangements.iter_mut().find(|item| item.id == id) {
+                item.fingerings.remove(&note);
+            }
+        } else if let Some(note) = note_mut(self.track_mut(project)?, note) {
+            note.fingering = None;
+        }
+        Ok(())
+    }
+
     /// Stores a position in this view. The other views keep theirs.
     fn set_fingering(self, project: &mut Project, note: Uuid, position: Fingering) -> Result<()> {
         if let Some(id) = self.arrangement(project).map(|item| item.id) {
@@ -181,7 +194,8 @@ fn bar_ticks(song: &Song, measure: u32) -> Result<u32> {
         .ok_or_else(|| EditError("That measure is outside the song.".into()))
 }
 
-fn starts(song: &Song) -> Vec<Tick> {
+/// Where each measure starts, and where the song ends.
+pub fn starts(song: &Song) -> Vec<Tick> {
     let mut start = 0;
     let mut starts = vec![0];
     for measure in &song.measures {

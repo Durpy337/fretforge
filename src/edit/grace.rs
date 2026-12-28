@@ -70,6 +70,11 @@ pub fn written_ticks(track: &Track, event: &Event) -> u32 {
     total
 }
 
+/// Whether an event is a grace note with borrowed time, and whether it is played on the beat.
+pub(super) fn borrows(event: &Event) -> Option<bool> {
+    borrowed(event).map(|timing| timing.on_beat)
+}
+
 pub(super) fn is_grace(event: &Event) -> bool {
     borrowed(event).is_some()
 }

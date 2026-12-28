@@ -254,6 +254,11 @@ impl Technique {
         })
     }
 
+    /// Whether it leads out of the end of a note. On tied notes that is the last part.
+    pub fn leaves(self) -> bool {
+        matches!(self, Self::Legato | Self::Slide { .. } | Self::SlideOut(_))
+    }
+
     /// The bar and the picking hand act on every string of a chord.
     fn whole_beat(self) -> bool {
         matches!(self, Self::TremoloPicking | Self::Dip | Self::DiveBomb)
@@ -266,16 +271,22 @@ pub fn has(note: &Note, technique: Technique) -> bool {
 
 /// The notes a technique is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pick {
+pub enum Pick<'a> {
     Note(Uuid),
+    Notes(&'a [Uuid]),
     /// Every note that starts between two places, both included.
     Range(Place, Place),
 }
 
-impl Pick {
+impl Pick<'_> {
     fn notes(self, track: &Track) -> Result<BTreeSet<Uuid>> {
         let ids = match self {
             Self::Note(id) => find_note(track, id).map(|_| id).into_iter().collect(),
+            Self::Notes(ids) => ids
+                .iter()
+                .copied()
+                .filter(|id| find_note(track, *id).is_some())
+                .collect(),
             Self::Range(from, to) => notes::notes_between(track, from, to),
         };
         if ids.is_empty() {
@@ -325,7 +336,11 @@ fn link(
     let track = view.track_mut(project)?;
     let pitch = |id| find_note(track, id).map(|(_, note)| note.pitch);
     let marked = |id: &Uuid| find_note(track, *id).is_some_and(|(_, note)| has(note, technique));
-    let range = matches!(pick, Pick::Range(..));
+    let range = match pick {
+        Pick::Note(_) => false,
+        Pick::Notes(ids) => ids.len() > 1,
+        Pick::Range(..) => true,
+    };
     // Within a selection, only notes inside it are joined.
     let joined: Vec<_> = ids
         .iter()

@@ -208,3 +208,11 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Tempo and time signature marks get an outline and a tip on hover, in Composer only. Clicking opens a small box beside the mark. While it is open, keys do not edit the score.
 - A change that would remove notes says how many and needs **Change anyway**.
 - The cursor sits on a grace note with a smaller box.
+
+## 010-C Piano roll
+
+- The roll replaces the score at full height, with keys on the left, measures above and loudness bars below. The Grid button fills the corner above the keys.
+- Notes use the primary color with their fret inside. Selected notes use the accent color with a strong outline. While a note is dragged to another pitch it shows the pitch name, in the error color where the instrument cannot play it.
+- Rows of black keys are darker, and pitches the instrument cannot play are gray.
+- The switch is a two-part control at the right end of the techniques row, or an icon button when there is less room. The tablature layout button is hidden while the roll is shown, because the roll always runs in one line.
+- The zoom setting is shared with the tablature. Ctrl+wheel zooms around the pointer.

@@ -409,38 +409,42 @@ impl FretForge {
     }
 
     pub(super) fn practice_view_controls(&mut self, ui: &mut Ui, bounds: Rect) {
+        let tablature_hidden = self.roll_shown();
         let display = &mut self.preferences.tablature;
-        let previous = display.mode;
-        let caption = if display.mode == Mode::Wrapped {
-            "Wrapped tablature"
-        } else {
-            "Horizontal tablature"
-        };
-        let layout = toolbar_button(
-            ui,
-            "Tablature layout",
-            "",
-            Some(Icon::Panel),
-            LAYOUT_WIDTH,
-            true,
-            None,
-        );
-        tooltips::show(&layout, format!("Tablature layout · {caption}"));
-        popup(&layout, bounds, 220.0, "Tablature layout", |ui| {
-            for (mode, label) in [
-                (Mode::Wrapped, "Wrapped tablature"),
-                (Mode::Horizontal, "Horizontal tablature"),
-            ] {
-                if crate::ui::design::option(ui, &mut display.mode, mode, label).clicked() {
-                    ui.close();
+        // The piano roll always runs in one line.
+        if !tablature_hidden {
+            let previous = display.mode;
+            let caption = if display.mode == Mode::Wrapped {
+                "Wrapped tablature"
+            } else {
+                "Horizontal tablature"
+            };
+            let layout = toolbar_button(
+                ui,
+                "Tablature layout",
+                "",
+                Some(Icon::Panel),
+                LAYOUT_WIDTH,
+                true,
+                None,
+            );
+            tooltips::show(&layout, format!("Tablature layout · {caption}"));
+            popup(&layout, bounds, 220.0, "Tablature layout", |ui| {
+                for (mode, label) in [
+                    (Mode::Wrapped, "Wrapped tablature"),
+                    (Mode::Horizontal, "Horizontal tablature"),
+                ] {
+                    if crate::ui::design::option(ui, &mut display.mode, mode, label).clicked() {
+                        ui.close();
+                    }
                 }
+            });
+            if display.mode != previous {
+                self.session
+                    .practice
+                    .viewport
+                    .follow_view_change(display.auto_follow);
             }
-        });
-        if display.mode != previous {
-            self.session
-                .practice
-                .viewport
-                .follow_view_change(display.auto_follow);
         }
         let percentage = format!("{:.0}%", display.zoom * 100.0);
         let button = toolbar_button(ui, "Notation zoom", &percentage, None, 66.0, true, None);

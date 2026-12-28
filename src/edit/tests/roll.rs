@@ -1,0 +1,497 @@
+//! Piano roll edits: free starts, lengths and pitches.
+use super::*;
+use crate::music::ChannelPerformance;
+
+/// Start, end and pitch of every note.
+type Sounds = Vec<(Tick, Tick, i16)>;
+
+impl Desk {
+    fn blocks(&self) -> Vec<Block> {
+        blocks(&self.project, self.view)
+    }
+
+    fn sounds(&self) -> Sounds {
+        let mut sounds: Vec<_> = self
+            .blocks()
+            .iter()
+            .map(|block| (block.written.0, block.written.1, block.pitch.0))
+            .collect();
+        sounds.sort_unstable();
+        sounds
+    }
+
+    fn draw(&mut self, at: Tick, ticks: u32, pitch: i16) -> Result<Uuid> {
+        self.history
+            .draw(&mut self.project, self.view, at, ticks, Pitch(pitch), None)
+    }
+
+    fn shift(&mut self, ids: &[Uuid], ticks: i64, semitones: i16) -> Result<()> {
+        self.history
+            .shift_notes(&mut self.project, self.view, ids, ticks, semitones)
+    }
+
+    fn size(&mut self, id: Uuid, ticks: u32) -> Result<()> {
+        self.history
+            .size_notes(&mut self.project, self.view, &[id], ticks)
+    }
+
+    fn check(&self) {
+        self.project.validate().unwrap();
+        if self.track().performance.is_some() {
+            return;
+        }
+        let mut voices: BTreeMap<(u32, u16), u32> = BTreeMap::new();
+        for event in &self.track().events {
+            *voices.entry((event.measure, event.voice)).or_default() += event.duration_ticks;
+        }
+        for ((measure, voice), total) in voices {
+            let full = self.project.song.measures[measure as usize].duration_ticks();
+            assert_eq!(Some(total), full, "measure {measure}, voice {voice}");
+        }
+    }
+}
+
+#[test]
+fn a_moved_note_keeps_its_string_or_gets_a_free_one() {
+    let mut desk = Desk::new(2);
+    let id = desk.draw(480, 480, 45).unwrap();
+    desk.check();
+    let string = desk.note(id).fingering.unwrap().string;
+    desk.shift(&[id], 0, 3).unwrap();
+    assert_eq!(desk.note(id).fingering.unwrap().string, string);
+    desk.shift(&[id], 0, 30).unwrap();
+    assert_eq!(desk.note(id).pitch, Pitch(78));
+    assert!(desk.note(id).fingering.is_some());
+    let before = desk.project.clone();
+    let error = desk.shift(&[id], 0, 30).unwrap_err().to_string();
+    assert!(error.contains("can't be played"), "{error}");
+    assert_eq!(desk.project, before);
+    assert!(desk.shift(&[id], -960, 0).is_err(), "before the song");
+    assert!(desk.shift(&[id], 9600, 0).is_err(), "after the song");
+    desk.check();
+}
+
+#[test]
+fn a_note_over_a_barline_is_tied_and_stays_one_note() {
+    let mut desk = Desk::new(3);
+    let id = desk.draw(0, 960, 52).unwrap();
+    desk.shift(&[id], 1440, 0).unwrap();
+    assert_eq!(desk.sounds(), [(1440, 2400, 52)]);
+    assert_eq!(desk.blocks()[0].ids.len(), 2);
+    assert_eq!(desk.blocks()[0].id(), id, "the first part keeps its name");
+    desk.check();
+    desk.shift(&[id], 480, 2).unwrap();
+    assert_eq!(desk.blocks()[0].ids, [id]);
+    assert_eq!(desk.sounds(), [(1920, 2880, 54)]);
+    desk.check();
+    for _ in 0..3 {
+        desk.undo();
+    }
+    assert!(desk.track().events.is_empty());
+}
+
+#[test]
+fn notes_ring_under_others_in_a_second_voice() {
+    let mut desk = Desk::new(1);
+    let bass = desk.draw(0, 1920, 40).unwrap();
+    for step in 0..4 {
+        desk.draw(step * 480, 480, 64 + step as i16).unwrap();
+    }
+    desk.check();
+    assert_eq!(desk.sounds().len(), 5);
+    assert_eq!(
+        find_note(desk.track(), bass).unwrap().0.duration_ticks,
+        1920
+    );
+    let voices = |desk: &Desk| {
+        let mut voices: Vec<_> = desk.track().events.iter().map(|e| e.voice).collect();
+        voices.sort_unstable();
+        voices.dedup();
+        voices.len()
+    };
+    assert_eq!(voices(&desk), 2);
+    // Without the long note one voice is enough.
+    desk.history
+        .delete_notes(&mut desk.project, desk.view, &[bass])
+        .unwrap();
+    desk.check();
+    assert_eq!(voices(&desk), 1);
+    assert_eq!(desk.sounds().len(), 4);
+}
+
+#[test]
+fn notes_of_one_length_share_a_chord() {
+    let mut desk = Desk::new(1);
+    desk.draw(0, 480, 40).unwrap();
+    let id = desk.draw(0, 480, 52).unwrap();
+    assert_eq!(desk.bar(0)[0], (0, 480, 2));
+    desk.size(id, 960).unwrap();
+    assert_eq!(desk.sounds(), [(0, 480, 40), (0, 960, 52)]);
+    desk.check();
+    desk.size(id, 480).unwrap();
+    assert_eq!(desk.bar(0)[0], (0, 480, 2));
+    desk.check();
+}
+
+#[test]
+fn triplet_steps_become_written_triplets() {
+    let mut desk = Desk::new(1);
+    let id = desk.draw(160, 160, 52).unwrap();
+    assert_eq!(desk.track().tuplets.len(), 1);
+    desk.check();
+    desk.shift(&[id], 160, 0).unwrap();
+    assert_eq!(desk.sounds(), [(320, 480, 52)]);
+    desk.shift(&[id], 160, 0).unwrap();
+    desk.size(id, 480).unwrap();
+    assert!(desk.track().tuplets.is_empty(), "nothing needs it now");
+    desk.check();
+    assert!(desk.draw(7, 30, 60).is_err(), "no written position");
+}
+
+#[test]
+fn links_follow_neighbors_and_end_when_they_part() {
+    let mut desk = Desk::new(1);
+    let first = desk.write(0, 0, 2, 5, QUARTER);
+    let second = desk.write(0, 480, 2, 7, QUARTER);
+    desk.apply(Pick::Note(first), Technique::Legato).unwrap();
+    desk.shift(&[first, second], 480, 0).unwrap();
+    assert!(has(desk.note(first), Technique::Legato));
+    desk.shift(&[second], 480, 0).unwrap();
+    assert!(!has(desk.note(first), Technique::Legato));
+    desk.check();
+}
+
+#[test]
+fn a_grace_note_travels_with_its_main_note() {
+    let mut desk = Desk::new(1);
+    desk.write(0, 0, 2, 5, QUARTER);
+    let main = desk.write(0, 480, 2, 7, QUARTER);
+    desk.grace(main, false).unwrap();
+    let grace = desk.blocks().iter().find(|block| block.grace).unwrap().id();
+    desk.shift(&[main], 480, 0).unwrap();
+    let blocks = desk.blocks();
+    let grace = blocks.iter().find(|block| block.id() == grace).unwrap();
+    assert_eq!(grace.end, 960);
+    assert_eq!(blocks[0].written, (0, 480), "borrowed time came back");
+    assert!(desk.shift(&[grace.id()], 480, 0).is_err());
+    desk.check();
+}
+
+#[test]
+fn loudness_reaches_every_tied_part() {
+    let mut desk = Desk::new(2);
+    let id = desk.draw(1440, 960, 52).unwrap();
+    desk.history
+        .loudness(&mut desk.project, desk.view, &[(id, 0)])
+        .unwrap();
+    assert!(
+        desk.blocks()[0]
+            .ids
+            .iter()
+            .all(|id| desk.note(*id).velocity == 1)
+    );
+    desk.check();
+}
+
+#[test]
+fn copied_notes_are_added_beside_what_is_there() {
+    let mut desk = Desk::new(2);
+    let a = desk.draw(0, 240, 45).unwrap();
+    let b = desk.draw(240, 1920, 52).unwrap();
+    let clip = NoteClip::copy(&desk.project, desk.view, &[a, b]).unwrap();
+    let new = desk
+        .history
+        .paste_notes(&mut desk.project, desk.view, 480, &clip)
+        .unwrap();
+    assert_eq!(new.len(), 2);
+    assert_eq!(
+        desk.sounds(),
+        [
+            (0, 240, 45),
+            (240, 2160, 52),
+            (480, 720, 45),
+            (720, 2640, 52)
+        ]
+    );
+    desk.check();
+    let place = desk
+        .history
+        .paste_notes(&mut desk.project, desk.view, 2400, &clip);
+    assert!(place.is_err());
+}
+
+fn record(desk: &mut Desk) {
+    desk.project.song.tracks[0].performance = Some(ChannelPerformance {
+        source_channel: 0,
+        source_tracks: vec![0],
+        source_bank: 0,
+        events: Vec::new(),
+    });
+}
+
+#[test]
+fn recorded_notes_move_freely_and_go_to_the_grid() {
+    let mut desk = Desk::new(2);
+    record(&mut desk);
+    let id = desk.draw(13, 471, 52).unwrap();
+    desk.shift(&[id], 1700, 0).unwrap();
+    assert_eq!(desk.sounds(), [(1713, 2184, 52)]);
+    desk.check();
+    let other = desk.draw(497, 460, 45).unwrap();
+    desk.history
+        .tidy_notes(&mut desk.project, desk.view, &[id, other], 120)
+        .unwrap();
+    assert_eq!(desk.sounds(), [(480, 960, 45), (1680, 2160, 52)]);
+    desk.check();
+    assert!(
+        desk.track()
+            .events
+            .iter()
+            .all(|event| event.kind != EventKind::Rest)
+    );
+}
+
+#[test]
+fn close_recorded_notes_on_one_string_do_not_overlap_on_the_grid() {
+    let mut desk = Desk::new(1);
+    record(&mut desk);
+    let a = desk.draw(0, 235, 40).unwrap();
+    let b = desk.draw(235, 200, 41).unwrap();
+    desk.history
+        .tidy_notes(&mut desk.project, desk.view, &[a, b], 240)
+        .unwrap();
+    assert_eq!(desk.sounds(), [(0, 240, 40), (240, 480, 41)]);
+    desk.check();
+}
+
+/// Random piano roll edits mixed with tab edits. Each one does exactly what was asked and
+/// leaves every other note as it sounded.
+#[test]
+fn random_roll_edits_change_only_what_was_asked() {
+    for round in 0..24_u64 {
+        let mut state = 0xD1B5_4A32_D192_ED03_u64 ^ (round + 1).wrapping_mul(0x9E37_79B9);
+        let mut roll = |limit: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(limit)) as u32
+        };
+        let recorded = round % 3 == 0;
+        let mut desk = Desk::new(4);
+        if recorded {
+            record(&mut desk);
+        }
+        let arranged = desk.arrange();
+        let original = desk.view;
+        let start = desk.project.clone();
+        let end = 4 * 1920;
+        let (mut done, mut moved) = (0, 0);
+        for turn in 0..160 {
+            desk.view = if roll(4) == 0 { arranged } else { original };
+            let view = desk.view;
+            let grid = [480, 240, 120, 60, 160, 80][roll(6) as usize];
+            let free = recorded && roll(2) == 0;
+            let grid = if free { 1 } else { grid };
+            let blocks = desk.blocks();
+            let mut ids = Vec::new();
+            for _ in 0..1 + roll(3) {
+                if let Some(block) = blocks.get(roll(blocks.len().max(1) as u32) as usize) {
+                    ids.push(block.id());
+                }
+            }
+            let is_chosen = |block: &Block| ids.contains(&block.id());
+            let before = desk.project.clone();
+            let label = desk.history.undo_label();
+            let mut expected: Option<Sounds> = None;
+            let expect = |change: &dyn Fn(&Block) -> (Tick, Tick, i16)| {
+                let mut all: Sounds = blocks
+                    .iter()
+                    .map(|block| {
+                        if is_chosen(block) {
+                            change(block)
+                        } else {
+                            (block.written.0, block.written.1, block.pitch.0)
+                        }
+                    })
+                    .collect();
+                all.sort_unstable();
+                all
+            };
+            let graces = blocks.iter().any(|block| block.grace);
+            let result = match roll(12) {
+                0..=3 => {
+                    let at = u64::from(roll(end / grid) * grid);
+                    let ticks = grid * (1 + roll(6));
+                    let pitch = 40 + roll(40) as i16;
+                    let mut all = expect(&|b| (b.written.0, b.written.1, b.pitch.0));
+                    all.push((at, at + u64::from(ticks), pitch));
+                    all.sort_unstable();
+                    expected = Some(all);
+                    desk.draw(at, ticks, pitch).map(|_| ())
+                }
+                4..=6 if !ids.is_empty() => {
+                    let ticks = (i64::from(roll(9)) - 4) * i64::from(grid);
+                    let up = roll(9) as i16 - 4;
+                    expected = Some(expect(&|b| {
+                        let at = |tick: Tick| tick.saturating_add_signed(ticks);
+                        (at(b.written.0), at(b.written.1), b.pitch.0 + up)
+                    }));
+                    desk.shift(&ids, ticks, up)
+                }
+                7 if !ids.is_empty() => {
+                    let ticks = grid * (1 + roll(5));
+                    expected = Some(expect(&|b| {
+                        (b.written.0, b.written.0 + u64::from(ticks), b.pitch.0)
+                    }));
+                    desk.history
+                        .size_notes(&mut desk.project, view, &ids, ticks)
+                }
+                8 if !ids.is_empty() => desk.history.tidy_notes(
+                    &mut desk.project,
+                    view,
+                    &ids,
+                    [120, 240, 80][roll(3) as usize],
+                ),
+                9 if !ids.is_empty() => {
+                    let mut all = expect(&|b| (b.written.0, b.written.1, -1));
+                    all.retain(|sound| sound.2 != -1);
+                    expected = Some(all);
+                    desk.history.delete_notes(&mut desk.project, view, &ids)
+                }
+                10 if !ids.is_empty() => {
+                    let at = u64::from(roll(end / grid) * grid);
+                    NoteClip::copy(&desk.project, view, &ids).and_then(|clip| {
+                        desk.history
+                            .paste_notes(&mut desk.project, view, at, &clip)
+                            .map(|_| ())
+                    })
+                }
+                _ if ids.is_empty() => Ok(()),
+                _ => match roll(5) {
+                    0 if !recorded => {
+                        let block = blocks.iter().find(|block| is_chosen(block)).unwrap();
+                        desk.grace(*block.ids.last().unwrap(), roll(2) == 0)
+                            .map(|_| ())
+                    }
+                    1 if !recorded => desk
+                        .try_write(roll(4), roll(8) * 240, roll(6), roll(12) as u16, EIGHTH)
+                        .map(|_| ()),
+                    2 => {
+                        desk.history
+                            .loudness(&mut desk.project, view, &[(ids[0], roll(140) as u8)])
+                    }
+                    _ => {
+                        let technique = TECHNIQUES[roll(TECHNIQUES.len() as u32) as usize];
+                        desk.apply(Pick::Note(ids[0]), technique)
+                    }
+                },
+            };
+            desk.check();
+            match result {
+                Err(error) => {
+                    assert_eq!(desk.project, before, "{error}");
+                    assert_eq!(desk.history.undo_label(), label);
+                }
+                Ok(()) if desk.project != before => {
+                    done += 1;
+                    // Grace notes move with their main note, so they are checked elsewhere.
+                    if let Some(expected) = expected.filter(|_| !graces) {
+                        moved += 1;
+                        assert_eq!(desk.sounds(), expected, "round {round}, turn {turn}");
+                        let lost = desk
+                            .blocks()
+                            .iter()
+                            .filter(|block| block.position.is_none())
+                            .count();
+                        let had = blocks.iter().filter(|b| b.position.is_none()).count();
+                        assert!(
+                            lost <= had,
+                            "round {round}, turn {turn}: a note lost its string"
+                        );
+                    }
+                }
+                Ok(()) => {}
+            }
+        }
+        assert!(
+            done > 40 && moved > 5,
+            "round {round}: {done} edits, {moved} checked"
+        );
+        let end = desk.project.clone();
+        for _ in 0..done {
+            desk.undo();
+        }
+        assert_eq!(desk.project, start);
+        for _ in 0..done {
+            desk.redo();
+        }
+        assert_eq!(desk.project, end);
+    }
+}
+
+#[test]
+#[ignore = "prints timings"]
+fn large_part_timings() {
+    for recorded in [true, false] {
+        let mut desk = Desk::new(400);
+        if recorded {
+            record(&mut desk);
+        }
+        let mut length = 0;
+        let ids: Vec<Uuid> = (0..6400_u64)
+            .map(|index| {
+                let id = Uuid::new_v4();
+                let at = index * 120;
+                length = length.max(at);
+                desk.project.song.tracks[0].events.push(Event {
+                    measure: (at / 1920) as u32,
+                    voice: 0,
+                    offset_ticks: (at % 1920) as u32 + if recorded { 7 } else { 0 },
+                    duration_ticks: if recorded { 100 } else { 120 },
+                    kind: EventKind::Chord(vec![Note {
+                        id,
+                        pitch: Pitch(45 + (index % 12) as i16),
+                        fingering: Some(Fingering {
+                            string: 1,
+                            fret: (index % 12) as u16,
+                        }),
+                        velocity: 95,
+                        tie_to: None,
+                        articulations: Vec::new(),
+                    }]),
+                });
+                id
+            })
+            .collect();
+        desk.project.validate().unwrap();
+        let time = |name: &str, desk: &mut Desk, act: &mut dyn FnMut(&mut Desk)| {
+            let now = std::time::Instant::now();
+            act(desk);
+            println!("{recorded} {name}: {:?}", now.elapsed());
+        };
+        time("one", &mut desk, &mut |desk| {
+            desk.shift(&ids[50..51], 0, 1).unwrap()
+        });
+        time("one later", &mut desk, &mut |desk| {
+            desk.shift(&ids[6399..], if recorded { 5 } else { -120 }, 12)
+                .unwrap();
+        });
+        time("all pitch", &mut desk, &mut |desk| {
+            desk.shift(&ids, 0, 1).unwrap()
+        });
+        time("all size", &mut desk, &mut |desk| {
+            desk.history
+                .size_notes(&mut desk.project, desk.view, &ids[..6399], 60)
+                .unwrap();
+        });
+        time("all tidy", &mut desk, &mut |desk| {
+            desk.history
+                .tidy_notes(&mut desk.project, desk.view, &ids, 120)
+                .unwrap();
+        });
+        time("blocks", &mut desk, &mut |desk| {
+            assert_eq!(desk.blocks().len(), 6400)
+        });
+        desk.check();
+    }
+}

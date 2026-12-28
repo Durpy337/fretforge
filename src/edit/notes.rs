@@ -16,7 +16,7 @@ use crate::{
     transport::Timeline,
 };
 
-const VELOCITY: u8 = 95;
+pub(super) const VELOCITY: u8 = 95;
 
 /// One way to play a pitch at a place in the score.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +128,7 @@ pub fn free_choices(project: &Project, view: View, note: Uuid) -> Result<Vec<Cho
     )
 }
 
-fn used_strings(
+pub(super) fn used_strings(
     project: &Project,
     view: View,
     track: &Track,

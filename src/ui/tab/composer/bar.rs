@@ -7,7 +7,7 @@ use fretforge::{
     music::{Pitch, Tuning},
 };
 
-use super::{Command, FretForge, techniques};
+use super::{Command, FretForge, roll, techniques};
 use crate::ui::{
     design::{self, Chrome, Icon, Palette, Type, spacing, tooltips},
     tab::toolbar::{self, GAP, HIT},
@@ -27,9 +27,12 @@ impl FretForge {
         let current = view
             .track(project)
             .map_or(composer.length, |track| composer.current_length(track));
+        let on_roll = composer.roll.on;
         let (undo, redo) = (composer.history.undo_label(), composer.history.redo_label());
         let editable = view.tuning(project).is_ok();
-        let picks = composer.selected(project, view).is_some() || composer.anchor.is_some();
+        let picks = composer.selected(project, view).is_some()
+            || composer.anchor.is_some()
+            || !composer.roll.picked.is_empty();
         let height = toolbar::height(ui.ctx());
         let width = ui.available_width();
         let tuning = self
@@ -42,6 +45,13 @@ impl FretForge {
         };
         // Everything right of the track selector, from the widest version to the narrowest.
         let fixed = tuning + 5.0 * HIT + 40.0 + 66.0 + 2.0 * 7.0 + 10.0 * GAP + fold;
+        // The roll hides the tablature layout button, which makes room for the switch back.
+        // Very narrow windows have the way there in the options menu.
+        let small = HIT + GAP;
+        let fixed = if on_roll { fixed - 40.0 - GAP } else { fixed };
+        let show_switch =
+            folded && (on_roll || width >= fixed + small + 52.0 + 2.0 * GAP + HIT + 90.0);
+        let fixed = if show_switch { fixed + small } else { fixed };
         let marks = 4.0 * (HIT + GAP) + 11.0;
         let lengths = 6.0 * (HIT + GAP) + 11.0;
         let words = 92.0 + 112.0 + 2.0 * GAP;
@@ -174,6 +184,9 @@ impl FretForge {
                         let marks =
                             techniques::Marks::of(&self.session.composer, &document.project, view);
                         command = command.or(techniques::folded(ui, bounds, &marks));
+                        if show_switch && roll::small_switch(ui, on_roll) {
+                            command = Some(Command::Roll);
+                        }
                     }
                     let trash = ui
                         .add_enabled_ui(picks, |ui| {
@@ -184,7 +197,8 @@ impl FretForge {
                         command = Some(Command::Delete);
                     }
                 });
-                let right = 40.0 + 66.0 + HIT + 2.0 * GAP;
+                let layout = if on_roll { 0.0 } else { 40.0 + GAP };
+                let right = layout + 66.0 + HIT + GAP;
                 ui.add_space((ui.available_width() - right - GAP).max(0.0));
                 self.practice_view_controls(ui, bounds);
                 let options = ui
@@ -195,7 +209,7 @@ impl FretForge {
                 if let Some(Some(action)) =
                     toolbar::popup(&options, bounds, 290.0, "Composer options", |ui| {
                         let mut chosen = None;
-                        for (index, group) in options_menu(current).iter().enumerate() {
+                        for (index, group) in options_menu(current, on_roll).iter().enumerate() {
                             if index > 0 {
                                 ui.separator();
                             }
@@ -231,8 +245,14 @@ impl FretForge {
 type Row = (&'static str, &'static str, Command);
 
 /// Every command with its key, so nothing depends on the width of the window.
-fn options_menu(current: Length) -> [Vec<Row>; 5] {
+fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
+    let other = if on_roll {
+        "Show tablature"
+    } else {
+        "Show piano roll"
+    };
     [
+        vec![(other, "", Command::Roll)],
         vec![
             ("Add note", "N", Command::Pitch),
             ("Rest", "R", Command::Rest),

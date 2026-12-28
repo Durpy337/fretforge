@@ -3,14 +3,14 @@ use super::*;
 use crate::music::ChannelPerformance;
 
 /// Start, end and pitch of every note.
-type Sounds = Vec<(Tick, Tick, i16)>;
+pub(super) type Sounds = Vec<(Tick, Tick, i16)>;
 
 impl Desk {
-    fn blocks(&self) -> Vec<Block> {
+    pub(super) fn blocks(&self) -> Vec<Block> {
         blocks(&self.project, self.view)
     }
 
-    fn sounds(&self) -> Sounds {
+    pub(super) fn sounds(&self) -> Sounds {
         let mut sounds: Vec<_> = self
             .blocks()
             .iter()
@@ -20,7 +20,7 @@ impl Desk {
         sounds
     }
 
-    fn spare(&self) -> Sounds {
+    pub(super) fn spare(&self) -> Sounds {
         let mut spare: Vec<_> = self
             .blocks()
             .iter()
@@ -31,7 +31,7 @@ impl Desk {
         spare
     }
 
-    fn draw(&mut self, at: Tick, ticks: u32, pitch: i16) -> Result<Uuid> {
+    pub(super) fn draw(&mut self, at: Tick, ticks: u32, pitch: i16) -> Result<Uuid> {
         self.history
             .draw(&mut self.project, self.view, at, ticks, Pitch(pitch), None)
     }
@@ -46,7 +46,7 @@ impl Desk {
             .size_notes(&mut self.project, self.view, &[id], ticks)
     }
 
-    fn check(&self) {
+    pub(super) fn check(&self) {
         self.project.validate().unwrap();
         if self.track().performance.is_some() {
             return;
@@ -409,7 +409,7 @@ fn random_roll_edits_change_only_what_was_asked() {
                 all
             };
             let graces = blocks.iter().any(|block| block.grace);
-            let result = match roll(12) {
+            let result = match roll(15) {
                 0..=3 => {
                     let at = u64::from(roll((end + 1920) / grid) * grid);
                     let ticks = grid * (1 + roll(6));
@@ -458,6 +458,32 @@ fn random_roll_edits_change_only_what_was_asked() {
                             .map(|_| ())
                     })
                 }
+                11 if !ids.is_empty() => {
+                    let block = blocks.iter().find(|block| is_chosen(block)).unwrap();
+                    let (from, to) = block.written;
+                    let cut = from + u64::from(grid * (1 + roll(3)));
+                    let mut all = expect(&|b| (b.written.0, b.written.1, b.pitch.0));
+                    all.retain(|sound| *sound != (from, to, block.pitch.0));
+                    let same = blocks.iter().filter(|b| b.written == (from, to));
+                    if same.filter(|b| b.pitch == block.pitch).count() == 1 {
+                        all.extend([(from, cut, block.pitch.0), (cut, to, block.pitch.0)]);
+                        all.sort_unstable();
+                        expected = Some(all);
+                    }
+                    let id = block.id();
+                    desk.history
+                        .slice(&mut desk.project, view, id, cut)
+                        .map(|_| ())
+                }
+                12 if !ids.is_empty() => {
+                    let pitch = blocks.iter().find(|block| is_chosen(block)).unwrap().pitch;
+                    let same = blocks.iter().filter(|block| block.pitch == pitch);
+                    let same: Vec<_> = same.map(Block::id).collect();
+                    desk.history
+                        .glue(&mut desk.project, view, &same)
+                        .map(|_| ())
+                }
+                13 if !ids.is_empty() => desk.history.connect(&mut desk.project, view, &ids),
                 _ if ids.is_empty() => Ok(()),
                 _ => match roll(5) {
                     0 if !recorded => {
@@ -481,6 +507,8 @@ fn random_roll_edits_change_only_what_was_asked() {
             desk.check();
             match result {
                 Err(error) => {
+                    // Broken notation is a fault of the edit, never a reason to refuse it.
+                    assert!(!error.0.starts_with("Invalid"), "{error}");
                     assert_eq!(desk.project, before, "{error}");
                     assert_eq!(desk.history.undo_label(), label);
                 }
@@ -586,4 +614,58 @@ fn large_part_timings() {
         });
         desk.check();
     }
+}
+
+#[test]
+fn a_note_can_be_dragged_out_of_a_triplet_and_between_its_slots() {
+    for (ticks, to) in [(160, 160), (320, 320), (480, 480), (960, 960), (1920, 1920)] {
+        for others in [false, true] {
+            let mut desk = Desk::new(2);
+            let id = desk.draw(0, 160, 52).unwrap();
+            if others {
+                desk.draw(160, 160, 55).unwrap();
+                desk.draw(0, 160, 59).unwrap();
+            }
+            let before = desk.project.clone();
+            for pitch in [0, 5] {
+                desk.shift(&[id], ticks, pitch).unwrap();
+                assert!(desk.sounds().contains(&(to, to + 160, 52 + pitch)));
+                desk.check();
+                desk.undo();
+                assert_eq!(desk.project, before);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dragged_note_takes_a_free_string() {
+    let mut desk = Desk::new(1);
+    // Both notes start on the same string, one after the other.
+    let held = desk.write(0, 0, 2, 5, QUARTER);
+    let id = desk.write(0, 480, 2, 7, QUARTER);
+    desk.shift(&[id], -480, 0).unwrap();
+    let (a, b) = (
+        desk.note(held).fingering.unwrap(),
+        desk.note(id).fingering.unwrap(),
+    );
+    assert_eq!((a.string, a.fret), (2, 5), "the other note stays");
+    assert_ne!(a.string, b.string);
+    desk.check();
+}
+
+#[test]
+fn dragged_notes_trade_strings_among_themselves() {
+    let mut desk = Desk::new(1);
+    let bass = desk.write(0, 0, 0, 3, QUARTER);
+    let high = desk.write(0, 0, 1, 7, QUARTER);
+    let low = desk.write(0, 0, 2, 0, QUARTER);
+    // Two semitones down, the open note only fits on the string of the other one.
+    desk.shift(&[high, low], 0, -2).unwrap();
+    let at = |id| {
+        let position = desk.note(id).fingering.unwrap();
+        (position.string, position.fret)
+    };
+    assert_eq!([at(bass), at(high), at(low)], [(0, 3), (2, 0), (1, 3)]);
+    desk.check();
 }

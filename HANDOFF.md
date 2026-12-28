@@ -21,15 +21,12 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 - **Code:** `src/edit` holds every editing rule and the undo history, without GUI code. `src/ui/tab/composer.rs` and its folder draw the page.
 - **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (432 and 418 tests, 12 opt-ins skipped in each). Two tests make thousands of random edits, one of them on the piano roll with written and recorded parts, check that other notes stay as they were, and undo them all.
-- **Tried live on Windows 10 at 125%:** all of 010-A's main actions, the techniques row and its menus, grace notes, both boxes opened from the score, the warning before notes are removed, opening the Tempo editor, both themes and a 1000 x 560 window with the folded button.
-- **Piano roll, tried live:** both themes, 1400 x 860 and 1000 x 560, writing by click, the grid menu, the fretboard, the refusal message, the playhead, right-click delete and the gray area.
-- **Piano roll, not tried live:** middle-button panning, hearing dragged notes, Ctrl and Alt keys, the wide switch label and an imported MIDI guitar part. Automated tests cover the edits behind them.
-- **User feedback (2026-12-28):** dragging and loudness work. Requested since: dragged notes are heard at each new pitch, middle-button panning, right-click to delete a measure or a note, tips that are not squeezed, new notes keep the last resized length (option in the Grid menu), and a gray area past the end of the song whose notes do not count (`Track::spare`). All are built and pushed.
-- **Piano roll speed:** with 6,400 notes one edit takes about 6 ms, and changing all of them 0.2 to 0.5 s (optimized).
-- **Not tried live:** written notes and techniques by ear, dragging a selection, Ctrl and Alt shortcuts and typing in the tempo box (automated tests cover shortcuts and typing), and deleting a synced measure.
+- Live checks, user feedback and speed figures for 010-A to 010-C are in the archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-Next: **010-C2**, approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.
+**010-C2, step 1 (faster writing) is built and pushed.** Rules are in `src/edit/reshape.rs`, the page in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C5.exe`. Checks: formatting, check, strict Clippy, both release builds and tests passed (444 default, 430 offline, 12 opt-ins skipped in each). Tried live: both menus, slice, glue, duplicate past the end. The user tested all features and found one fault: dragging a note out of a triplet failed with "Invalid tuplet". Fixed in `relink_tuplets`, and notes dragged together now trade strings. Next concrete step: step 2.
+
+**010-C2** was approved 2026-12-28 in three steps, with a test app after each. Step 1: duplicate (`Ctrl+B`), sweep erase, slice, glue, paint, quick legato. Step 2: ghost notes and scale highlighting. Step 3: chord stamps. Strum and humanize were declined. After it, present a summary of 010-D (standard notation) before any work on it.
 
 **Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
 

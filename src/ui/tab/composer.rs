@@ -236,6 +236,11 @@ enum Command {
     Meter,
     /// Switches between tablature and piano roll.
     Roll,
+    /// Repeats the notes selected on the piano roll right after themselves.
+    Duplicate,
+    Glue,
+    /// Stretches notes to the next one.
+    Connect,
 }
 
 impl FretForge {
@@ -812,6 +817,8 @@ impl FretForge {
                 }
             }
             Command::Roll => self.toggle_roll(),
+            // Only the piano roll has these.
+            Command::Duplicate | Command::Glue | Command::Connect => {}
             Command::Meter => self.open_mark(ScoreMark::Meter(measure as usize), None),
             Command::Copy | Command::Cut => {
                 let cut = command == Command::Cut;
@@ -1310,6 +1317,7 @@ fn roll_input_for(key: Key, modifiers: Modifiers, on_button: bool) -> Option<Inp
     let alt = modifiers.alt && !modifiers.ctrl && !modifiers.shift;
     Some(match key {
         Key::Q if plain => Input::Tidy,
+        Key::B if ctrl && !modifiers.shift => Input::Do(Command::Duplicate),
         Key::Enter if plain && !on_button => Input::Write,
         Key::ArrowUp | Key::ArrowDown if ctrl && !on_button => {
             let step = if modifiers.shift { 12 } else { 1 };

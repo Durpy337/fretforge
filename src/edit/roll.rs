@@ -155,6 +155,8 @@ fn stored(project: &Project, view: View, note: &Note) -> Option<Fingering> {
 #[derive(Clone)]
 pub struct NoteClip {
     notes: Vec<(Tick, Tick, Note, Option<Fingering>)>,
+    /// Where the copied notes started.
+    pub start: Tick,
     pub length: Tick,
 }
 
@@ -191,6 +193,7 @@ impl NoteClip {
             ));
         }
         Ok(Self {
+            start: base,
             length: copied.iter().map(|(_, end, ..)| *end).max().unwrap_or(0),
             notes: copied,
         })
@@ -198,7 +201,7 @@ impl NoteClip {
 }
 
 /// A block as a single note, with everything its parts carry.
-fn whole(track: &Track, block: &Block) -> Option<Note> {
+pub(super) fn whole(track: &Track, block: &Block) -> Option<Note> {
     if block.spare {
         let spare = track.spare.iter().find(|item| item.note.id == block.id());
         return spare.map(|item| item.note.clone());
@@ -215,7 +218,7 @@ fn whole(track: &Track, block: &Block) -> Option<Note> {
 }
 
 /// Marks that lead away from the end of a note.
-fn leaves(mark: &Articulation) -> bool {
+pub(super) fn leaves(mark: &Articulation) -> bool {
     matches!(
         mark,
         Articulation::Transition { .. } | Articulation::SlideOut { .. }
@@ -595,17 +598,22 @@ fn open_triplet(
 }
 
 /// What a note becomes. Notes that would not change are left alone.
-struct Move {
-    block: Block,
-    span: (Tick, Tick),
-    pitch: Pitch,
+pub(super) struct Move {
+    pub block: Block,
+    pub span: (Tick, Tick),
+    pub pitch: Pitch,
 }
 
 /// A note's position in the view being edited, and in the part itself.
 type Positions = (Option<Fingering>, Option<Fingering>);
 
 /// Applies moves. `strict` refuses notes that would lose their string.
-fn replace_at(project: &mut Project, view: View, moves: Vec<Move>, strict: bool) -> Result<()> {
+pub(super) fn replace_at(
+    project: &mut Project,
+    view: View,
+    moves: Vec<Move>,
+    strict: bool,
+) -> Result<()> {
     let moves: Vec<_> = moves
         .into_iter()
         .filter(|item| item.span != item.block.written || item.pitch != item.block.pitch)
@@ -669,7 +677,7 @@ fn set_aside(
 }
 
 /// A new note: when it sounds, and the position it should keep if that is free.
-type Fresh = ((Tick, Tick), Note, Option<Fingering>);
+pub(super) type Fresh = ((Tick, Tick), Note, Option<Fingering>);
 
 /// Moves notes across the end of the song, or past it. Returns the ones that come into the score.
 fn step_out(project: &mut Project, view: View, moves: Vec<Move>, end: Tick) -> Result<Vec<Fresh>> {
@@ -734,7 +742,7 @@ fn step_out(project: &mut Project, view: View, moves: Vec<Move>, end: Tick) -> R
 }
 
 /// Takes notes away, wherever they are.
-fn erase(project: &mut Project, view: View, blocks: Vec<Block>) -> Result<()> {
+pub(super) fn erase(project: &mut Project, view: View, blocks: Vec<Block>) -> Result<()> {
     let starts = starts(&project.song);
     let (spare, blocks): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| block.spare);
     let track = view.track_mut(project)?;
@@ -1040,6 +1048,15 @@ fn settle(project: &mut Project, view: View, holds: &[Hold], strict: bool) -> Re
         }
     }
     for (hold, place, (from, to), pitch) in waiting {
+        if view
+            .track(project)
+            .ok()
+            .and_then(|track| find_note(track, hold.ids[0]))
+            .is_some_and(|(_, note)| view.fingering(project, note).is_some())
+        {
+            // It got a string while making room for another one.
+            continue;
+        }
         let tuning = view.tuning(project)?;
         let used = notes::used_strings(
             project,
@@ -1075,6 +1092,7 @@ fn settle(project: &mut Project, view: View, holds: &[Hold], strict: bool) -> Re
                     "{pitch} can't be played on this instrument."
                 )));
             }
+            None if trade(project, view, &starts, holds, hold)? => {}
             None => {
                 return Err(EditError(format!(
                     "No string is free for {pitch} there. Another note is still playing."
@@ -1083,6 +1101,99 @@ fn settle(project: &mut Project, view: View, holds: &[Hold], strict: bool) -> Re
         }
     }
     Ok(())
+}
+
+/// Lets changed notes that sound together share out their strings anew, so that one of them finds
+/// a place. Other notes keep theirs.
+fn trade(
+    project: &mut Project,
+    view: View,
+    starts: &[Tick],
+    holds: &[Hold],
+    stuck: &Hold,
+) -> Result<bool> {
+    /// More notes than this are never rearranged at once.
+    const MOST: usize = 24;
+    let track = view.track(project)?;
+    let span = |hold: &Hold| {
+        let (first, _) = find_note(track, hold.ids[0])?;
+        let (last, _) = find_note(track, *hold.ids.last()?)?;
+        let at = |event: &Event| starts[event.measure as usize] + Tick::from(event.offset_ticks);
+        Some((at(first), at(last) + Tick::from(last.duration_ticks)))
+    };
+    let mut around: Vec<_> = holds.iter().filter_map(|h| Some((h, span(h)?))).collect();
+    let Some(index) = around.iter().position(|(hold, _)| hold.ids == stuck.ids) else {
+        return Ok(false);
+    };
+    let mut group = vec![around.swap_remove(index)];
+    let mut next = 0;
+    while let Some(&(_, (from, to))) = group.get(next) {
+        let (near, rest) = around
+            .into_iter()
+            .partition(|(_, span)| span.0 < to && span.1 > from);
+        around = rest;
+        group.extend::<Vec<_>>(near);
+        next += 1;
+    }
+    if group.len() > MOST {
+        return Ok(false);
+    }
+    let ids: Vec<Uuid> = group.iter().flat_map(|(h, _)| h.ids.clone()).collect();
+    let tuning = view.tuning(project)?;
+    let mut seats = Vec::new();
+    for (hold, span) in &group {
+        let Some((_, note)) = find_note(track, hold.ids[0]) else {
+            continue;
+        };
+        let used = notes::used_strings(project, view, track, starts, *span, &ids);
+        let mut choices: Vec<_> = arrangement::positions(tuning, note.pitch)
+            .filter(|position| !used.contains(&position.string))
+            .collect();
+        let near = hold.old.map_or(0, |old| old.fret);
+        choices.sort_by_key(|position| position.fret.abs_diff(near));
+        seats.push((hold.ids.clone(), *span, choices));
+    }
+    // The notes with the fewest places choose first.
+    seats.sort_by_key(|(_, span, choices)| (choices.len(), span.0));
+    let mut taken = Vec::new();
+    let mut tries = 20_000;
+    if !seat(&seats, &mut taken, &mut tries) {
+        return Ok(false);
+    }
+    for ((ids, ..), position) in seats.iter().zip(taken) {
+        for id in ids {
+            view.clear_fingering(project, *id)?;
+            view.set_fingering(project, *id, position)?;
+        }
+    }
+    Ok(true)
+}
+
+/// A note with its time and the places it could take.
+type Seat = (Vec<Uuid>, (Tick, Tick), Vec<Fingering>);
+
+/// Finds a place for each note so that no two share a string at the same time.
+fn seat(seats: &[Seat], taken: &mut Vec<Fingering>, tries: &mut u32) -> bool {
+    let Some((_, span, choices)) = seats.get(taken.len()) else {
+        return true;
+    };
+    for choice in choices {
+        if *tries == 0 {
+            return false;
+        }
+        *tries -= 1;
+        let clash = seats.iter().zip(taken.iter()).any(|((_, other, _), at)| {
+            at.string == choice.string && other.0 < span.1 && other.1 > span.0
+        });
+        if !clash {
+            taken.push(*choice);
+            if seat(seats, taken, tries) {
+                return true;
+            }
+            taken.pop();
+        }
+    }
+    false
 }
 
 /// Keeps the other views of a part usable after an edit in one of them.
@@ -1121,7 +1232,7 @@ pub fn snap(starts: &[Tick], tick: Tick, grid: u32) -> Tick {
     (start + (offset + grid / 2) / grid * grid).min(end)
 }
 
-fn chosen(project: &Project, view: View, ids: &[Uuid]) -> Result<Vec<Block>> {
+pub(super) fn chosen(project: &Project, view: View, ids: &[Uuid]) -> Result<Vec<Block>> {
     let ids: HashSet<_> = ids.iter().collect();
     let found: Vec<_> = blocks(project, view)
         .into_iter()
@@ -1134,7 +1245,7 @@ fn chosen(project: &Project, view: View, ids: &[Uuid]) -> Result<Vec<Block>> {
 }
 
 /// Grace notes have no time of their own.
-fn timed(blocks: Vec<Block>) -> Result<Vec<Block>> {
+pub(super) fn timed(blocks: Vec<Block>) -> Result<Vec<Block>> {
     let timed: Vec<_> = blocks.into_iter().filter(|block| !block.grace).collect();
     if timed.is_empty() {
         return fail("A grace note follows its main note. Move or change that note instead.");
@@ -1142,13 +1253,13 @@ fn timed(blocks: Vec<Block>) -> Result<Vec<Block>> {
     Ok(timed)
 }
 
-fn near(project: &Project, blocks: &[Block]) -> Place {
+pub(super) fn near(project: &Project, blocks: &[Block]) -> Place {
     let first = blocks.iter().map(|block| block.start).min().unwrap_or(0);
     spot(&starts(&project.song), first)
 }
 
 /// The place of a tick, or the last measure if the song ends before it.
-fn spot(starts: &[Tick], tick: Tick) -> Place {
+pub(super) fn spot(starts: &[Tick], tick: Tick) -> Place {
     let end = starts.last().copied().unwrap_or(0);
     if tick < end {
         place_at(starts, tick)
@@ -1173,42 +1284,18 @@ impl<L> History<L> {
         self.run(project, "Write note", place, |project| {
             view.tuning(project)?;
             let end = *starts.last().unwrap_or(&0);
-            let mut span = (at, at + Tick::from(ticks));
-            let outside = at >= end;
-            if !outside {
-                span.1 = span.1.min(end);
-            }
-            let track = view.track(project)?;
-            let velocity = track
-                .events
-                .iter()
-                .rfind(|event| {
-                    (outside || Place::of(event) <= place) && !event_notes(event).is_empty()
-                })
-                .map_or(notes::VELOCITY, |event| event_notes(event)[0].velocity);
-            let note = Note {
-                id: Uuid::new_v4(),
-                pitch,
-                fingering: None,
-                velocity,
-                tie_to: None,
-                articulations: Vec::new(),
-            };
-            if outside {
-                let id = note.id;
-                let fingering = position.filter(|_| view.arrangement.is_none());
-                set_aside(project, view, end, span, Note { fingering, ..note })?;
-                return Ok(id);
-            }
-            if let Some(position) = position {
+            let span = span(at, ticks, end);
+            let note = plain_note(view.track(project)?, &starts, at, pitch);
+            if at < end
+                && let Some(position) = position
+            {
                 let track = view.track(project)?;
                 let used = notes::used_strings(project, view, track, &starts, span, &[]);
                 if used.contains(&position.string) {
                     return fail(BUSY);
                 }
             }
-            let ids = add(project, view, vec![(span, note, position)], true)?;
-            Ok(ids[0])
+            Ok(put(project, view, vec![(span, note, position)])?[0])
         })
     }
 
@@ -1423,15 +1510,36 @@ impl<L> History<L> {
         at: Tick,
         clip: &NoteClip,
     ) -> Result<Vec<Uuid>> {
+        self.copy_to(project, view, "Paste", at, clip)
+    }
+
+    /// Like pasting, for a copy that never was on the clipboard.
+    pub fn duplicate(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        clip: &NoteClip,
+    ) -> Result<Vec<Uuid>> {
+        self.copy_to(project, view, "Duplicate", at, clip)
+    }
+
+    fn copy_to(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        label: &'static str,
+        at: Tick,
+        clip: &NoteClip,
+    ) -> Result<Vec<Uuid>> {
         let starts = starts(&project.song);
-        let end = *starts.last().unwrap_or(&0);
-        self.run(project, "Paste", spot(&starts, at), |project| {
+        self.run(project, label, spot(&starts, at), |project| {
             let ids: HashMap<Uuid, Uuid> = clip
                 .notes
                 .iter()
                 .map(|(_, _, note, _)| (note.id, Uuid::new_v4()))
                 .collect();
-            let (new, outside): (Vec<Fresh>, Vec<Fresh>) = clip
+            let new = clip
                 .notes
                 .iter()
                 .map(|(from, to, note, position)| {
@@ -1448,18 +1556,52 @@ impl<L> History<L> {
                     }
                     ((at + from, at + to), note, *position)
                 })
-                .partition(|((_, to), ..)| *to <= end);
-            let mut pasted: Vec<Uuid> = outside.iter().map(|(_, note, _)| note.id).collect();
-            for (span, note, position) in outside {
-                let fingering = position.filter(|_| view.arrangement.is_none());
-                set_aside(project, view, end, span, Note { fingering, ..note })?;
-            }
-            if !new.is_empty() {
-                pasted.extend(add(project, view, new, true)?);
-            }
-            Ok(pasted)
+                .collect();
+            put(project, view, new)
         })
     }
+}
+
+/// The stretch of a new note. One that starts in the song ends with it.
+pub(super) fn span(at: Tick, ticks: u32, end: Tick) -> (Tick, Tick) {
+    let to = at + Tick::from(ticks);
+    (at, if at < end { to.min(end) } else { to })
+}
+
+/// A new note as loud as the one before it.
+pub(super) fn plain_note(track: &Track, starts: &[Tick], at: Tick, pitch: Pitch) -> Note {
+    let outside = starts.last().is_none_or(|end| at >= *end);
+    let place = spot(starts, at);
+    let velocity = track
+        .events
+        .iter()
+        .rfind(|event| (outside || Place::of(event) <= place) && !event_notes(event).is_empty())
+        .map_or(notes::VELOCITY, |event| event_notes(event)[0].velocity);
+    Note {
+        id: Uuid::new_v4(),
+        pitch,
+        fingering: None,
+        velocity,
+        tie_to: None,
+        articulations: Vec::new(),
+    }
+}
+
+/// Adds new notes to the score, or beside it if they don't fit in the song. Returns their first
+/// parts in the same order.
+pub(super) fn put(project: &mut Project, view: View, new: Vec<Fresh>) -> Result<Vec<Uuid>> {
+    let end = *starts(&project.song).last().unwrap_or(&0);
+    let ids = new.iter().map(|(_, note, _)| note.id).collect();
+    let (inside, outside): (Vec<Fresh>, Vec<Fresh>) =
+        new.into_iter().partition(|((_, to), ..)| *to <= end);
+    for (span, note, position) in outside {
+        let fingering = position.filter(|_| view.arrangement.is_none());
+        set_aside(project, view, end, span, Note { fingering, ..note })?;
+    }
+    if !inside.is_empty() {
+        add(project, view, inside, true)?;
+    }
+    Ok(ids)
 }
 
 /// Adds new notes and returns their first parts.

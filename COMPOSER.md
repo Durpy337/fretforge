@@ -7,6 +7,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-A:** write and edit tablature, with undo and redo.
 - **010-B:** techniques, tempo and time signature editing in the same undo history.
 - **010-C:** piano roll.
+- **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. Step 1 (faster writing) is built. Step 2 adds ghost notes and scale highlighting, step 3 chord stamps. Strum and humanize were declined.
 - **010-D:** standard notation.
 - **010-E:** chord and scale libraries, and theory tools.
 
@@ -66,6 +67,10 @@ Built with layout A, approved on 2026-12-27 with overlapping notes and without p
 - **Note length:** a new note has the toolbar's length, or the length of the last note that was resized with the mouse. Choosing a length in the toolbar goes first again. **Keep last note length** in the Grid menu turns this off (requested 2026-12-28, on by default).
 - **Past the end:** the grid goes on in gray after the last measure, like FL Studio (requested 2026-12-28). Notes there are saved with the song but are not in the score, the tab, playback or MIDI export. A note counts only if all of it is inside the song. A note drawn or stretched from inside the song stops at the end, and a note moved over the end turns gray as a whole. Adding a measure at the end takes in the notes that then fit. Techniques can be added once a note is in the song. The cursor stays in the song.
 - **Keys:** `Ctrl+Up/Down` moves the selection by a semitone, `Ctrl+Shift+Up/Down` by an octave, `Alt+Left/Right` by one grid step. `Enter` writes a note at the cursor. `Q` moves the selection to the grid. Fret digits stay in the tab view.
+- **Tools (010-C2, step 1):** the button beside the grid switches between Draw, Paint and Slice. Paint writes a row of notes of the current length at one pitch while dragging, and leaves out places that are taken. Slice cuts a note at the grid line nearest to the click. Marks for the whole note go to both halves, and a slide or hammer-on out of the note goes to the second one.
+- **Strings of moved notes:** a moved note keeps its string if it can, or else takes a free one. Notes moved together may trade strings (`trade` in `roll.rs`). Notes that were not moved never change their string, so a move is refused if they leave no place.
+- **Sweep erase:** with the right button held, every note the pointer passes is deleted. It is one step for undo, and Escape cancels it.
+- **Selected notes menu:** Duplicate (`Ctrl+B`) copies the notes right after themselves, at the next grid line. Glue joins selected notes of one pitch, also over gaps, unless an unselected note of that pitch lies between them. Quick legato ends each note where the next selected one starts. A single note reaches to the next note of the part.
 - **Grid:** 1/4 to 1/32 and triplets. Off is offered only for imported MIDI parts.
 - **Loudness:** bars below the notes, from 1 to 127. Short pages leave them out.
 - **Frets:** each note shows its fret. A moved note keeps its string when it can, otherwise the fingering solver picks a free position. Pitches the instrument cannot play are shaded and refused with a message.
@@ -79,7 +84,7 @@ Research: [FL Studio](https://www.image-line.com/fl-studio-learning/fl-studio-on
 
 ## How it fits the code
 
-- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
+- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `reshape.rs` paints, cuts, joins and connects them, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.
 - `Track::spare` holds the notes past the end, counted from the end of the song, so measures added or deleted earlier keep them in place. Files without such notes are the same as before. Older versions open files with them, but drop them when saving. There are no new dependencies.
 - `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.

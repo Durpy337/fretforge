@@ -2,6 +2,15 @@
 
 Finished milestone sections moved verbatim from [HANDOFF.md](HANDOFF.md), newest first. Read this file only by targeted search. Status lines, paths and next steps describe the time of writing.
 
+## Milestones 010-A to 010-C: live checks and feedback
+
+- **Tried live on Windows 10 at 125%:** all of 010-A's main actions, the techniques row and its menus, grace notes, both boxes opened from the score, the warning before notes are removed, opening the Tempo editor, both themes and a 1000 x 560 window with the folded button.
+- **Piano roll, tried live:** both themes, 1400 x 860 and 1000 x 560, writing by click, the grid menu, the fretboard, the refusal message, the playhead, right-click delete and the gray area.
+- **Piano roll, not tried live:** middle-button panning, hearing dragged notes, Ctrl and Alt keys, the wide switch label and an imported MIDI guitar part. Automated tests cover the edits behind them.
+- **User feedback (2026-12-28):** dragging and loudness work. Requested since: dragged notes are heard at each new pitch, middle-button panning, right-click to delete a measure or a note, tips that are not squeezed, new notes keep the last resized length (option in the Grid menu), and a gray area past the end of the song whose notes do not count (`Track::spare`). All are built and pushed.
+- **Piano roll speed:** with 6,400 notes one edit takes about 6 ms, and changing all of them 0.2 to 0.5 s (optimized).
+- **Not tried live:** written notes and techniques by ear, dragging a selection, Ctrl and Alt shortcuts and typing in the tempo box (automated tests cover shortcuts and typing), and deleting a synced measure.
+
 ## 008-D.4 Usability, accessibility and speed
 
 **008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved, committed and pushed. **Part 1 (speed)** is measured, with results at the end of this file, and its two fixes are approved and committed. This completes 008-D.4. Give the user a summary of the next milestone before starting it. Fixes:

@@ -19,7 +19,10 @@ use crate::ui::{
     tab::toolbar::{self, HIT},
 };
 
-const KEYS: f32 = 84.0;
+/// Width of the Grid button, and of each icon button beside it.
+const GRID: f32 = 58.0;
+const TOOL: f32 = 30.0;
+const KEYS: f32 = GRID + 2.0 * TOOL;
 const HEADER: f32 = 28.0;
 const LANE: f32 = 70.0;
 /// Room for the label on the divider.
@@ -40,6 +43,21 @@ const GRIDS: [(u32, &str, &str); 6] = [
     (80, "1/16 triplet", "1/16T"),
 ];
 
+/// What the left mouse button does on an empty spot, or on notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Tool {
+    #[default]
+    Draw,
+    Paint,
+    Slice,
+}
+
+const TOOLS: [(Tool, &str, &str); 3] = [
+    (Tool::Draw, "Draw", "write, move, select"),
+    (Tool::Paint, "Paint", "drag a row of notes"),
+    (Tool::Slice, "Slice", "click a note to cut it"),
+];
+
 /// State of the roll in one open song.
 pub(super) struct Roll {
     pub on: bool,
@@ -49,7 +67,10 @@ pub(super) struct Roll {
     pitch: Option<i16>,
     /// Steps in ticks. Zero follows no grid, which only recorded parts allow.
     pub grid: u32,
+    pub tool: Tool,
     drag: Option<Drag>,
+    /// Notes the held right button has passed over. They go when it is let go.
+    sweep: Option<(Pos2, Vec<Uuid>)>,
     blocks: Option<(u64, View, Vec<Block>)>,
     /// Zoom and scroll position when last drawn, to keep the pointer's place while zooming.
     zoom: f32,
@@ -76,7 +97,9 @@ impl Default for Roll {
             picked: Vec::new(),
             pitch: None,
             grid: 120,
+            tool: Tool::default(),
             drag: None,
+            sweep: None,
             blocks: None,
             zoom: 0.0,
             offset: egui::Vec2::ZERO,
@@ -116,6 +139,7 @@ enum Drag {
     Size { note: Uuid, tick: f64 },
     Select { tick: f64, y: f32, add: bool },
     Loudness { note: Uuid },
+    Paint { from: Tick, pitch: i16 },
 }
 
 /// What a drag does so far.
@@ -243,6 +267,7 @@ impl FretForge {
         composer.typed = None;
         composer.reveal = true;
         composer.roll.drag = None;
+        composer.roll.sweep = None;
         let blocks = edit::blocks(project, view);
         let starts = edit::starts(&project.song);
         let place = |block: &Block| edit::place_at(&starts, block.start);
@@ -512,6 +537,7 @@ impl FretForge {
         };
         let shift = ui.input(|input| input.modifiers.shift);
         let mut act = None;
+        let mut painted = None;
 
         let lane = Rect::from_min_max(
             pos2(notes.left(), notes.bottom()),
@@ -532,7 +558,23 @@ impl FretForge {
                 })
         };
 
-        if response.drag_started_by(egui::PointerButton::Primary)
+        let tool = roll.tool;
+        let ticks = roll.kept.unwrap_or(composer.length.ticks());
+        // Where a new note starts: the grid line before the pointer.
+        let slot = |at: Pos2| {
+            let tick = (scale.tick(at.x) as Tick).min(long[long.len() - 1] - 1);
+            tick - Tick::from(edit::place_at(&long, tick).offset % grid.max(1))
+        };
+        let cut = |at: Pos2| {
+            let tick = scale.tick(at.x) as Tick;
+            if grid == 0 {
+                tick
+            } else {
+                edit::snap(&long, tick, grid)
+            }
+        };
+        if tool != Tool::Slice
+            && response.drag_started_by(egui::PointerButton::Primary)
             && let Some(at) = ui.input(|input| input.pointer.press_origin())
         {
             let tick = scale.tick(at.x);
@@ -553,6 +595,14 @@ impl FretForge {
                             tick,
                             pitch: scale.pitch(at.y),
                         }
+                    }
+                }
+                None if tool == Tool::Paint => {
+                    let pitch = scale.pitch(at.y);
+                    painted = Some(pitch);
+                    Drag::Paint {
+                        from: slot(at),
+                        pitch,
                     }
                 }
                 None => Drag::Select {
@@ -588,7 +638,8 @@ impl FretForge {
             || lane_response.dragged_by(egui::PointerButton::Middle);
         let mut change = Change::default();
         let mut select = None;
-        let mut hear = None;
+        let mut hear = painted.filter(|pitch| playable(tuning, *pitch));
+        let mut row_starts = Vec::new();
         if let (Some(drag), Some(at)) = (roll.drag, pointer) {
             let find = |id: Uuid| blocks.iter().find(|block| block.id() == id);
             let snapped = |tick: f64| {
@@ -656,6 +707,10 @@ impl FretForge {
                     }
                     select = Some((area, ids));
                 }
+                Drag::Paint { from, pitch } => {
+                    let to = scale.tick(at.x) as Tick;
+                    row_starts = edit::row(blocks, from, to, ticks, Pitch(pitch));
+                }
                 Drag::Loudness { note } => {
                     if let Some(block) = find(note) {
                         let level = (lane.bottom() - 3.0 - at.y) / (lane.height() - 10.0) * 127.0;
@@ -667,6 +722,7 @@ impl FretForge {
             if ui.input(|input| input.key_pressed(Key::Escape)) {
                 roll.drag = None;
                 hear = None;
+                row_starts.clear();
                 change = Change::default();
                 select = None;
             } else if !ui.input(|input| input.pointer.primary_down()) {
@@ -675,6 +731,9 @@ impl FretForge {
                     (Drag::Select { .. }, Some((_, ids))) => Act::Pick(ids, false),
                     (Drag::Size { note, .. }, _) => {
                         Act::Change(picked_now.clone(), change, Some(note))
+                    }
+                    (Drag::Paint { pitch, .. }, _) => {
+                        Act::Paint(std::mem::take(&mut row_starts), ticks, pitch)
                     }
                     _ => Act::Change(picked_now.clone(), change, None),
                 });
@@ -685,7 +744,8 @@ impl FretForge {
         if roll.drag.is_none() {
             roll.heard = None;
         }
-        if response.clicked()
+        if tool != Tool::Slice
+            && response.clicked()
             && let Some(at) = response.interact_pointer_pos()
         {
             act = Some(match hit(at) {
@@ -699,24 +759,55 @@ impl FretForge {
                     Act::Pick(ids, false)
                 }
                 Some(block) => Act::Pick(vec![block.id()], true),
-                None => {
-                    let tick = (scale.tick(at.x) as Tick).min(long[long.len() - 1] - 1);
-                    let place = edit::place_at(&long, tick);
-                    let step = grid.max(1);
-                    let start = tick - Tick::from(place.offset % step);
-                    Act::Write(start, scale.pitch(at.y))
-                }
+                None => Act::Write(slot(at), scale.pitch(at.y)),
             });
         }
 
-        if roll.drag.is_none()
-            // A quick click can be over, and the pointer gone, within one frame.
-            && (response.contains_pointer() || response.secondary_clicked())
-            && ui.input(|input| input.pointer.button_pressed(egui::PointerButton::Secondary))
-            && let Some(block) = pointer.and_then(hit)
+        // A quick click can be over, and the pointer gone, within one frame.
+        let pressed = |button, clicked: bool| {
+            (response.contains_pointer() || clicked)
+                && ui.input(|input| input.pointer.button_pressed(button))
+        };
+        if tool == Tool::Slice
+            && pressed(egui::PointerButton::Primary, response.clicked())
+            && let Some(at) = pointer
+            && let Some(block) = hit(at)
         {
-            act = Some(Act::Erase(block.id()));
+            act = Some(Act::Slice(block.id(), cut(at)));
         }
+        if roll.drag.is_none()
+            && pressed(egui::PointerButton::Secondary, response.secondary_clicked())
+            && let Some(at) = pointer
+        {
+            roll.sweep = Some((at, Vec::new()));
+        }
+        if let (Some((last, gone)), Some(at)) = (&mut roll.sweep, pointer) {
+            // A fast sweep skips pixels, so the way between two frames counts too.
+            let way = at - *last;
+            let steps = (way.length() / 4.0).ceil().clamp(1.0, 2000.0) as u32;
+            for step in 0..=steps {
+                let point = *last + way * (step as f32 / steps as f32);
+                if notes.contains(point)
+                    && let Some(block) = hit(point)
+                    && !gone.contains(&block.id())
+                {
+                    gone.push(block.id());
+                }
+            }
+            *last = at;
+        }
+        if ui.input(|input| input.key_pressed(Key::Escape)) {
+            roll.sweep = None;
+        } else if !ui.input(|input| input.pointer.secondary_down())
+            && let Some((_, gone)) = roll.sweep.take()
+            && !gone.is_empty()
+        {
+            act = Some(Act::Erase(gone));
+        }
+        let swept = |block: &Block| {
+            let ids = roll.sweep.as_ref().map(|(_, ids)| ids);
+            ids.is_some_and(|ids| ids.contains(&block.id()))
+        };
 
         #[cfg(test)]
         {
@@ -809,7 +900,8 @@ impl FretForge {
             None => picked_now.contains(&block.id()),
         };
         for front in [false, true] {
-            for block in blocks.iter().filter(|block| is_picked(block) == front) {
+            let shown = blocks.iter().filter(|block| !swept(block));
+            for block in shown.filter(|block| is_picked(block) == front) {
                 let mut moved = shown_change(block);
                 if block.grace {
                     (moved.ticks, moved.stretch) = (0, 0);
@@ -826,6 +918,39 @@ impl FretForge {
                 }
             }
         }
+        if let Some(Drag::Paint { pitch, .. }) = roll.drag {
+            for start in &row_starts {
+                let mut to = start + Tick::from(ticks);
+                if *start < end {
+                    to = to.min(end);
+                }
+                let rect = Rect::from_min_max(
+                    pos2(scale.x(*start as f64) + 0.5, scale.y(pitch) + 0.5),
+                    pos2(scale.x(to as f64) - 0.5, scale.y(pitch) + row - 0.5),
+                );
+                let fill = if playable(tuning, pitch) {
+                    p.accent
+                } else {
+                    p.error
+                };
+                painter.rect_filled(rect, 3, fill.gamma_multiply(0.7));
+            }
+        }
+        let slicing = hover
+            .filter(|_| tool == Tool::Slice && roll.sweep.is_none())
+            .and_then(|at| Some((at, hit(at)?)));
+        if let Some((at, block)) = slicing {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            let tick = cut(at);
+            if tick > block.written.0 && tick < block.written.1 {
+                let rect = scale.block(block, Change::default());
+                painter.vline(
+                    scale.x(tick as f64),
+                    rect.top() - 3.0..=rect.bottom() + 3.0,
+                    Stroke::new(2.0_f32, p.text),
+                );
+            }
+        }
         if let Some((area, _)) = &select {
             painter.rect(
                 *area,
@@ -837,10 +962,7 @@ impl FretForge {
         }
         let cell = Rect::from_min_size(
             pos2(scale.x(cursor as f64), scale.y(cursor_pitch)),
-            vec2(
-                (roll.kept.unwrap_or(composer.length.ticks()) as f32 / 480.0 * quarter).max(4.0),
-                row,
-            ),
+            vec2((ticks as f32 / 480.0 * quarter).max(4.0), row),
         );
         painter.vline(
             cell.left(),
@@ -886,7 +1008,8 @@ impl FretForge {
                 );
             }
             for front in [false, true] {
-                for block in blocks.iter().filter(|block| is_picked(block) == front) {
+                let shown = blocks.iter().filter(|block| !swept(block));
+                for block in shown.filter(|block| is_picked(block) == front) {
                     let x = scale.x(block.start as f64 + shown_change(block).ticks as f64);
                     if x > lane.right() || x + 7.0 < lane.left() {
                         continue;
@@ -1096,6 +1219,8 @@ impl FretForge {
         if panning {
             ui.ctx().set_cursor_icon(CursorIcon::AllScroll);
         } else if roll.drag.is_none()
+            && roll.sweep.is_none()
+            && slicing.is_none()
             && let Some(at) = hover
         {
             hover_help(ui, &response, at, hit(at), scale, tuning);
@@ -1105,8 +1230,9 @@ impl FretForge {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
 
-        // The grid menu sits above the keys.
-        let corner = Rect::from_min_max(area.min, pos2(notes.left(), notes.top()));
+        // The grid, tool and note menus sit above the keys.
+        let any = !roll.picked.is_empty();
+        let corner = Rect::from_min_size(area.min, vec2(GRID, HEADER));
         let mut child = ui.new_child(UiBuilder::new().id_salt("roll_grid").max_rect(corner));
         let mut tidy = false;
         let mut chosen = grid;
@@ -1136,6 +1262,45 @@ impl FretForge {
             }
         });
         roll.grid = chosen;
+        let mut beside = |name: &str, index: f32| {
+            let rect = Rect::from_min_size(
+                pos2(corner.right() + index * TOOL, corner.top()),
+                vec2(TOOL, HEADER),
+            );
+            ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect))
+        };
+        let button = tool_button(&mut beside("roll_tool", 0.0), tool);
+        toolbar::popup(&button, area, 250.0, "Tool", |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (option, name, use_for) in TOOLS {
+                let label = format!("{name}, {use_for}");
+                if design::list_row(ui, tool == option, name, use_for, &label).clicked() {
+                    roll.tool = option;
+                    ui.close();
+                }
+            }
+        });
+        let button = notes_button(&mut beside("roll_notes", 1.0));
+        let mut command = None;
+        toolbar::popup(&button, area, 250.0, "Selected notes", |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_enabled_ui(any, |ui| {
+                for (name, key, action) in [
+                    ("Duplicate", "Ctrl+B", Command::Duplicate),
+                    ("Glue", "", Command::Glue),
+                    ("Quick legato", "", Command::Connect),
+                ] {
+                    let label = format!("{name} {key}");
+                    if design::list_row(ui, false, name, key, label.trim()).clicked() {
+                        command = Some(action);
+                        ui.close();
+                    }
+                }
+            });
+            if !any {
+                ui.label(Type::Secondary.text("Select some notes first."));
+            }
+        });
         let ctx = ui.ctx().clone();
         if response.clicked() || response.drag_started() || lane_response.drag_started() {
             // Typing continues on the notes after a click.
@@ -1154,6 +1319,9 @@ impl FretForge {
         }
         if let Some(act) = act {
             self.roll_act(&ctx, view, act);
+        }
+        if let Some(command) = command {
+            self.composer_command(&ctx, command);
         }
     }
 
@@ -1198,11 +1366,26 @@ impl FretForge {
                 self.session.composer.reveal = false;
             }
             Act::Menu(measure, at) => self.session.composer.open_bar_menu(measure, at),
-            Act::Erase(id) => {
-                self.edit(ctx, |history, project, view, _| {
-                    history.delete_notes(project, view, &[id])
+            Act::Paint(starts, ticks, pitch) => {
+                let painted = self.edit(ctx, |history, project, view, _| {
+                    history.paint(project, view, &starts, ticks, Pitch(pitch))
                 });
-                self.session.composer.roll.picked.retain(|at| *at != id);
+                if let Some(ids) = painted.filter(|ids| !ids.is_empty()) {
+                    self.pick_notes(view, ids);
+                }
+                self.session.composer.reveal = false;
+            }
+            Act::Slice(id, tick) => {
+                self.reshape(ctx, view, |history, project| {
+                    history.slice(project, view, id, tick)
+                });
+            }
+            Act::Erase(ids) => {
+                self.edit(ctx, |history, project, view, _| {
+                    history.delete_notes(project, view, &ids)
+                });
+                let picked = &mut self.session.composer.roll.picked;
+                picked.retain(|id| !ids.contains(id));
                 self.session.composer.close_lists();
                 self.session.composer.reveal = false;
             }
@@ -1253,6 +1436,23 @@ impl FretForge {
             self.pick_notes(view, ids);
         }
         changed
+    }
+
+    /// Runs an edit that makes other notes out of some, and selects the result.
+    fn reshape(
+        &mut self,
+        ctx: &egui::Context,
+        view: View,
+        change: impl FnOnce(
+            &mut edit::History<super::Places>,
+            &mut fretforge::project::Project,
+        ) -> Result<Vec<Uuid>, edit::EditError>,
+    ) {
+        let ids = self.edit(ctx, |history, project, _, _| change(history, project));
+        if let Some(ids) = ids {
+            self.pick_notes(view, ids);
+        }
+        self.session.composer.reveal = false;
     }
 
     fn shift_notes(&mut self, ctx: &egui::Context, view: View, ticks: i64, semitones: i16) {
@@ -1428,6 +1628,30 @@ impl FretForge {
                 }
             }
             Command::Paste => self.paste_notes(ctx, view),
+            Command::Duplicate => {
+                let grid = Tick::from(self.session.composer.roll.grid.max(1));
+                self.reshape(ctx, view, |history, project| {
+                    let clip = NoteClip::copy(project, view, &picked)?;
+                    let after = clip.start + clip.length.div_ceil(grid) * grid;
+                    history.duplicate(project, view, after, &clip)
+                });
+                // Follow the copy, unless it lies past the end, where the cursor can't go.
+                let roll = &self.session.composer.roll;
+                let first = roll
+                    .all()
+                    .iter()
+                    .find(|block| roll.picked.contains(&block.id()));
+                self.session.composer.reveal = first.is_some_and(|block| !block.spare);
+            }
+            Command::Glue => self.reshape(ctx, view, |history, project| {
+                history.glue(project, view, &picked)
+            }),
+            Command::Connect => {
+                self.change_notes(ctx, view, |history, project, view, ids| {
+                    history.connect(project, view, ids)
+                });
+                self.session.composer.reveal = false;
+            }
             _ => return false,
         }
         true
@@ -1557,7 +1781,7 @@ impl FretForge {
                 self.write_pitch(ctx, view, tick, pitch, None);
             }
             Input::Tidy => self.tidy_notes(ctx),
-            Input::Escape if composer.roll.drag.is_some() => {}
+            Input::Escape if composer.roll.drag.is_some() || composer.roll.sweep.is_some() => {}
             Input::Escape => {
                 composer.roll.picked.clear();
                 return false;
@@ -1648,8 +1872,12 @@ enum Act {
     Write(Tick, i16),
     /// Changes notes. A resized note is named, because new notes can get its length.
     Change(Vec<Uuid>, Change, Option<Uuid>),
-    /// Right-click on a note.
-    Erase(Uuid),
+    /// The right button passed over these.
+    Erase(Vec<Uuid>),
+    /// Writes a row of notes: starts, length and pitch.
+    Paint(Vec<Tick>, u32, i16),
+    /// Cuts a note in two.
+    Slice(Uuid, Tick),
     Mark(ScoreMark, Rect),
     Cursor(Place),
     /// Right-click on a measure.
@@ -1831,6 +2059,68 @@ fn piano(
     }
 }
 
+/// The button of the tool menu, with a picture of the current tool.
+fn tool_button(ui: &mut Ui, tool: Tool) -> Response {
+    let name = TOOLS
+        .iter()
+        .find(|(option, ..)| *option == tool)
+        .map_or("", |(_, name, _)| *name);
+    let painter = ui.painter().clone();
+    let button = design::chrome(
+        ui,
+        &format!("Tool {name}"),
+        vec2(TOOL, HEADER),
+        None,
+        Chrome::Icon,
+        |response, ink| {
+            let center = response.rect.center();
+            let part = |x: f32, y: f32, width: f32| {
+                let rect = Rect::from_min_size(center + vec2(x, y), vec2(width, 5.0));
+                painter.rect_filled(rect, 1.0, ink);
+            };
+            match tool {
+                Tool::Draw => {
+                    let line = [center + vec2(-2.5, 2.5), center + vec2(5.0, -5.0)];
+                    painter.line_segment(line, Stroke::new(3.5_f32, ink));
+                    let tip = [center + vec2(-6.0, 6.0), center + vec2(-3.5, 3.5)];
+                    painter.line_segment(tip, Stroke::new(1.6_f32, ink));
+                }
+                Tool::Paint => {
+                    for x in [-8.5, -2.5, 3.5] {
+                        part(x, -2.5, 5.0);
+                    }
+                }
+                Tool::Slice => {
+                    part(-8.0, -2.5, 6.0);
+                    part(2.0, -2.5, 6.0);
+                    painter.vline(
+                        center.x,
+                        center.y - 7.0..=center.y + 7.0,
+                        Stroke::new(1.6_f32, ink),
+                    );
+                }
+            }
+        },
+    );
+    tooltips::show(&button, format!("Tool: {name}"));
+    button
+}
+
+/// The button of the menu for the selected notes.
+fn notes_button(ui: &mut Ui) -> Response {
+    let painter = ui.painter().clone();
+    let button = design::chrome(
+        ui,
+        "Selected notes",
+        vec2(TOOL, HEADER),
+        None,
+        Chrome::Icon,
+        |response, ink| Icon::More.paint(&painter, response.rect.center(), 16.0, ink),
+    );
+    tooltips::show(&button, "Duplicate, glue or connect the selected notes");
+    button
+}
+
 fn grid_button(ui: &mut Ui, grid: u32, size: egui::Vec2) -> Response {
     let (name, short) = GRIDS
         .iter()
@@ -1848,7 +2138,7 @@ fn grid_button(ui: &mut Ui, grid: u32, size: egui::Vec2) -> Response {
             painter.text(
                 response.rect.left_center() + vec2(6.0, 0.0),
                 Align2::LEFT_CENTER,
-                format!("Grid {short}"),
+                short,
                 FontId::new(12.0, Type::Button.font().family),
                 ink,
             );

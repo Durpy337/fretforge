@@ -2,6 +2,15 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 010-C2 — More piano roll tools
+
+- **Paint** writes a row of notes while you drag, and **Slice** cuts a note in two. Choose a tool with the button beside the grid.
+- **Duplicate** (Ctrl+B) repeats the selected notes right after themselves.
+- **Glue** joins notes of the same pitch, and **Quick legato** stretches notes to the next one.
+- Hold the right mouse button and sweep over notes to delete them.
+- Fixed: moving a note out of a triplet no longer fails with "Invalid tuplet".
+- Notes that are moved together now trade strings among themselves when one of them would find none free.
+
 ### Milestone 010-C — Piano roll
 
 - **Composer** can show a part as a piano roll. Switch between **Tab** and **Piano roll** at the end of the techniques row, or in the options menu.

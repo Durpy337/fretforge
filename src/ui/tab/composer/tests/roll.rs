@@ -475,3 +475,104 @@ fn notes_can_be_kept_past_the_end_of_the_song() {
     page.press(Key::Z, CTRL);
     assert_eq!(page.project().song.tracks[0].spare.len(), 1);
 }
+
+use super::super::roll::Tool;
+
+#[test]
+fn painting_writes_a_row_and_leaves_notes_alone() {
+    let mut page = Page::roll();
+    page.click(page.at(960, 52));
+    page.app.session.composer.roll.tool = Tool::Paint;
+    let before = page.project().clone();
+    page.drag(page.at(0, 52), page.at(1500, 57));
+    let starts: Vec<_> = page.sounds().iter().map(|note| (note.0, note.2)).collect();
+    assert_eq!(starts, [(0, 52), (480, 52), (960, 52), (1440, 52)]);
+    assert_eq!(page.picked(), 3, "the new ones");
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &before, "one step");
+    // Notes still move, and a click writes one note.
+    page.drag(page.at(1080, 52), page.at(1080, 55));
+    page.click(page.at(0, 60));
+    assert_eq!(page.sounds(), [(0, 480, 60, 95), (960, 1440, 55, 95)]);
+}
+
+#[test]
+fn slicing_cuts_at_the_pointer_and_never_writes() {
+    let mut page = Page::roll();
+    page.click(page.at(480, 52));
+    page.app.session.composer.roll.tool = Tool::Slice;
+    page.click(page.at(720, 52));
+    assert_eq!(page.sounds(), [(480, 720, 52, 95), (720, 960, 52, 95)]);
+    assert_eq!(page.picked(), 2);
+    let before = page.project().clone();
+    page.click(page.at(1440, 52));
+    page.drag(page.at(600, 52), page.at(1200, 55));
+    // A drag cuts where it was pressed and moves nothing.
+    assert_eq!(page.sounds().len(), 3);
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &before);
+    let ctx = page.ctx.clone();
+    page.app.session.composer.roll.picked = blocks(page.project(), page.app.view().unwrap())
+        .iter()
+        .map(|note| note.id())
+        .collect();
+    page.app.composer_command(&ctx, super::super::Command::Glue);
+    assert_eq!(page.sounds(), [(480, 960, 52, 95)]);
+}
+
+#[test]
+fn a_held_right_button_erases_what_it_passes_as_one_step() {
+    let mut page = Page::roll();
+    for (tick, pitch) in [(0, 52), (480, 52), (960, 52), (960, 60)] {
+        page.click(page.at(tick, pitch));
+    }
+    let before = page.project().clone();
+    let sweep = |page: &mut Page, cancel: bool| {
+        let (from, to) = (page.at(120, 52), page.at(1200, 52));
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        page.frame(vec![Event::PointerMoved(from)]);
+        page.frame(vec![press(from, true)]);
+        // One fast movement passes over everything in between.
+        page.frame(vec![Event::PointerMoved(to)]);
+        if cancel {
+            page.key(Key::Escape);
+        }
+        page.frame(vec![press(to, false)]);
+        page.frame(vec![]);
+    };
+    sweep(&mut page, true);
+    assert_eq!(page.project(), &before);
+    sweep(&mut page, false);
+    assert_eq!(page.sounds(), [(960, 1440, 60, 95)]);
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &before);
+}
+
+#[test]
+fn duplicating_repeats_the_selection_right_after_itself() {
+    let mut page = Page::roll();
+    page.click(page.at(0, 52));
+    page.click(page.at(480, 55));
+    page.drag(page.at(1100, 58), page.at(60, 50));
+    assert_eq!(page.picked(), 2);
+    page.press(Key::B, CTRL);
+    page.press(Key::B, CTRL);
+    let starts: Vec<_> = page.sounds().iter().map(|note| (note.0, note.2)).collect();
+    assert_eq!(
+        starts,
+        [
+            (0, 52),
+            (480, 55),
+            (960, 52),
+            (1440, 55),
+            (1920, 52),
+            (2400, 55)
+        ]
+    );
+    assert_eq!(page.picked(), 2);
+}

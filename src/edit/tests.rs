@@ -14,6 +14,7 @@ use crate::{
     transport::Timeline,
 };
 
+mod reshape;
 mod roll;
 
 const EIGHTH: Length = Length {

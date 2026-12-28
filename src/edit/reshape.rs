@@ -1,0 +1,232 @@
+//! Piano roll tools that write or reshape several notes at once.
+use std::collections::BTreeMap;
+
+use uuid::Uuid;
+
+use super::{
+    History, Result, View, fail, note_mut,
+    roll::{self, Block, Move, blocks, chosen, near, spot, timed, whole},
+    starts,
+};
+use crate::{
+    music::{Articulation, Pitch, Tick},
+    project::Project,
+};
+
+/// Notes this close together start as one chord. Played chords are never exact.
+const TOGETHER: Tick = 20;
+
+/// Where a row of notes from one time to another starts. Taken places are left out.
+pub fn row(blocks: &[Block], from: Tick, to: Tick, ticks: u32, pitch: Pitch) -> Vec<Tick> {
+    let ticks = Tick::from(ticks.max(1));
+    let first = if to < from {
+        from - ((from - to).div_ceil(ticks) * ticks).min(from / ticks * ticks)
+    } else {
+        from
+    };
+    let last = from.max(to);
+    (0..)
+        .map(|index| first + index * ticks)
+        .take_while(|start| *start <= last)
+        .filter(|start| {
+            !blocks.iter().any(|block| {
+                block.pitch == pitch && block.written.0 < start + ticks && block.written.1 > *start
+            })
+        })
+        .collect()
+}
+
+/// Marks that belong to the whole length of a note, not to its start or end.
+fn lasts(mark: &Articulation) -> bool {
+    matches!(
+        mark,
+        Articulation::Vibrato
+            | Articulation::MeasuredVibrato(_)
+            | Articulation::Harmonic { .. }
+            | Articulation::HarmonicTechnique { .. }
+            | Articulation::TremoloPicking { .. }
+            | Articulation::AmplitudeTremolo { .. }
+            | Articulation::PalmMute
+            | Articulation::DeadNote
+            | Articulation::GhostNote
+            | Articulation::LetRing
+    )
+}
+
+impl<L> History<L> {
+    /// Writes a row of equal notes and returns their first parts.
+    pub fn paint(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: &[Tick],
+        ticks: u32,
+        pitch: Pitch,
+    ) -> Result<Vec<Uuid>> {
+        let Some(first) = at.first() else {
+            return Ok(Vec::new());
+        };
+        let starts = starts(&project.song);
+        self.run(project, "Paint notes", spot(&starts, *first), |project| {
+            let end = *starts.last().unwrap_or(&0);
+            let track = view.track(project)?;
+            let new = at
+                .iter()
+                .map(|&at| {
+                    let note = roll::plain_note(track, &starts, at, pitch);
+                    (roll::span(at, ticks, end), note, None)
+                })
+                .collect();
+            roll::put(project, view, new)
+        })
+    }
+
+    /// Cuts a note in two and returns both.
+    pub fn slice(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        id: Uuid,
+        at: Tick,
+    ) -> Result<Vec<Uuid>> {
+        let blocks = timed(chosen(project, view, &[id])?)?;
+        let block = blocks[0].clone();
+        let (from, to) = block.written;
+        if at <= from || at >= to {
+            return fail("The cut has to be inside the note. A finer grid gives more places.");
+        }
+        self.run(project, "Slice note", near(project, &blocks), |project| {
+            let Some(note) = whole(view.track(project)?, &block) else {
+                return fail("That note no longer exists.");
+            };
+            let mut second = note;
+            second.id = Uuid::new_v4();
+            (second.tie_to, second.fingering) = (None, None);
+            second
+                .articulations
+                .retain(|mark| lasts(mark) || roll::leaves(mark));
+            let position = block.position.filter(|_| !block.spare);
+            let first = Move {
+                span: (from, at),
+                pitch: block.pitch,
+                block,
+            };
+            roll::replace_at(project, view, vec![first], true)?;
+            // What leads out of the note now stands on the second half.
+            drop_leaving(project, view, id)?;
+            let new = roll::put(project, view, vec![((at, to), second, position)])?;
+            Ok(vec![id, new[0]])
+        })
+    }
+
+    /// Joins notes of the same pitch that follow each other. Returns the notes that are left.
+    pub fn glue(&mut self, project: &mut Project, view: View, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        let picked = timed(chosen(project, view, ids)?)?;
+        let mut groups: Vec<Vec<Block>> = Vec::new();
+        let mut open: BTreeMap<Pitch, usize> = BTreeMap::new();
+        // An unselected note in between keeps its neighbors apart.
+        for block in blocks(project, view).into_iter().filter(|b| !b.grace) {
+            if !picked.iter().any(|other| other.id() == block.id()) {
+                open.remove(&block.pitch);
+            } else if let Some(group) = open.get(&block.pitch) {
+                groups[*group].push(block);
+            } else {
+                open.insert(block.pitch, groups.len());
+                groups.push(vec![block]);
+            }
+        }
+        if groups.iter().all(|group| group.len() < 2) {
+            return fail("Select two or more notes of the same pitch that follow each other.");
+        }
+        let left = groups.iter().map(|group| group[0].id()).collect();
+        self.run(project, "Glue notes", near(project, &picked), |project| {
+            for group in groups.into_iter().filter(|group| group.len() > 1) {
+                let head = group[0].clone();
+                let id = head.id();
+                let end = group.iter().map(|block| block.written.1).max();
+                let tail = group.iter().max_by_key(|block| block.written.1);
+                let leaving: Vec<_> = tail
+                    .and_then(|block| whole(view.track(project).ok()?, block))
+                    .into_iter()
+                    .flat_map(|note| note.articulations)
+                    .filter(roll::leaves)
+                    .collect();
+                roll::erase(project, view, group[1..].to_vec())?;
+                drop_leaving(project, view, id)?;
+                let joined = Move {
+                    span: (head.written.0, end.unwrap_or(head.written.1)),
+                    pitch: head.pitch,
+                    block: head,
+                };
+                roll::replace_at(project, view, vec![joined], true)?;
+                // Marks that no longer fit are dropped with the other broken links.
+                let last = chosen(project, view, &[id])?.remove(0);
+                if let Some(note) = last
+                    .ids
+                    .last()
+                    .and_then(|id| note_mut(view.track_mut(project).ok()?, *id))
+                {
+                    note.articulations.extend(leaving);
+                }
+            }
+            Ok(left)
+        })
+    }
+
+    /// Ends each note where the next selected one starts. A single note reaches to the next
+    /// note of the part.
+    pub fn connect(&mut self, project: &mut Project, view: View, ids: &[Uuid]) -> Result<()> {
+        let picked = timed(chosen(project, view, ids)?)?;
+        let mut onsets: Vec<Tick> = if picked.len() == 1 {
+            blocks(project, view)
+                .iter()
+                .filter(|block| !block.grace)
+                .map(|block| block.written.0)
+                .collect()
+        } else {
+            picked.iter().map(|block| block.written.0).collect()
+        };
+        onsets.sort_unstable();
+        let next = |from: Tick| {
+            let index = onsets.partition_point(|onset| *onset < from + TOGETHER);
+            onsets.get(index).copied()
+        };
+        if picked.iter().all(|block| next(block.written.0).is_none()) {
+            return fail("There is no later note to connect to.");
+        }
+        self.run(project, "Quick legato", near(project, &picked), |project| {
+            let end = *starts(&project.song).last().unwrap_or(&0);
+            let moves = picked
+                .iter()
+                .map(|block| {
+                    let (from, to) = block.written;
+                    let mut to = next(from).unwrap_or(to);
+                    if from < end {
+                        to = to.min(end);
+                    }
+                    Move {
+                        span: (from, to),
+                        pitch: block.pitch,
+                        block: block.clone(),
+                    }
+                })
+                .collect();
+            roll::replace_at(project, view, moves, true)
+        })
+    }
+}
+
+/// Takes away the marks that lead out of a note.
+fn drop_leaving(project: &mut Project, view: View, id: Uuid) -> Result<()> {
+    let block = chosen(project, view, &[id])?.remove(0);
+    let track = view.track_mut(project)?;
+    for id in &block.ids {
+        if let Some(note) = note_mut(track, *id) {
+            note.articulations.retain(|mark| !roll::leaves(mark));
+        }
+    }
+    if let Some(spare) = track.spare.iter_mut().find(|spare| spare.note.id == id) {
+        spare.note.articulations.retain(|mark| !roll::leaves(mark));
+    }
+    Ok(())
+}

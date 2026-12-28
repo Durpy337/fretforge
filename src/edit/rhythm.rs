@@ -453,38 +453,41 @@ pub(super) fn plain(track: &mut Track, place: Place, voice: u16) -> Result<()> {
     Ok(())
 }
 
-/// Tuplets name the first note of each slot. Keep those names right after notes change.
+/// Tuplets name a note of each slot. Keep those names right after notes change or move away.
 pub(super) fn relink_tuplets(song: &mut Song) {
     for track in &mut song.tracks {
         if track.tuplets.is_empty() {
             continue;
         }
-        let mut chords = std::collections::HashMap::<_, Vec<(u32, Uuid)>>::new();
-        let mut ids = std::collections::HashSet::new();
+        let mut chords = std::collections::HashMap::<_, Vec<(u32, Vec<Uuid>)>>::new();
         for event in &track.events {
-            let notes = event_notes(event);
-            ids.extend(notes.iter().map(|note| note.id));
-            if let Some(first) = notes.iter().find(|note| grace_link(note).is_none()) {
+            let notes = event_notes(event).iter();
+            let ids: Vec<_> = notes
+                .filter(|note| grace_link(note).is_none())
+                .map(|note| note.id)
+                .collect();
+            if !ids.is_empty() {
                 chords
                     .entry((event.measure, event.voice))
                     .or_default()
-                    .push((event.offset_ticks, first.id));
+                    .push((event.offset_ticks, ids));
             }
         }
         for group in &mut track.tuplets {
             let chords = chords.get(&(group.measure, group.voice));
             for member in &mut group.members {
-                if member.note.is_some_and(|id| ids.contains(&id)) {
-                    continue;
+                let slot = member.offset..member.offset + member.duration;
+                let mut here = chords
+                    .into_iter()
+                    .flatten()
+                    .filter(|(offset, _)| slot.contains(offset))
+                    .flat_map(|(_, ids)| ids.iter().copied());
+                if !member
+                    .note
+                    .is_some_and(|id| here.clone().any(|at| at == id))
+                {
+                    member.note = here.next();
                 }
-                member.note = chords.and_then(|chords| {
-                    chords
-                        .iter()
-                        .find(|(offset, _)| {
-                            (member.offset..member.offset + member.duration).contains(offset)
-                        })
-                        .map(|(_, id)| *id)
-                });
             }
         }
     }

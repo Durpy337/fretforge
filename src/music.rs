@@ -1,6 +1,7 @@
 //! Provider-independent score and instrument data.
 mod articulation;
 mod articulation_validation;
+mod chord;
 mod instrument;
 mod performance;
 mod rhythm;
@@ -12,6 +13,7 @@ pub use articulation::{
     ImportedArticulation, PitchCurve, PitchPoint, SpanTechnique, TransitionTechnique, VibratoSpec,
     VibratoWidth,
 };
+pub use chord::ChordKind;
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
 pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};

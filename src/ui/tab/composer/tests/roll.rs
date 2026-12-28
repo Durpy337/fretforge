@@ -648,3 +648,46 @@ fn notes_of_other_parts_are_shown_but_never_touched() {
     page.frame(vec![]);
     assert_eq!(page.at(480, 52), before);
 }
+
+#[test]
+fn the_chord_tool_writes_a_whole_chord_from_its_root() {
+    use fretforge::music::ChordKind;
+    let mut page = Page::roll();
+    page.app.session.composer.roll.tool = Tool::Chord;
+    page.app.session.composer.roll.chord = ChordKind::Minor;
+    let before = page.project().clone();
+    let pitches = |page: &Page| page.sounds().iter().map(|n| n.2).collect::<Vec<_>>();
+    page.click(page.at(480, 45));
+    assert_eq!(pitches(&page), [45, 52, 57, 60, 64]);
+    assert!(
+        page.sounds()
+            .iter()
+            .all(|note| (note.0, note.1) == (480, 960))
+    );
+    assert_eq!(page.picked(), 5, "the chord is selected");
+    // A click on one of its notes selects that note and writes nothing.
+    let written = page.project().clone();
+    page.click(page.at(480, 52));
+    assert_eq!(page.picked(), 1);
+    assert_eq!(page.project(), &written);
+    page.press(Key::Z, CTRL);
+    assert_eq!(page.project(), &before, "one step");
+    // Pointing alone changes nothing, and neither does a root without a shape.
+    page.frame(vec![Event::PointerMoved(page.at(960, 45))]);
+    page.frame(vec![]);
+    assert_eq!(page.project(), &before);
+    let shown = |page: &Page| {
+        let (_, shape) = page.app.session.composer.roll.preview.clone().unwrap();
+        shape.map(|shape| shape.iter().map(|at| at.fret).collect::<Vec<_>>())
+    };
+    assert_eq!(shown(&page).unwrap(), [0, 2, 2, 1, 0]);
+    page.app.session.composer.roll.chord = ChordKind::Power;
+    page.frame(vec![Event::PointerMoved(page.at(960, 45))]);
+    assert_eq!(shown(&page).unwrap(), [0, 2, 2], "follows the chosen type");
+    page.click(page.at(960, 40));
+    assert_eq!(pitches(&page), [40, 47, 52]);
+    // Enter writes at the cursor with the same tool.
+    page.press(Key::Z, CTRL);
+    page.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(page.sounds().len(), 3);
+}

@@ -8,7 +8,7 @@ use eframe::egui::{
 use fretforge::{
     audio::bank::Preset,
     edit::{self, Block, Length, NoteClip, Place, View},
-    music::{self, Fingering, Pitch, ScaleKind, Tick, Track, Tuning},
+    music::{self, ChordKind, Fingering, Pitch, ScaleKind, Tick, Track, Tuning},
     project::Project,
     transport::State,
 };
@@ -52,13 +52,18 @@ pub(super) enum Tool {
     Draw,
     Paint,
     Slice,
+    Chord,
 }
 
-const TOOLS: [(Tool, &str, &str); 3] = [
+const TOOLS: [(Tool, &str, &str); 4] = [
     (Tool::Draw, "Draw", "write, move, select"),
     (Tool::Paint, "Paint", "drag a row of notes"),
     (Tool::Slice, "Slice", "click a note to cut it"),
+    (Tool::Chord, "Chord", "click the root note"),
 ];
+
+/// Song version, part, time, pitch and type of a chord.
+type Stamp = (u64, View, (Tick, Tick), i16, ChordKind);
 
 /// Notes of the other parts, in order of their start.
 pub(super) struct Ghosts {
@@ -78,6 +83,10 @@ pub(super) struct Roll {
     /// Steps in ticks. Zero follows no grid, which only recorded parts allow.
     pub grid: u32,
     pub tool: Tool,
+    /// What the chord tool writes.
+    pub chord: ChordKind,
+    /// The chord under the pointer: what it was found for, and its shape.
+    pub preview: Option<(Stamp, Result<Vec<Fingering>, String>)>,
     drag: Option<Drag>,
     /// Notes the held right button has passed over. They go when it is let go.
     sweep: Option<(Pos2, Vec<Uuid>)>,
@@ -113,6 +122,8 @@ impl Default for Roll {
             pitch: None,
             grid: 120,
             tool: Tool::default(),
+            chord: ChordKind::default(),
+            preview: None,
             drag: None,
             sweep: None,
             blocks: None,
@@ -438,6 +449,7 @@ impl FretForge {
             return;
         };
         let recorded = track.performance.is_some();
+        let generation = self.session.generation;
         let timeline = self.session.playback.timeline();
         let starts = timeline.starts().to_vec();
         let end = starts.last().copied().unwrap_or(0);
@@ -828,6 +840,7 @@ impl FretForge {
                     Act::Pick(ids, false)
                 }
                 Some(block) => Act::Pick(vec![block.id()], true),
+                None if tool == Tool::Chord => Act::Stamp(slot(at), scale.pitch(at.y)),
                 None => Act::Write(slot(at), scale.pitch(at.y)),
             });
         }
@@ -1023,6 +1036,66 @@ impl FretForge {
                     p.error
                 };
                 painter.rect_filled(rect, 3, fill.gamma_multiply(0.7));
+            }
+        }
+        // The chord that a click would write, with its frets.
+        let stamping = hover.filter(|at| {
+            tool == Tool::Chord && roll.drag.is_none() && roll.sweep.is_none() && hit(*at).is_none()
+        });
+        let mut refused = None;
+        if let Some(at) = stamping {
+            let (start, pitch) = (slot(at), scale.pitch(at.y));
+            let mut to = start + Tick::from(ticks);
+            if start < end {
+                to = to.min(end);
+            }
+            let wanted = (generation, view, (start, to), pitch, roll.chord);
+            if roll
+                .preview
+                .as_ref()
+                .is_none_or(|(made, _)| *made != wanted)
+            {
+                let kind = roll.chord;
+                let found =
+                    edit::chord_shape(project, view, blocks, (start, to), Pitch(pitch), kind);
+                roll.preview = Some((wanted, found.map_err(|error| error.0)));
+            }
+            let cell = |pitch: i16| {
+                Rect::from_min_max(
+                    pos2(scale.x(start as f64) + 0.5, scale.y(pitch) + 0.5),
+                    pos2(scale.x(to as f64) - 0.5, scale.y(pitch) + row - 0.5),
+                )
+            };
+            match roll.preview.as_ref().map(|(_, found)| found) {
+                Some(Ok(shape)) => {
+                    for position in shape {
+                        let Ok(pitch) = tuning.pitch_at(*position) else {
+                            continue;
+                        };
+                        let rect = cell(pitch.0);
+                        painter.rect(
+                            rect,
+                            3,
+                            p.accent.gamma_multiply(0.45),
+                            Stroke::new(1.0_f32, p.accent),
+                            StrokeKind::Inside,
+                        );
+                        if rect.width() >= 13.0 {
+                            painter.with_clip_rect(rect.intersect(notes)).text(
+                                rect.left_center() + vec2(5.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                position.fret,
+                                FontId::new((row * 0.7).min(15.0), Type::Button.font().family),
+                                p.text,
+                            );
+                        }
+                    }
+                }
+                Some(Err(reason)) => {
+                    painter.rect_filled(cell(pitch), 3, p.error.gamma_multiply(0.5));
+                    refused = Some(reason.clone());
+                }
+                None => {}
             }
         }
         let slicing = hover
@@ -1312,7 +1385,16 @@ impl FretForge {
             && slicing.is_none()
             && let Some(at) = hover
         {
-            hover_help(ui, &response, at, hit(at), scale, tuning);
+            match refused.filter(|_| playable(tuning, scale.pitch(at.y))) {
+                Some(reason) => {
+                    let mut target = response.clone();
+                    target.rect = Rect::from_center_size(at, vec2(2.0, row));
+                    target.interact_rect = target.rect;
+                    ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                    tooltips::show(&target, reason);
+                }
+                None => hover_help(ui, &response, at, hit(at), scale, tuning),
+            }
         } else if let Some(Drag::Size { .. }) = roll.drag {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         } else if let Some(Drag::Move { .. }) = roll.drag {
@@ -1358,14 +1440,27 @@ impl FretForge {
             );
             ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect))
         };
-        let button = tool_button(&mut beside("roll_tool", 0.0), tool);
-        toolbar::popup(&button, area, 250.0, "Tool", |ui| {
+        let button = tool_button(&mut beside("roll_tool", 0.0), tool, roll.chord);
+        toolbar::popup(&button, area, 290.0, "Tool", |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (option, name, use_for) in TOOLS {
                 let label = format!("{name}, {use_for}");
                 if design::list_row(ui, tool == option, name, use_for, &label).clicked() {
                     roll.tool = option;
-                    ui.close();
+                    // A chord still needs its type.
+                    if option != Tool::Chord {
+                        ui.close();
+                    }
+                }
+            }
+            if roll.tool == Tool::Chord {
+                ui.separator();
+                ui.label(Type::Secondary.text("Chord type"));
+                for kinds in ChordKind::ALL.chunks(4) {
+                    let kinds: Vec<_> = kinds.iter().map(|kind| (*kind, kind.name())).collect();
+                    if design::choices(ui, &mut roll.chord, &kinds) {
+                        ui.close();
+                    }
                 }
             }
         });
@@ -1522,6 +1617,10 @@ impl FretForge {
                 }
                 self.session.composer.reveal = false;
             }
+            Act::Stamp(tick, pitch) => {
+                self.stamp_chord(ctx, view, tick, pitch);
+                self.session.composer.reveal = false;
+            }
             Act::Slice(id, tick) => {
                 self.reshape(ctx, view, |history, project| {
                     history.slice(project, view, id, tick)
@@ -1673,6 +1772,26 @@ impl FretForge {
             self.hear_selected();
         }
         written.is_some()
+    }
+
+    /// Writes a chord of the chosen type and selects its notes.
+    fn stamp_chord(&mut self, ctx: &egui::Context, view: View, tick: Tick, root: i16) {
+        let composer = &self.session.composer;
+        let kind = composer.roll.chord;
+        let ticks = composer.roll.kept.unwrap_or(composer.length.ticks());
+        let written = self.edit(ctx, |history, project, view, _| {
+            history.stamp(project, view, tick, ticks, Pitch(root), kind)
+        });
+        if let Some(ids) = written {
+            self.pick_notes(view, ids);
+            let roll = &self.session.composer.roll;
+            let notes = roll.all().iter();
+            let pitches: Vec<_> = notes
+                .filter(|block| roll.picked.contains(&block.id()))
+                .map(|block| block.pitch)
+                .collect();
+            self.hear_pitches(&pitches);
+        }
     }
 
     /// Writes the fret that was chosen on the fretboard or in the list of positions.
@@ -1925,6 +2044,10 @@ impl FretForge {
             }
             Input::Write => {
                 let pitch = composer.roll.pitch.unwrap_or(60);
+                if composer.roll.tool == Tool::Chord {
+                    self.stamp_chord(ctx, view, tick, pitch);
+                    return true;
+                }
                 self.write_pitch(ctx, view, tick, pitch, None);
             }
             Input::Tidy => self.tidy_notes(ctx),
@@ -2025,6 +2148,8 @@ enum Act {
     Paint(Vec<Tick>, u32, i16),
     /// Cuts a note in two.
     Slice(Uuid, Tick),
+    /// Writes a chord on a root note.
+    Stamp(Tick, i16),
     Mark(ScoreMark, Rect),
     Cursor(Place),
     /// Right-click on a measure.
@@ -2207,7 +2332,7 @@ fn piano(
 }
 
 /// The button of the tool menu, with a picture of the current tool.
-fn tool_button(ui: &mut Ui, tool: Tool) -> Response {
+fn tool_button(ui: &mut Ui, tool: Tool, chord: ChordKind) -> Response {
     let name = TOOLS
         .iter()
         .find(|(option, ..)| *option == tool)
@@ -2237,6 +2362,12 @@ fn tool_button(ui: &mut Ui, tool: Tool) -> Response {
                         part(x, -2.5, 5.0);
                     }
                 }
+                Tool::Chord => {
+                    for y in [-7.5, -2.5, 2.5] {
+                        let rect = Rect::from_min_size(center + vec2(-6.0, y), vec2(12.0, 3.5));
+                        painter.rect_filled(rect, 1.0, ink);
+                    }
+                }
                 Tool::Slice => {
                     part(-8.0, -2.5, 6.0);
                     part(2.0, -2.5, 6.0);
@@ -2249,7 +2380,12 @@ fn tool_button(ui: &mut Ui, tool: Tool) -> Response {
             }
         },
     );
-    tooltips::show(&button, format!("Tool: {name}"));
+    let kind = if tool == Tool::Chord {
+        format!(", {}", chord.name())
+    } else {
+        String::new()
+    };
+    tooltips::show(&button, format!("Tool: {name}{kind}"));
     button
 }
 

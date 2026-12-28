@@ -636,6 +636,10 @@ impl FretForge {
     }
 
     fn hear_pitch(&mut self, pitch: fretforge::music::Pitch) {
+        self.hear_pitches(&[pitch]);
+    }
+
+    fn hear_pitches(&mut self, pitches: &[fretforge::music::Pitch]) {
         let Some(view) = self.view() else {
             return;
         };
@@ -648,7 +652,7 @@ impl FretForge {
         if let Ok(track) = view.track(project) {
             self.composer
                 .sound
-                .play(track, pitch, &self.preferences.audio);
+                .play(track, pitches, &self.preferences.audio);
         }
     }
 

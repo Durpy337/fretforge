@@ -153,3 +153,85 @@ fn quick_legato_reaches_the_next_selected_note() {
     assert!(desk.sounds().contains(&(480, 960, 40)));
     assert!(desk.connect(&[b]).is_err());
 }
+
+#[test]
+fn a_stamped_chord_is_one_step_in_a_playable_shape() {
+    let mut desk = Desk::new(2);
+    let stamp = |desk: &mut Desk, at, root, kind| {
+        desk.history
+            .stamp(&mut desk.project, desk.view, at, 480, Pitch(root), kind)
+    };
+    let before = desk.project.clone();
+    let ids = stamp(&mut desk, 480, 40, ChordKind::Major).unwrap();
+    let frets: Vec<_> = ids
+        .iter()
+        .map(|id| desk.note(*id).fingering.unwrap())
+        .map(|at| (at.string, at.fret))
+        .collect();
+    assert_eq!(frets, [(0, 0), (1, 2), (2, 2), (3, 1), (4, 0), (5, 0)]);
+    let pitches: Vec<_> = desk.sounds().iter().map(|note| note.2).collect();
+    assert_eq!(pitches, [40, 47, 52, 56, 59, 64]);
+    desk.check();
+    desk.undo();
+    assert_eq!(desk.project, before);
+
+    // A held note keeps its string, and the chord goes around it.
+    let held = desk.write(
+        0,
+        0,
+        5,
+        3,
+        Length {
+            value: 0,
+            ..QUARTER
+        },
+    );
+    let ids = stamp(&mut desk, 480, 45, ChordKind::Minor).unwrap();
+    assert_eq!(desk.note(held).fingering.unwrap().fret, 3);
+    assert!(
+        ids.iter()
+            .all(|id| desk.note(*id).fingering.unwrap().string < 5)
+    );
+    desk.check();
+    let before = desk.project.clone();
+    assert!(stamp(&mut desk, 480, 45, ChordKind::Major).is_err());
+    assert!(stamp(&mut desk, 1920, 88, ChordKind::Major).is_err());
+    assert_eq!(desk.project, before);
+
+    // Past the end the chord waits beside the song in the same shape.
+    let ids = stamp(&mut desk, 3840, 43, ChordKind::Power).unwrap();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(
+        desk.spare(),
+        [(3840, 4320, 43), (3840, 4320, 50), (3840, 4320, 55)]
+    );
+    desk.check();
+}
+
+#[test]
+fn chords_can_be_stamped_in_triplets_and_in_an_arrangement() {
+    let mut desk = Desk::new(1);
+    desk.view = desk.arrange();
+    for at in [0, 160, 320] {
+        let ids = desk
+            .history
+            .stamp(
+                &mut desk.project,
+                desk.view,
+                at,
+                160,
+                Pitch(38),
+                ChordKind::Power,
+            )
+            .unwrap();
+        let found = desk.blocks();
+        let mut positions = ids.iter().map(|id| {
+            let block = found.iter().find(|block| block.id() == *id).unwrap();
+            block.position.unwrap()
+        });
+        // Drop D plays power chords with one finger, or none.
+        assert!(positions.all(|at| at.fret == 0));
+    }
+    assert_eq!(desk.sounds().len(), 9);
+    desk.check();
+}

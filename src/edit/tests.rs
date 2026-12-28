@@ -4,8 +4,8 @@ use super::*;
 use crate::{
     audio::repeats::PlaybackMap,
     music::{
-        Articulation, Direction, HarmonicKind, Instrument, Meter, Mixer, Scale, ScaleKind, Tempo,
-        TransitionTechnique, VibratoWidth,
+        Articulation, ChordKind, Direction, HarmonicKind, Instrument, Meter, Mixer, Scale,
+        ScaleKind, Tempo, TransitionTechnique, VibratoWidth,
     },
     recording::{
         Marker, Milliseconds, Recording,

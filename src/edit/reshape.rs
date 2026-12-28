@@ -1,15 +1,16 @@
 //! Piano roll tools that write or reshape several notes at once.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use uuid::Uuid;
 
 use super::{
-    History, Result, View, fail, note_mut,
+    EditError, History, Result, View, fail, note_mut,
     roll::{self, Block, Move, blocks, chosen, near, spot, timed, whole},
     starts,
 };
 use crate::{
-    music::{Articulation, Pitch, Tick},
+    arrangement,
+    music::{Articulation, ChordKind, Fingering, Pitch, Tick},
     project::Project,
 };
 
@@ -34,6 +35,40 @@ pub fn row(blocks: &[Block], from: Tick, to: Tick, ticks: u32, pitch: Pitch) -> 
             })
         })
         .collect()
+}
+
+/// The shape a chord would get here, with the root as its lowest note. Notes that sound at the
+/// same time keep their strings.
+pub fn chord_shape(
+    project: &Project,
+    view: View,
+    blocks: &[Block],
+    (from, to): (Tick, Tick),
+    root: Pitch,
+    kind: ChordKind,
+) -> Result<Vec<Fingering>> {
+    let tuning = view.tuning(project)?;
+    let near = || {
+        blocks
+            .iter()
+            .filter(|block| block.written.0 < to && block.written.1 > from)
+    };
+    let busy: BTreeSet<u32> = near()
+        .filter_map(|block| block.position)
+        .map(|position| position.string)
+        .collect();
+    let sounding: BTreeSet<Pitch> = near().map(|block| block.pitch).collect();
+    if let Some(shape) = arrangement::shape(tuning, root, kind, &busy, &sounding) {
+        return Ok(shape);
+    }
+    let free = BTreeSet::new();
+    if arrangement::shape(tuning, root, kind, &free, &BTreeSet::new()).is_some() {
+        fail("The chord doesn't fit beside the notes that are playing there.")
+    } else {
+        fail(&format!(
+            "No playable shape for this chord starts on {root}. Try a lower root."
+        ))
+    }
 }
 
 /// Marks that belong to the whole length of a note, not to its start or end.
@@ -77,6 +112,33 @@ impl<L> History<L> {
                     (roll::span(at, ticks, end), note, None)
                 })
                 .collect();
+            roll::put(project, view, new)
+        })
+    }
+
+    /// Writes a chord in a playable shape and returns its notes from the lowest string up.
+    pub fn stamp(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        ticks: u32,
+        root: Pitch,
+        kind: ChordKind,
+    ) -> Result<Vec<Uuid>> {
+        let starts = starts(&project.song);
+        let span = roll::span(at, ticks, *starts.last().unwrap_or(&0));
+        let shape = chord_shape(project, view, &blocks(project, view), span, root, kind)?;
+        self.run(project, "Write chord", spot(&starts, at), |project| {
+            let new = shape
+                .into_iter()
+                .map(|position| {
+                    let pitch = view.tuning(project)?.pitch_at(position);
+                    let pitch = pitch.map_err(|error| EditError(error.to_string()))?;
+                    let note = roll::plain_note(view.track(project)?, &starts, at, pitch);
+                    Ok((span, note, Some(position)))
+                })
+                .collect::<Result<_>>()?;
             roll::put(project, view, new)
         })
     }

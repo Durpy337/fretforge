@@ -2,6 +2,12 @@
 
 Finished milestone sections moved verbatim from [HANDOFF.md](HANDOFF.md), newest first. Read this file only by targeted search. Status lines, paths and next steps describe the time of writing.
 
+## Milestone 010-C2: steps 1 and 2
+
+**010-C2, step 1 (faster writing) is built and pushed.** Rules are in `src/edit/reshape.rs`, the page in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C5.exe`. Tried live: both menus, slice, glue, duplicate past the end. The user tested all features and found one fault: dragging a note out of a triplet failed with "Invalid tuplet". Fixed in `relink_tuplets`, and notes dragged together now trade strings.
+
+**010-C2, step 2 (ghost notes and scales) is built and pushed.** Code: `src/music/scale.rs`, `History::set_scale`, and the View menu in `src/ui/tab/composer/roll.rs`. Test app: `target/ui-menus/FretForge-010-C6.exe`. All checks passed (447 and 433 tests). Tried live in both themes and at 1000 x 560: the menu, ghost notes, hiding one part, and choosing a scale. Next concrete step: step 3 (chord stamps).
+
 ## Milestones 010-A to 010-C: live checks and feedback
 
 - **Tried live on Windows 10 at 125%:** all of 010-A's main actions, the techniques row and its menus, grace notes, both boxes opened from the score, the warning before notes are removed, opening the Tempo editor, both themes and a 1000 x 560 window with the folded button.

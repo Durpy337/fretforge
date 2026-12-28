@@ -5,6 +5,7 @@
 ### Milestone 010-C2 — More piano roll tools
 
 - **Paint** writes a row of notes while you drag, and **Slice** cuts a note in two. Choose a tool with the button beside the grid.
+- **Chord** writes a whole chord when you click its root. Choose from 12 types, and the app picks a playable shape for your tuning.
 - **Duplicate** (Ctrl+B) repeats the selected notes right after themselves.
 - **Glue** joins notes of the same pitch, and **Quick legato** stretches notes to the next one.
 - Hold the right mouse button and sweep over notes to delete them.

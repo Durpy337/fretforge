@@ -1,4 +1,4 @@
-//! Plays a note as it is written.
+//! Plays a note or a chord as it is written.
 use std::time::{Duration, Instant};
 
 use fretforge::{
@@ -24,8 +24,10 @@ struct Preview {
     instrument: Instrument,
     settings: Settings,
     pitches: std::ops::RangeInclusive<i16>,
-    /// A note asked for before the output was ready.
-    waiting: Option<(Pitch, Instant)>,
+    /// The chord in the measure after the last single note.
+    chord: Vec<Pitch>,
+    /// The measure asked for before the output was ready.
+    waiting: Option<(i16, Instant)>,
     stop: Option<Instant>,
 }
 
@@ -34,20 +36,23 @@ impl Sound {
         self.preview = None;
     }
 
-    pub fn play(&mut self, track: &Track, pitch: Pitch, settings: &Settings) {
+    /// Plays pitches together.
+    pub fn play(&mut self, track: &Track, pitches: &[Pitch], settings: &Settings) {
         let now = Instant::now();
         let mut settings = settings.clone();
         settings.silent = false;
         let fits = self.preview.as_ref().is_some_and(|preview| {
             preview.instrument == track.instrument
                 && preview.settings == settings
-                && preview.pitches.contains(&pitch.0)
+                && preview.slot(pitches).is_some()
         });
         if !fits {
-            self.preview = Preview::new(track, pitch, settings);
+            self.preview = Preview::new(track, pitches, settings);
         }
-        if let Some(preview) = &mut self.preview {
-            preview.waiting = Some((pitch, now));
+        if let Some(preview) = &mut self.preview
+            && let Some(slot) = preview.slot(pitches)
+        {
+            preview.waiting = Some((slot, now));
             preview.update(now);
         }
     }
@@ -61,15 +66,28 @@ impl Sound {
 }
 
 impl Preview {
-    fn new(track: &Track, pitch: Pitch, settings: Settings) -> Option<Self> {
+    /// The measure that holds these pitches.
+    fn slot(&self, pitches: &[Pitch]) -> Option<i16> {
+        match pitches {
+            [pitch] => {
+                let at = pitch.0 - self.pitches.start();
+                self.pitches.contains(&pitch.0).then_some(at)
+            }
+            [] => None,
+            chord => (self.chord == chord).then_some(self.pitches.end() - self.pitches.start() + 1),
+        }
+    }
+
+    fn new(track: &Track, pitches: &[Pitch], settings: Settings) -> Option<Self> {
         let open = track.instrument.tuning.as_ref()?;
-        let low = open.open_strings().iter().min()?.0.min(pitch.0).max(0);
+        let low = open.open_strings().iter().min()?.0;
+        let low = low.min(pitches.iter().min()?.0).max(0);
         let high = open.open_strings().iter().max()?.0;
         let high = (high + open.fret_count().min(127) as i16)
-            .max(pitch.0)
+            .max(pitches.iter().max()?.0)
             .min(127);
         let mut song = Song::blank();
-        song.measures = vec![song.measures[0].clone(); usize::try_from(high - low + 1).ok()?];
+        song.measures = vec![song.measures[0].clone(); usize::try_from(high - low + 2).ok()?];
         let mut source = track.clone();
         source.id = Uuid::new_v4();
         source.mixer.solo = false;
@@ -77,21 +95,33 @@ impl Preview {
         source.performance = None;
         source.articulation_spans.clear();
         source.tuplets.clear();
-        source.events = (low..=high)
+        let chord = if pitches.len() > 1 {
+            pitches.to_vec()
+        } else {
+            Vec::new()
+        };
+        let single = (low..=high).map(|pitch| vec![Pitch(pitch)]);
+        source.events = single
+            .chain(Some(chord.clone()).filter(|chord| !chord.is_empty()))
             .enumerate()
-            .map(|(measure, pitch)| Event {
+            .map(|(measure, pitches)| Event {
                 measure: measure as u32,
                 voice: 0,
                 offset_ticks: 0,
                 duration_ticks: 720,
-                kind: EventKind::Chord(vec![Note {
-                    id: Uuid::new_v4(),
-                    pitch: Pitch(pitch),
-                    fingering: None,
-                    velocity: 95,
-                    tie_to: None,
-                    articulations: Vec::new(),
-                }]),
+                kind: EventKind::Chord(
+                    pitches
+                        .into_iter()
+                        .map(|pitch| Note {
+                            id: Uuid::new_v4(),
+                            pitch,
+                            fingering: None,
+                            velocity: 95,
+                            tie_to: None,
+                            articulations: Vec::new(),
+                        })
+                        .collect(),
+                ),
             })
             .collect();
         song.tracks.push(source);
@@ -102,6 +132,7 @@ impl Preview {
             instrument: track.instrument.clone(),
             settings,
             pitches: low..=high,
+            chord,
             waiting: None,
             stop: None,
         })
@@ -109,15 +140,14 @@ impl Preview {
 
     fn update(&mut self, now: Instant) -> bool {
         self.audition.update(now);
-        if let Some((pitch, asked)) = self.waiting
+        if let Some((slot, asked)) = self.waiting
             && !self.audition.pending_setup()
         {
             self.waiting = None;
             // A note that is long past would only be confusing.
             if self.audition.synthesized() && now - asked < Duration::from_secs(2) {
                 self.audition.pause(now);
-                let slot = f64::from(pitch.0 - self.pitches.start());
-                self.audition.seek_seconds(slot * SLOT, now);
+                self.audition.seek_seconds(f64::from(slot) * SLOT, now);
                 self.audition.play(now);
                 self.stop = Some(now + HEARD);
             }

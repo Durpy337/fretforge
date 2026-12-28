@@ -1,5 +1,8 @@
 //! Physical fingering and derived-score operations, independent of the UI.
 mod search;
+mod shapes;
+
+pub use shapes::shape;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

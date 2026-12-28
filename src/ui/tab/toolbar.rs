@@ -13,8 +13,8 @@ use crate::ui::{
     video::sync::Projection,
 };
 
-const HIT: f32 = 32.0;
-const GAP: f32 = 4.0;
+pub(super) const HIT: f32 = 32.0;
+pub(super) const GAP: f32 = 4.0;
 const LAYOUT_WIDTH: f32 = 40.0;
 const QUICK_MIXER: &str = "Instrument volumes";
 
@@ -207,7 +207,7 @@ impl FretForge {
         navigation
     }
 
-    fn practice_tuning_width(&self, ui: &Ui) -> f32 {
+    pub(super) fn practice_tuning_width(&self, ui: &Ui) -> f32 {
         let Some(document) = &self.session.document else {
             return 0.0;
         };
@@ -240,7 +240,13 @@ impl FretForge {
         })
     }
 
-    fn instrument_controls(&mut self, ui: &mut Ui, bounds: Rect, width: f32, tuning_width: f32) {
+    pub(super) fn instrument_controls(
+        &mut self,
+        ui: &mut Ui,
+        bounds: Rect,
+        width: f32,
+        tuning_width: f32,
+    ) {
         let viewer = &mut self.session.practice;
         let Some(document) = &mut self.session.document else {
             return;
@@ -402,7 +408,7 @@ impl FretForge {
         self.session.practice.viewport.reveal = true;
     }
 
-    fn practice_view_controls(&mut self, ui: &mut Ui, bounds: Rect) {
+    pub(super) fn practice_view_controls(&mut self, ui: &mut Ui, bounds: Rect) {
         let display = &mut self.preferences.tablature;
         let previous = display.mode;
         let caption = if display.mode == Mode::Wrapped {
@@ -523,7 +529,7 @@ fn mix_toggle(ui: &mut Ui, glyph: &str, name: &str, value: &mut bool) {
     }
 }
 
-fn divider(ui: &mut Ui) {
+pub(super) fn divider(ui: &mut Ui) {
     let (_, rect) = ui.allocate_space(vec2(7.0, 22.0));
     ui.painter().vline(
         rect.center().x,
@@ -532,13 +538,18 @@ fn divider(ui: &mut Ui) {
     );
 }
 
-fn icon_control(ui: &mut Ui, label: &str, icon: Icon, selected: Option<bool>) -> Response {
+pub(super) fn icon_control(
+    ui: &mut Ui,
+    label: &str,
+    icon: Icon,
+    selected: Option<bool>,
+) -> Response {
     let button = toolbar_button(ui, label, "", Some(icon), HIT, false, selected);
     tooltips::show(&button, label);
     button
 }
 
-fn toolbar_button(
+pub(super) fn toolbar_button(
     ui: &mut Ui,
     label: &str,
     caption: &str,
@@ -599,7 +610,7 @@ fn toolbar_button(
 }
 
 /// Anchor within the central pane so the WebView child cannot cover a command.
-fn popup<R>(
+pub(super) fn popup<R>(
     button: &Response,
     bounds: Rect,
     width: f32,

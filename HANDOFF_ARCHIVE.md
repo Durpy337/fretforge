@@ -688,3 +688,14 @@ Built from the chosen layouts 1B, 2A, 3A, 4A, 5A and 6A with every control kept.
 - **Frame pacing (D):** `src/ui/pace.rs` measures the display interval, then sleeps through most of the wait. The user asked to skip render-time measurements in this step, so its effect is unmeasured.
 
 Formatting, locked check, strict Clippy and locked builds passed for both configurations. Locked tests passed 353 by default and 339 with `--offline --no-default-features`, with ten opt-ins skipped in each. Live on Windows 10 at 125%: all five themes, custom color and reset, bold and off gradients, light and dark, wrapped and horizontal, 1280 x 720 and 2020 x 1340, the logo in two themes and with reduced motion, Edge Sweep on buttons, icons and swatches, and Assisted Sync from selection through preview, apply and undo with a loaded video. Not tested live: 1366 x 768, reduced motion for Edge Sweep, the offline build beyond startup, Windows 11, other scales and a second display. Screenshots are in `C:/RustProjects/FretForge_UI_Design/Progress/008-D.3-C` and `008-D.3-D`.
+
+## Milestone 009 — Smarter fingerings
+
+**Milestone 009 (smarter fingerings)** is finished, approved, committed and pushed. The user chose the core work only. A playing-style choice, manual fixing of a note and difficulty hints were not approved.
+
+- **Solver:** `src/arrangement/search.rs` plans the whole passage with up to 48 open alternatives. [ARRANGEMENT_ENGINE.md](ARRANGEMENT_ENGINE.md) describes the costs. `Unit` in `src/arrangement.rs` carries times in seconds, slides, bends, palm mutes and taps.
+- **Overlap rule:** a ringing note may be picked again at the same fret, but only after its written end (`Unit::release`). Otherwise the saved project fails validation.
+- **Scores, old to new:** on 14 practice passages, hand travel 2,953 to 1,814 mm, rushed jumps 5 to 0, broken techniques 2 to 0. Across the test files, notes without a position 551 to 468. A 7,200-note part takes 0.15 s instead of 0.06 s (optimized).
+- **Weaker spot:** Copper Switchyard's own tab matches slightly less often (216 to 202 of 314 notes), although the hand travels less.
+- **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (368 and 354 tests, 11 opt-ins skipped in each). Not yet tried in the running app.
+- **User's verdict:** played the six pairs in `target/ui-menus/fingerings-before-after.html` on 2026-12-27 and found every new tab much better than the old one.

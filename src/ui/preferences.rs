@@ -73,6 +73,8 @@ pub struct Preferences {
     pub practice_instrument: Option<super::tab::tuning::Settings>,
     pub recent_projects: Vec<std::path::PathBuf>,
     pub tablature: super::tab::Display,
+    /// Whether Composer shows its fretboard.
+    pub composer_fretboard: bool,
     pub audio: fretforge::audio::device::Settings,
     pub last_master_volume: Option<u8>,
     pub search: super::search::Preferences,
@@ -116,6 +118,7 @@ impl Default for Preferences {
             practice_instrument: None,
             recent_projects: Vec::new(),
             tablature: Default::default(),
+            composer_fretboard: false,
             audio: Default::default(),
             last_master_volume: None,
             search: Default::default(),

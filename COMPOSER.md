@@ -1,0 +1,75 @@
+# Composer design (Milestone 010)
+
+Status: 010-A and 010-B are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-C to 010-E have not started, and each needs its own approval.
+
+## Stages
+
+- **010-A:** write and edit tablature, with undo and redo.
+- **010-B:** techniques, tempo and time signature editing in the same undo history.
+- **010-C:** piano roll.
+- **010-D:** standard notation.
+- **010-E:** chord and scale libraries, and theory tools.
+
+Each stage needs its own approval.
+
+## Research
+
+| Source | What it shows |
+| --- | --- |
+| [Guitar Pro 8 shortcuts](https://www.guitar-pro.com/docs/gp8/appendix/shortcuts) | Arrows move between beats and strings. `R` is rest, `L` tie, `.` dot, `/` triplet, `Ins` inserts a bar and `Alt+Up/Down` are Move Up and Move Down. `+` makes notes shorter and `-` longer. Its shortcuts cannot be changed. |
+| [MuseScore tablature handbook](https://handbook.musescore.org/idiomatic-notation/guitar/entering-and-editing-tablature-notation) | A box marks the active string and digits enter frets. `Ctrl+Up/Down` or dragging moves a note to a neighboring string at the same pitch, only if that string is free and can play it. |
+| [TuxGuitar](https://github.com/helge17/tuxguitar) | Open source editor in Java under the LGPL. Useful for comparing behavior. No code will be copied. |
+| [rust-music-theory](https://docs.rs/crate/rust-music-theory/latest) | Chords, scales and intervals, listed as MIT. A candidate for 010-E. |
+| [music-notation](https://www.dsebastien.net/music-notation-library/) | Finds chord voicings from notes for any tuning, listed as MIT. A reference for 010-E, where the FretForge solver could judge the shapes. |
+
+Licenses come from the project pages or search listings. Check the license files before adding any dependency. 010-A needs no new dependency.
+
+## 010-A behavior
+
+- **Cursor:** marks one string at one beat. Left and Right move by beat, Up and Down by string.
+- **Fret typing:** digits write a note at the cursor with the chosen length. A second digit typed quickly makes a two-digit fret. The cursor stays, so a chord is built by moving to another string. Frets beyond the instrument are refused with a message.
+- **Lengths:** whole to 32nd, dotted and triplet. The length applies to the next note, or to the selection.
+- **Full measures:** rests fill the empty space, so a measure is never too short or too long. A longer note replaces what follows it in the measure. A note that would cross the barline is refused with a message.
+- **Measures:** insert, delete and append.
+- **Selection:** Shift with arrows, or drag. Delete, copy, cut and paste work on it.
+- **Suggested positions:** `N` opens a pitch box. The choices are ranked by the fingering solver, using the notes around the cursor.
+- **Fingering fix:** `Alt+Up/Down` moves a note to the next string at the same pitch, and a menu lists every possible position. A string that is in use is shown as unavailable.
+- **Undo and redo:** `Ctrl+Z` and `Ctrl+Y`, one step per action, separate for each open song.
+- **Sound:** a new note is heard when it is written. Space plays from the cursor.
+
+- **Fretboard:** hidden or shown by a beveled **Show Fretboard** / **Hide Fretboard** label in the middle of the bottom divider. The divider curves around the label. While hidden, the divider is the top edge of the player bar, so the score loses no space. Shown, the divider and label rise with the fretboard. The choice is remembered. Clicking a fret writes that note at the cursor. Dots show where the selected note can be played, clicking one moves it, and a string in use is dimmed. While hidden, the same choices open in a menu beside the note. Reduced motion turns off the sliding.
+
+Practice stays read-only. Saving keeps using the existing save commands, and imported source files are never written.
+
+## 010-B behavior
+
+Built with layout A, approved on 2026-12-27: a techniques row below the toolbar, folding into one Techniques button in narrow windows. Drawing: `target/ui-menus/proposals/composer-techniques.html`.
+
+- **Techniques:** hammer-on and pull-off (`H`), slides (`S`, picked `Shift+S`, in and out), bends (`B`), vibrato (`V`, wide `Shift+V`), palm mute (`P`), let ring (`I`), dead note (`X`), harmonics (`Y` for natural, others in the menu), ghost (`O`), accent (`;`), staccato (`!`), grace notes (`G`), and tremolo picking, tapping, dip and dive bomb from the menu.
+- **Rules:** a technique applies to the selected note or selection, and the same action removes it. Hammer-on or pull-off follows from the next note on the same string, and flips if a pitch change reverses it. With no such note, a message says so.
+- **Grace notes:** take a 32nd note of time from the note before, or from the main note when played on the beat. Removing one gives the time back. The cursor moves to the new note so a fret can be typed at once. A hammer-on or slide written earlier keeps pointing at the main note.
+- **Tempo:** click the mark on the score or use the options menu. The full Tempo editor stays, and its changes join the same undo history, also when it is opened from Practice.
+- **Time signature:** applies to all tracks, for one measure or until the next change. Longer measures get rests. Shorter ones remove notes that no longer fit, after a warning.
+- **`B`** means Bend in Composer. It still sets the loop end in Practice.
+- **New songs** open in Composer, at the user's request (2026-12-27). Opening a saved project keeps the current page.
+- **Sound:** tapping is shown but does not change the sound.
+- **Left out:** trill, pick strokes, slap, pop, sweeps, scrapes, rasgueado and volume tremolo. They can be imported and shown.
+- **In no stage yet:** editing repeats, alternate endings and section names.
+
+## How it fits the code
+
+- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
+- An undo step stores only what changed. The history keeps at most 500 steps.
+- The file format did not change, and there are no new dependencies.
+- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
+- The page uses the Practice score view through `Viewport::edit`. Practice never sets it, so it stays read-only.
+- `Audition::retime_later` follows an edit at once and prepares its sound 0.45 s after the last edit, or when playback starts.
+- `Places` in `practice_controls.rs` holds the loop, bookmarks and recording loop that move with the measures.
+
+## Rules for connected data
+
+- **Saved arrangements:** they store string and fret by note ID, and the pitch must match. Changing a pitch or deleting a note removes that entry in the same undo step.
+- **Fingering fixes:** they change the view being edited, either the original track or the chosen arrangement, and leave the other alone.
+- **Ties, slides and hammer-ons:** deleting a note removes links that point to it.
+- **Video sync, loops and bookmarks:** adding or removing measures moves everything after them. Sync points store the measure structure they were made with, so they need to be moved with the music, with a warning if a synced measure is deleted.
+- **Imported MIDI:** its notes do not sit on a grid. 010-A allows fingering fixes, new pitches and deleting there. Rhythm editing for those tracks waits for the piano roll.

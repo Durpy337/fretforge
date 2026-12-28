@@ -23,6 +23,16 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Click anywhere in the score to play from there. Hover over a note for its pitch, string, fret and length.
 - A searchable notation guide.
 
+### Composer
+
+- Write and edit tablature with the keyboard or mouse, with undo and redo.
+- Note lengths from whole to 32nd, dotted notes, triplets, rests and ties. Measures always stay full.
+- Cut, copy and paste, and add or delete measures.
+- Type a note name to get suggested positions, or move a note to another string at the same pitch.
+- A fretboard you can show or hide, for writing and moving notes.
+- Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
+- Click a tempo or time signature on the score to change it.
+
 ### Practice
 
 - Playback speed from 25% to 200%.
@@ -98,7 +108,7 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 | Go to tab 1–8 / last tab | Ctrl+1–8 / Ctrl+9 |
 | Play or pause | Space |
 | Turn loop on or off | L |
-| Set loop start / end | A / B |
+| Set loop start / end | A / B (in Composer, B adds a bend) |
 | Metronome / count-in | M / C |
 | Close a menu or leave Focus view | Esc |
 
@@ -108,7 +118,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Before the first public release**
 
-- **Composer:** edit tablature, standard notation and a piano roll together, with techniques, undo and redo.
+- **More in Composer:** a piano roll and standard notation.
 - Testing on Windows 11, choosing an open-source license, and preparing a release to download.
 
 **Composer tools**
@@ -123,6 +133,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 - Community song collections and more song sources.
 - Playback of local audio recordings, and automatic alignment with a score.
 - More instrument recordings, amplifier effects and audio plugins.
+- Improv Mode: highlight fretboard notes that fit the chords of a YouTube video while you play along.
 - An optional docked fretboard.
 - Download counts in online search.
 - An optional retro FM sound collection.

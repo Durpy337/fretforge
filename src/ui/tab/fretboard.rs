@@ -33,7 +33,7 @@ fn string_y(string: usize, count: usize) -> f32 {
     }
 }
 
-fn inlays(start: u16, end: u16, capo: u16) -> impl Iterator<Item = (u16, bool)> {
+pub(super) fn inlays(start: u16, end: u16, capo: u16) -> impl Iterator<Item = (u16, bool)> {
     (start.saturating_add(1)..=end).filter_map(move |fret| match (capo.saturating_add(fret)) % 12 {
         0 => Some((fret, true)),
         3 | 5 | 7 | 9 => Some((fret, false)),

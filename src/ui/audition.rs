@@ -46,7 +46,12 @@ pub(super) struct Audition {
     preview_seek_count: Option<(f64, u16)>,
     played: bool,
     parked: bool,
+    /// When sound for an edited song should be prepared.
+    rebuild: Option<Instant>,
 }
+
+/// Typing pauses this long before sound is prepared again.
+const REBUILD_DELAY: Duration = Duration::from_millis(450);
 
 /// CPU-side setup. A stale worker can drop this result without opening a device.
 pub(super) struct Prepared {
@@ -108,6 +113,7 @@ impl Audition {
         self.output = None;
         self.pending.clear();
         self.job = None;
+        self.rebuild = None;
         self.status.clear();
         if self.parked {
             return;
@@ -153,6 +159,30 @@ impl Audition {
     }
 
     pub(super) fn retime(&mut self, song: &Song, now: Instant) {
+        self.follow_song(song, now);
+        self.reconfigure(self.settings.clone(), Some(song));
+    }
+
+    /// Follows an edit at once, but prepares its sound only after editing pauses.
+    pub(super) fn retime_later(&mut self, song: &Song, now: Instant) {
+        self.follow_song(song, now);
+        self.rebuild = Some(now + REBUILD_DELAY);
+    }
+
+    /// Prepares sound for an edited song. Returns how long that still has to wait.
+    pub(super) fn rebuild_if_due(&mut self, song: Option<&Song>, now: Instant) -> Option<Duration> {
+        let due = self.rebuild?;
+        if self.parked || song.is_none() {
+            self.rebuild = None;
+        } else if now >= due || self.state() == State::Playing {
+            self.reconfigure(self.settings.clone(), song);
+        } else {
+            return Some(due - now);
+        }
+        None
+    }
+
+    fn follow_song(&mut self, song: &Song, now: Instant) {
         self.update(now);
         let (_, _, expanded_tick) = self.transport.expanded_position(now);
         let was_stopped = self.state() == State::Stopped;
@@ -172,7 +202,6 @@ impl Audition {
             self.transport.seek_seconds(seconds, now);
         }
         self.set_bounds(self.bounds, self.enabled, now);
-        self.reconfigure(self.settings.clone(), Some(song));
     }
 
     pub fn output(&self) -> Option<&Output> {

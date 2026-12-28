@@ -2,6 +2,29 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 010-B — Techniques, tempo and time signature
+
+- A techniques row in **Composer** adds hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes and harmonics. **More** holds ghost notes, accents, staccato, tremolo picking, tapping, grace notes, dips and dive bombs. Choosing a technique again removes it.
+- Most techniques have a key, such as H, S, B, V and P. In Composer, B now adds a bend instead of setting the loop end. Practice keeps its keys.
+- Narrow windows fold the row into one **Techniques** button.
+- Click a tempo or time signature on the score to change it, or use the options menu.
+- A time signature can change one measure or every measure until the next change. FretForge asks before removing notes that no longer fit.
+- A new song opens in Composer instead of Home.
+- Techniques, tempo and time signature join undo and redo. So do changes made in the Tempo editor, also from Practice.
+
+### Milestone 010-A — Write and edit tabs
+
+- **Composer** writes and edits tablature. Move with the arrow keys or click, then type a fret.
+- Notes can be whole to 32nd, dotted or triplet, with rests and ties. Measures always stay full, and an edit that does not fit shows a short message.
+- Undo and redo every edit, separately for each open song.
+- Select with Shift and the arrow keys or by dragging, then cut, copy, paste or delete.
+- Add and delete measures. Loops, bookmarks, tempos and sync points move with the music, and FretForge asks before deleting a synced measure.
+- **Add note** takes a name such as E3 and suggests where to play it.
+- Move a note to another string at the same pitch, from a menu beside it or with Alt+Up and Alt+Down.
+- **Show Fretboard** opens a fretboard below the score. It shows every place the selected note can be played, and clicking a fret writes or moves a note.
+- A new note is heard as it is written, and Space plays from the cursor.
+- Imported MIDI performances allow new pitches, positions and deleting. Their rhythm cannot be edited yet.
+
 ### Milestone 009 — Smarter fingerings
 
 - Automatic fingerings look at the whole passage, so the hand stays in position and moves when the music gives it time.

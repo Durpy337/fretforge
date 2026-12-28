@@ -2,6 +2,7 @@
 
 pub mod arrangement;
 pub mod audio;
+pub mod edit;
 pub mod engraving;
 pub mod import;
 pub mod midi_export;

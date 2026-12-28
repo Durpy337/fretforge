@@ -1,4 +1,5 @@
 //! Practice workspace and the native tablature viewer.
+mod composer;
 mod follow;
 mod fretboard;
 mod glow;
@@ -34,6 +35,7 @@ use super::{
     projects::Transition,
     video::{PreviewAction, sync::Projection},
 };
+pub(super) use composer::{Composer, ComposerTools};
 pub(super) use viewport::ScrubPhase;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -525,6 +527,8 @@ impl FretForge {
                             }
                             viewer.selecting_loop = false;
                         }
+                        // Only Composer turns editing on.
+                        viewport::Interaction::Edit(_) | viewport::Interaction::Mark(..) => {}
                         viewport::Interaction::Anchor { measure, tick } => {
                             advanced_action = Some(PreviewAction::Select { measure, tick });
                         }

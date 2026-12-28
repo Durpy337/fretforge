@@ -31,6 +31,7 @@ pub(super) struct Session {
     pub generation: u64,
     pub personal: Personal,
     pub practice: Practice,
+    pub composer: super::tab::Composer,
     pub video: video::Panel,
     pub tempo_editor: Option<tempo::Editor>,
     pub last_import_report: Option<String>,
@@ -205,6 +206,7 @@ impl FretForge {
         self.session.video.park();
         next.video.transfer_runtime(&mut self.session.video);
         self.session.practice.park();
+        self.session.composer.park();
 
         // The dialog owns its worker. Cancel before handing the active target to
         // another document. A canceled job remains bounded until it exits.

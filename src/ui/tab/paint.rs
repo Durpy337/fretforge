@@ -115,6 +115,80 @@ fn centered_fret(painter: &Painter, rect: Rect, label: &str, size: f32, color: C
 }
 
 impl Scene<'_> {
+    /// Paints the selection and the column being edited below the notes. Returns the box around
+    /// the active string.
+    pub(super) fn paint_edit(&self, ui: &Ui, edit: &super::viewport::EditView) -> Option<Rect> {
+        let layout = self.layout;
+        let m = layout.metrics;
+        let accent = crate::ui::design::Palette::of(ui).accent;
+        if let Some((from, to)) = edit.selection {
+            for system in &layout.systems[layout.visible_systems(self.bounds)] {
+                let top = system.top + system.staff - 11.0 * m.unit;
+                let bottom = top + layout.staff_height + 22.0 * m.unit;
+                for index in layout.visible_measures(system, self.bounds) {
+                    let spec = &self.score.measures[index];
+                    let (start, end) = (from.max(spec.start), to.min(spec.end));
+                    if start >= end {
+                        continue;
+                    }
+                    let geom = &layout.measures[index];
+                    let x = |tick: Tick| {
+                        geom.x_at(tick as f64, spec.start, spec.end, 6.0 * m.unit) - 12.0 * m.unit
+                    };
+                    let left = if start == from { x(start) } else { geom.x };
+                    let right = if end == spec.end {
+                        geom.x + geom.width
+                    } else {
+                        x(end)
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(self.at(left, top), self.at(right, bottom)),
+                        4,
+                        accent.gamma_multiply(0.20),
+                    );
+                }
+            }
+        }
+        let index = layout.measure_at(edit.tick as f64);
+        // Grace notes are drawn beside the note they lead to, even across a barline.
+        let grace = edit.note.and_then(|id| {
+            (index..layout.measures.len().min(index + 2)).find_map(|index| {
+                let geom = &layout.measures[index];
+                geom.columns.iter().enumerate().find_map(|(at, column)| {
+                    let source = &self.score.measures[index].columns[at];
+                    column
+                        .glyphs
+                        .iter()
+                        .find(|g| g.grace && source.events[g.event].notes[g.note].id == id)
+                        .map(|g| (index, geom.x + column.x + g.rect.center().x))
+                })
+            })
+        });
+        let index = grace.map_or(index, |(index, _)| index);
+        let geom = layout.measures.get(index)?;
+        let spec = &self.score.measures[index];
+        let system = &layout.systems[geom.system];
+        let x = grace.map_or_else(
+            || geom.x_at(edit.tick as f64, spec.start, spec.end, 6.0 * m.unit),
+            |(_, x)| x,
+        );
+        let staff = system.top + system.staff;
+        let half = if grace.is_some() { 10.0 } else { 14.0 } * m.unit;
+        ui.painter().rect_filled(
+            Rect::from_min_max(
+                self.at(x - half, staff - 11.0 * m.unit),
+                self.at(x + half, staff + layout.staff_height + 11.0 * m.unit),
+            ),
+            5,
+            accent.gamma_multiply(0.09),
+        );
+        let center = self.at(x, staff + edit.row as f32 * m.gap);
+        Some(Rect::from_center_size(
+            center,
+            vec2(2.0 * half, 21.0 * m.unit),
+        ))
+    }
+
     pub(super) fn recording_line(&self, tick: f64) -> Option<[Pos2; 2]> {
         let (_, p) = self.layout.point_at(tick)?;
         let left = self.bounds.left()
@@ -538,10 +612,10 @@ impl Scene<'_> {
             }
         }
         let heading_top = system.top + system.ending_space;
-        let heading = if self.layout.options.changes_only && !data.meter_changed && !system_start {
-            &data.heading_short
-        } else {
+        let heading = if self.meter_shown(index, system_start) {
             &data.heading
+        } else {
+            &data.heading_short
         };
         let heading_at = self.at(left + 8.0 * m.unit, heading_top + 12.0 * m.unit);
         let mut badged = false;
@@ -621,14 +695,7 @@ impl Scene<'_> {
             let col = &measure.columns[col_idx];
             let source = &data.columns[col_idx];
             let x = left + col.x;
-            let tempo = if self.layout.options.changes_only {
-                source
-                    .tempo
-                    .filter(|_| source.tempo_changed)
-                    .or_else(|| (system_start && col_idx == 0).then_some(data.initial_tempo))
-            } else {
-                source.tempo
-            };
+            let tempo = self.tempo_shown(index, col_idx, system_start);
             if let Some(tempo) = tempo {
                 self.paint_tempo(
                     painter,
@@ -770,6 +837,80 @@ impl Scene<'_> {
                 palette.secondary,
             );
         }
+    }
+
+    fn meter_shown(&self, measure: usize, system_start: bool) -> bool {
+        !self.layout.options.changes_only
+            || system_start
+            || self.score.measures[measure].meter_changed
+    }
+
+    fn tempo_shown(&self, measure: usize, column: usize, system_start: bool) -> Option<u32> {
+        let data = &self.score.measures[measure];
+        let source = &data.columns[column];
+        if self.layout.options.changes_only {
+            source
+                .tempo
+                .filter(|_| source.tempo_changed)
+                .or_else(|| (system_start && column == 0).then_some(data.initial_tempo))
+        } else {
+            source.tempo
+        }
+    }
+
+    /// The time signature or tempo mark under a point on the screen.
+    pub(super) fn score_mark(
+        &self,
+        ui: &Ui,
+        at: Pos2,
+    ) -> Option<(super::viewport::ScoreMark, Rect)> {
+        use super::viewport::ScoreMark;
+        let layout = self.layout;
+        let m = layout.metrics;
+        let font = FontId::proportional(m.text_font);
+        let size = |text: String| {
+            ui.painter()
+                .layout_no_wrap(text, font.clone(), Color32::WHITE)
+                .size()
+        };
+        for system in &layout.systems[layout.visible_systems(self.bounds)] {
+            let heading_top = system.top + system.ending_space;
+            let row = self.at(0.0, heading_top).y..=self.at(0.0, heading_top + 40.0 * m.unit).y;
+            if !row.contains(&at.y) {
+                continue;
+            }
+            for index in layout.visible_measures(system, self.bounds) {
+                let start = index == system.range.start;
+                let left = layout.measures[index].x;
+                let data = &self.score.measures[index];
+                if self.meter_shown(index, start)
+                    && let Some(meter) = data.heading.split("   ").nth(1)
+                {
+                    let lead = size(format!("{}   ", index + 1)).x;
+                    let text = size(meter.into());
+                    let middle = self.at(left + 8.0 * m.unit, heading_top + 12.0 * m.unit);
+                    let rect = Rect::from_min_size(middle + vec2(lead, -text.y / 2.0), text)
+                        .expand2(vec2(5.0, 3.0));
+                    if rect.contains(at) {
+                        return Some((ScoreMark::Meter(index), rect));
+                    }
+                }
+                for (column, geometry) in layout.measures[index].columns.iter().enumerate() {
+                    let Some(tempo) = self.tempo_shown(index, column, start) else {
+                        continue;
+                    };
+                    let text = size(format!("= {}", f64::from(tempo) / 1000.0));
+                    let width = text.x + 9.0 * m.unit;
+                    let middle = self.at(left + geometry.x, heading_top + 30.0 * m.unit);
+                    let rect =
+                        Rect::from_center_size(middle, vec2(width, text.y)).expand2(vec2(5.0, 2.0));
+                    if rect.contains(at) {
+                        return Some((ScoreMark::Tempo(geometry.tick), rect));
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn paint_tempo(

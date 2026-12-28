@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,19 +12,24 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-009.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-009-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-B2.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-B-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
-**Milestone 009 (smarter fingerings)** is finished, approved, committed and pushed. Give the user a summary of the next milestone before starting it. The user chose the core work only. A playing-style choice, manual fixing of a note and difficulty hints were not approved.
+**Milestones 010-A (write and edit tabs) and 010-B (techniques, tempo and time signature)** are built, tested, committed and pushed. [COMPOSER.md](COMPOSER.md) holds the design, the code map and the rules for connected data.
 
-- **Solver:** `src/arrangement/search.rs` plans the whole passage with up to 48 open alternatives. [ARRANGEMENT_ENGINE.md](ARRANGEMENT_ENGINE.md) describes the costs. `Unit` in `src/arrangement.rs` carries times in seconds, slides, bends, palm mutes and taps.
-- **Overlap rule:** a ringing note may be picked again at the same fret, but only after its written end (`Unit::release`). Otherwise the saved project fails validation.
-- **Scores, old to new:** on 14 practice passages, hand travel 2,953 to 1,814 mm, rushed jumps 5 to 0, broken techniques 2 to 0. Across the test files, notes without a position 551 to 468. A 7,200-note part takes 0.15 s instead of 0.06 s (optimized).
-- **Weaker spot:** Copper Switchyard's own tab matches slightly less often (216 to 202 of 314 notes), although the hand travels less.
-- **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (368 and 354 tests, 11 opt-ins skipped in each). Not yet tried in the running app.
-- **User's verdict:** played the six pairs in `target/ui-menus/fingerings-before-after.html` on 2026-12-27 and found every new tab much better than the old one.
+- **Code:** `src/edit` holds every editing rule and the undo history, without GUI code. `src/ui/tab/composer.rs` and its folder draw the page.
+- **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (402 and 388 tests, 11 opt-ins skipped in each). One test makes 3,000 random edits, including 010-B's, and undoes them all.
+- **Tried live on Windows 10 at 125%:** all of 010-A's main actions, the techniques row and its menus, grace notes, both boxes opened from the score, the warning before notes are removed, opening the Tempo editor, both themes and a 1000 x 560 window with the folded button.
+- **Not tried live:** written notes and techniques by ear, dragging a selection, Ctrl and Alt shortcuts and typing in the tempo box (automated tests cover shortcuts and typing), and deleting a synced measure.
+- **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
+
+Next: 010-C (piano roll) needs a summary and approval first.
+
+**Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
+
+009 (smarter fingerings) is finished and in the archive.
 
 008-D.4 (usability, accessibility and speed) is finished and in the archive.
 

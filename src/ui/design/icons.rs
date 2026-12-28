@@ -67,6 +67,9 @@ pub(crate) enum Icon {
     More,
     Metronome,
     Help,
+    Undo,
+    Redo,
+    Trash,
     Brand,
 }
 

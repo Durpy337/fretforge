@@ -192,3 +192,19 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Tips for controls stacked in a column open to the right (`tooltips::show_beside`).
 - Esc closes the frontmost list or menu first, then the window behind it.
 - **Instrument volumes** sits after Fretboard in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.
+
+## 010-A Composer
+
+- One toolbar row, built like Practice. Narrow windows move lengths, marks and word buttons into menus. The options menu always lists every command with its key.
+- The cursor is a 2 px accent box on one string, with a faint column behind the beat. A selection is a stronger accent band.
+- **Show Fretboard** is a beveled, fully rounded label centered on the divider. The divider curves around it and is the top edge of the player bar while the fretboard is hidden. Neutral outline at rest, accent on hover. It slides for 0.22 s, or not at all with reduced motion.
+- On the fretboard, a filled dot is the selected note, an accent outline is another place to play it, and a gray dot is a string in use.
+- Edits that cannot be made show a short message at the bottom left of the score for five seconds.
+
+## 010-B Techniques, tempo and time signature
+
+- The techniques row sits below the Composer toolbar. Buttons light up when the selected note has the technique. When it does not fit, one **Techniques** button in the toolbar replaces it.
+- Buttons with an arrow open a panel below them. The Bend panel stays open so size and shape can be set together.
+- Tempo and time signature marks get an outline and a tip on hover, in Composer only. Clicking opens a small box beside the mark. While it is open, keys do not edit the score.
+- A change that would remove notes says how many and needs **Change anyway**.
+- The cursor sits on a grace note with a smaller box.

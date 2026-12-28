@@ -31,7 +31,7 @@ pub(in crate::ui) struct Personal {
     bookmarks: Vec<Bookmark>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Bookmark {
     name: String,
     notes: String,
@@ -67,6 +67,75 @@ impl Bookmark {
                 });
         }
         (self.tick < timeline.end()).then_some(self.tick)
+    }
+}
+
+/// Everything outside the project that names a place in the song. Editing measures moves it.
+#[derive(Clone, PartialEq)]
+pub(super) struct Places {
+    bounds: (Option<Tick>, Option<Tick>),
+    bookmarks: Vec<Bookmark>,
+    recording: fretforge::recording::practice::Settings,
+}
+
+impl Places {
+    pub fn read(session: &crate::ui::sessions::Session) -> Self {
+        Self {
+            bounds: session.playback.bounds,
+            bookmarks: session.personal.bookmarks.clone(),
+            recording: session.video.practice.settings,
+        }
+    }
+
+    pub fn store(self, session: &mut crate::ui::sessions::Session) {
+        session.playback.bounds = self.bounds;
+        session.personal.bookmarks = self.bookmarks;
+        session.video.practice.settings = self.recording;
+    }
+
+    /// A bookmark on a deleted note stays at the same place in the song.
+    pub fn release_notes(&mut self, song: &Song) {
+        for bookmark in &mut self.bookmarks {
+            if let Some(id) = bookmark.note
+                && !song
+                    .tracks
+                    .iter()
+                    .flat_map(|track| &track.events)
+                    .any(|event| {
+                        matches!(&event.kind, EventKind::Chord(notes)
+                            if notes.iter().any(|note| note.id == id))
+                    })
+            {
+                bookmark.note = None;
+            }
+        }
+    }
+}
+
+impl fretforge::edit::Local for Places {
+    fn shift(&mut self, shift: &fretforge::edit::Shift) {
+        self.bounds = match self.bounds {
+            (Some(a), Some(b)) => match shift.range((a, b)) {
+                Some((a, b)) => (Some(a), Some(b)),
+                None => (None, None),
+            },
+            (a, b) => (a.map(|a| shift.point(a)), b.map(|b| shift.end(b))),
+        };
+        for bookmark in &mut self.bookmarks {
+            bookmark.tick = shift.point(bookmark.tick);
+            bookmark.range = bookmark.range.and_then(|range| shift.range(range));
+        }
+        if let Some([old, new]) = shift.structures()
+            && self.recording.structure == Some(old)
+        {
+            self.recording.structure = Some(new);
+            self.recording.bounds = match self.recording.bounds {
+                (Some(a), Some(b)) => shift
+                    .expanded_range((a, b))
+                    .map_or((None, None), |(a, b)| (Some(a), Some(b))),
+                _ => (None, None),
+            };
+        }
     }
 }
 
@@ -162,7 +231,8 @@ impl FretForge {
             || self.new_song.is_some()
             || self.pending_midi_export.is_some()
             || self.import_dialog.is_open()
-            || self.catalog_search.is_open();
+            || self.catalog_search.is_open()
+            || self.composer_box_open();
         let editing = ctx
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
@@ -207,6 +277,7 @@ impl FretForge {
         if !self.show_transport() {
             return;
         }
+        self.composer_keys(ctx);
         if self.session.source == crate::ui::PlaybackSource::YouTube {
             #[cfg(all(windows, feature = "webview2"))]
             if consume(Key::Space, Modifiers::NONE) {

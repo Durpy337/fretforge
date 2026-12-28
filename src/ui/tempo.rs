@@ -1,5 +1,5 @@
 //! Edit authored tempo events on the written score axis.
-use std::{mem, time::Instant};
+use std::time::Instant;
 
 use eframe::egui::{self, DragValue, Ui};
 use fretforge::{
@@ -274,18 +274,22 @@ impl FretForge {
         }
     }
 
-    fn apply_tempo_map(&mut self, tempos: Vec<Tempo>, now: Instant) -> Result<(), ValidationError> {
+    pub(super) fn apply_tempo_map(
+        &mut self,
+        tempos: Vec<Tempo>,
+        now: Instant,
+    ) -> Result<(), ValidationError> {
         let Some(document) = &mut self.session.document else {
             return Ok(());
         };
         if document.project.song.tempos == tempos {
             return Ok(());
         }
-        let previous = mem::replace(&mut document.project.song.tempos, tempos);
-        if let Err(error) = document.project.validate() {
-            document.project.song.tempos = previous;
-            return Err(error);
-        }
+        // Shared with Composer, so undo there covers this too.
+        self.session
+            .composer
+            .set_tempos(&mut document.project, tempos)
+            .map_err(|error| ValidationError(error.0))?;
         self.session.playback.retime(&document.project.song, now);
         self.session.generation = self.session.generation.wrapping_add(1);
         document.mark_changed();

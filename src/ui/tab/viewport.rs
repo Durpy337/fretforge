@@ -21,7 +21,41 @@ use super::{
 type ScoreKey = (u64, Uuid, bool);
 type Selection = (Tick, Option<Uuid>);
 
+/// What Composer shows on the score.
+#[derive(Clone, Copy)]
+pub(super) struct EditView {
+    pub tick: Tick,
+    pub row: usize,
+    /// The note at the cursor.
+    pub note: Option<Uuid>,
+    pub selection: Option<(Tick, Tick)>,
+    /// Scroll just enough to show the cursor.
+    pub reveal: bool,
+}
+
+/// A press or drag on the score while editing.
+#[derive(Clone, Copy)]
+pub(super) struct EditPoint {
+    pub measure: usize,
+    pub tick: Tick,
+    pub row: Option<usize>,
+    pub note: Option<Uuid>,
+    /// Extends the selection instead of moving the cursor.
+    pub extend: bool,
+    /// A finished click, rather than the start of a drag.
+    pub clicked: bool,
+}
+
+/// A mark above the staff that can be changed in Composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScoreMark {
+    Meter(usize),
+    Tempo(Tick),
+}
+
 pub(super) enum Interaction {
+    Edit(EditPoint),
+    Mark(ScoreMark, Rect),
     Seek { sounding: Selection },
     SelectSync(Tick),
     Anchor { measure: usize, tick: Tick },
@@ -126,6 +160,12 @@ pub(super) struct Viewport {
     pub select_sync: bool,
     pub sync_selection: Option<Tick>,
     pub preview_playback: Option<PreviewPlayback>,
+    pub edit: Option<EditView>,
+    /// Where the editing cursor was drawn.
+    pub edit_rect: Option<Rect>,
+    /// The mark under the pointer.
+    #[cfg(test)]
+    pub hovered_mark: Option<ScoreMark>,
     preview_drag: Option<PreviewDrag>,
     drag_start: Option<Tick>,
     boundary_drag: Option<super::loop_view::Boundary>,
@@ -271,7 +311,9 @@ impl Viewport {
                 })
             })
         })?;
-        let height = ui.available_height().max(100.0);
+        let height = ui
+            .available_height()
+            .max(if self.edit.is_some() { 40.0 } else { 100.0 });
         let size = Vec2::new(
             self.rect
                 .map_or_else(|| ui.available_width(), |r| r.width()),
@@ -414,6 +456,25 @@ impl Viewport {
         } else if !playing || manual || gesture {
             self.follow.reset_motion();
         }
+        if let Some(edit) = self.edit.filter(|edit| edit.reveal)
+            && let Some((system, point)) = layout.point_at(edit.tick as f64)
+        {
+            let system = &layout.systems[system];
+            let mut goal = desired.unwrap_or(self.offset);
+            goal.y = goal
+                .y
+                .max(system.top + system.height + 20.0 - size.y)
+                .min(system.top);
+            // When the system is taller than the view, the active string matters most.
+            let row = system.top + system.staff + edit.row as f32 * layout.metrics.gap;
+            goal.y = goal.y.max(row + 34.0 * layout.metrics.unit - size.y);
+            let margin = 60.0 * layout.metrics.unit;
+            goal.x = goal
+                .x
+                .max(point.x + margin - size.x)
+                .min((point.x - layout.gutter - margin).max(0.0));
+            desired = Some(goal.clamp(Vec2::ZERO, limit));
+        }
         if display.mode == Mode::Horizontal && layout.size.y <= height - 24.0 {
             let hovered = self.rect.is_some_and(|r| ui.rect_contains_pointer(r));
             if hovered {
@@ -443,6 +504,7 @@ impl Viewport {
             let sense = if self.select_loop
                 || self.preview_playback.is_some()
                 || self.loop_view.is_some()
+                || self.edit.is_some()
             {
                 Sense::click_and_drag()
             } else {
@@ -569,6 +631,9 @@ impl Viewport {
             } else {
                 loop_view
             };
+            if let Some(edit) = self.edit {
+                self.edit_rect = scene.paint_edit(ui, &edit);
+            }
             let _painted = scene.paint(
                 ui,
                 &Overlay {
@@ -596,6 +661,71 @@ impl Viewport {
                     high_contrast: display.high_contrast,
                 },
             );
+            if self.edit.is_some() {
+                if let Some(rect) = self.edit_rect {
+                    let accent = crate::ui::design::Palette::of(ui).accent;
+                    ui.painter().rect_stroke(
+                        rect,
+                        6,
+                        egui::Stroke::new(2.0_f32, accent),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+                let mark = response
+                    .hover_pos()
+                    .or(response.interact_pointer_pos())
+                    .and_then(|at| scene.score_mark(ui, at));
+                #[cfg(test)]
+                {
+                    self.hovered_mark = mark.map(|(mark, _)| mark);
+                }
+                if let Some((mark, rect)) = mark {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    let accent = crate::ui::design::Palette::of(ui).accent;
+                    ui.painter().rect_stroke(
+                        rect,
+                        4,
+                        egui::Stroke::new(1.0_f32, accent),
+                        egui::StrokeKind::Inside,
+                    );
+                    crate::ui::design::tooltips::show(
+                        &response,
+                        match mark {
+                            ScoreMark::Meter(_) => "Change the time signature",
+                            ScoreMark::Tempo(_) => "Change the tempo",
+                        },
+                    );
+                    return response.clicked().then_some(Interaction::Mark(mark, rect));
+                }
+                let started = response.drag_started_by(egui::PointerButton::Primary);
+                let dragged = response.dragged_by(egui::PointerButton::Primary);
+                let clicked = response.clicked();
+                if !(started || dragged || clicked) {
+                    return None;
+                }
+                let screen = if started {
+                    ui.input(|input| input.pointer.press_origin())
+                } else {
+                    response.interact_pointer_pos()
+                };
+                let local = to_content(screen?);
+                let hit = hit_at(local)?;
+                let (measure, note) = match hit {
+                    Hit::Note { measure, id, .. } => (measure, Some(id)),
+                    Hit::Measure(measure) | Hit::Mark { measure, .. } => (measure, None),
+                };
+                let system = &layout.systems[layout.measures[measure].system];
+                let row = ((local.y - system.top - system.staff) / layout.metrics.gap).round();
+                return Some(Interaction::Edit(EditPoint {
+                    measure,
+                    tick: layout.seek_tick(measure, local.x),
+                    row: (row >= 0.0 && (row as usize) < score.strings.len())
+                        .then_some(row as usize),
+                    note,
+                    extend: dragged && !started || ui.input(|input| input.modifiers.shift),
+                    clicked,
+                }));
+            }
             let recording_line = recording_position.and_then(|pos| {
                 let [mut top, mut bottom] = scene.recording_line(pos.tick)?;
                 let clip = ui.clip_rect();

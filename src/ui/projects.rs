@@ -647,7 +647,7 @@ impl FretForge {
             Transition::Create(project, configuration) => {
                 self.preferences.instrument = configuration;
                 self.open_document(Document::new(*project));
-                self.preferences.workspace = Workspace::Home;
+                self.preferences.workspace = Workspace::Composer;
                 self.notice = "New project created.".into();
             }
             Transition::Derived(project, active_track) => {
@@ -1303,6 +1303,7 @@ mod tests {
             Transition::Create(Box::new(project), InstrumentConfiguration::default()),
             &context,
         );
+        assert!(app.preferences.workspace == Workspace::Composer);
         assert!(app.dirty());
 
         app.request_close_session(app.session.id.unwrap(), &context);

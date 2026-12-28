@@ -24,24 +24,16 @@ impl FretForge {
                 ui.label("Browsing and adding community repositories is not yet implemented.");
             }),
             Workspace::Practice => self.practice(ui),
-            Workspace::Composer => {
-                card(ui, |ui| {
-                    self.score_summary(ui);
-                    self.show_tracks(ui);
-                });
-                ui.label("Synchronized score editing is not yet implemented.");
-                ui.columns(3, |columns| {
-                    for (column, label) in
-                        columns
-                            .iter_mut()
-                            .zip(["Tablature", "Notation", "Piano Roll"])
-                    {
-                        card(column, |ui| {
-                            ui.strong(label);
-                        });
+            // With a song open, Composer draws its own page.
+            Workspace::Composer => card(ui, |ui| {
+                ui.strong("Write a song");
+                ui.label("Create or open a song to write and edit its tablature.");
+                ui.horizontal_wrapped(|ui| {
+                    for action in [Action::New, Action::Import, Action::Open] {
+                        self.action_button(ui, action);
                     }
                 });
-            }
+            }),
             Workspace::Arrange => {
                 card(ui, |ui| {
                     ui.strong("Instruments and tunings");

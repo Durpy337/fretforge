@@ -45,6 +45,75 @@ pub(crate) struct ScoreIndex<'a> {
 
 impl Song {
     pub(crate) fn index(&self) -> Result<ScoreIndex<'_>, ValidationError> {
+        let index = self.unlinked_index()?;
+        let mut targets = HashSet::new();
+        for source in index.notes.values() {
+            for articulation in &source.note.articulations {
+                articulation.validate(source, &index)?;
+            }
+            if let Some(target) = source.note.tie_to {
+                index.check_tie(source, target)?;
+                require(targets.insert(target), || {
+                    format!("Invalid tie to note {target}.")
+                })?;
+            }
+        }
+        Ok(index)
+    }
+
+    /// Removes ties and techniques that no longer fit after an edit, such as a slide to a
+    /// deleted note. Everything else in the song must already be valid.
+    pub(crate) fn drop_broken_links(&mut self) -> Result<(), ValidationError> {
+        let end = self
+            .measures
+            .iter()
+            .filter_map(super::Measure::duration_ticks)
+            .map(Tick::from)
+            .sum();
+        for track in &mut self.tracks {
+            track
+                .articulation_spans
+                .retain(|span| span.validate("", end).is_ok());
+        }
+        let index = self.unlinked_index()?;
+        let mut targets = HashSet::new();
+        let mut broken = HashMap::new();
+        for source in index.notes.values() {
+            let marks: Vec<bool> = source
+                .note
+                .articulations
+                .iter()
+                .map(|mark| mark.validate(source, &index).is_ok())
+                .collect();
+            let tie = source.note.tie_to.is_none_or(|target| {
+                index.check_tie(source, target).is_ok() && targets.insert(target)
+            });
+            if !tie || marks.contains(&false) {
+                broken.insert(source.note.id, (tie, marks));
+            }
+        }
+        if broken.is_empty() {
+            return Ok(());
+        }
+        for event in self.tracks.iter_mut().flat_map(|track| &mut track.events) {
+            let EventKind::Chord(notes) = &mut event.kind else {
+                continue;
+            };
+            for note in notes {
+                if let Some((tie, marks)) = broken.get(&note.id) {
+                    if !tie {
+                        note.tie_to = None;
+                    }
+                    let mut keep = marks.iter();
+                    note.articulations.retain(|_| *keep.next().unwrap_or(&true));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks everything except ties and techniques.
+    fn unlinked_index(&self) -> Result<ScoreIndex<'_>, ValidationError> {
         require(!self.title.trim().is_empty(), || {
             "Song title is required.".into()
         })?;
@@ -202,31 +271,25 @@ impl Song {
             }
         }
 
-        let mut targets = HashSet::new();
-        for source in index.notes.values() {
-            for articulation in &source.note.articulations {
-                articulation.validate(source, &index)?;
-            }
-            if let Some(target_id) = source.note.tie_to {
-                let target = index
-                    .notes
-                    .get(&target_id)
-                    .ok_or_else(|| ValidationError(format!("Missing tie target {target_id}.")))?;
-                require(
-                    source.track == target.track
-                        && source.voice == target.voice
-                        && source.note.pitch == target.note.pitch
-                        && source.end == target.start
-                        && targets.insert(target_id),
-                    || format!("Invalid tie to note {target_id}."),
-                )?;
-            }
-        }
         Ok(index)
     }
 }
 
 impl ScoreIndex<'_> {
+    fn check_tie(&self, source: &IndexedNote<'_>, id: Uuid) -> Result<(), ValidationError> {
+        let target = self
+            .notes
+            .get(&id)
+            .ok_or_else(|| ValidationError(format!("Missing tie target {id}.")))?;
+        require(
+            source.track == target.track
+                && source.voice == target.voice
+                && source.note.pitch == target.note.pitch
+                && source.end == target.start,
+            || format!("Invalid tie to note {id}."),
+        )
+    }
+
     pub fn add_id(&mut self, id: Uuid) -> Result<(), ValidationError> {
         require(!id.is_nil() && self.ids.insert(id), || {
             format!("Missing or duplicate identifier {id}.")

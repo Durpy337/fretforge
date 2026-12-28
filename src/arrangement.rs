@@ -16,6 +16,7 @@ use crate::{
 };
 
 const MAX_STRINGS: usize = 128;
+const PREFERRED_SPAN: u16 = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -240,6 +241,44 @@ struct Unit {
     palm_muted: bool,
     /// Played by the picking hand, so the fretting hand stays where it is.
     tapped: bool,
+}
+
+/// A note around the place where a new one is being written.
+pub(crate) struct Neighbor {
+    pub start: Tick,
+    pub end: Tick,
+    pub seconds: (f64, f64),
+    /// One position for notes that stay where they are, several for the note being placed.
+    pub options: Vec<Fingering>,
+}
+
+/// Picks the most comfortable position for the one note that has a choice.
+pub(crate) fn suggest(tuning: &Tuning, capo: u16, notes: Vec<Neighbor>) -> Option<Fingering> {
+    let mut units: Vec<_> = notes
+        .into_iter()
+        .map(|note| Unit {
+            ids: vec![Uuid::nil()],
+            measure: 0,
+            start: note.start,
+            release: note.end,
+            end: note.end,
+            start_seconds: note.seconds.0 as f32,
+            end_seconds: note.seconds.1 as f32,
+            options: note.options,
+            links: Vec::new(),
+            slides: Vec::new(),
+            bent: false,
+            palm_muted: false,
+            tapped: false,
+        })
+        .collect();
+    units.sort_by_key(|unit| unit.start);
+    let open = units.iter().position(|unit| unit.options.len() > 1)?;
+    let neck = search::Neck::new(tuning, capo, PREFERRED_SPAN, &units);
+    search::assign(&units, tuning.open_strings().len(), &neck)
+        .get(open)
+        .copied()
+        .flatten()
 }
 
 pub struct Target {

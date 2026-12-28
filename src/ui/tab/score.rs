@@ -22,6 +22,13 @@ pub(super) struct TabScore {
     pub unresolved: usize,
 }
 
+/// Strings from the top row of the tablature to the bottom one.
+pub(super) fn string_order(open: &[fretforge::music::Pitch]) -> Vec<usize> {
+    let mut indices: Vec<_> = (0..open.len()).collect();
+    indices.sort_unstable_by_key(|&index| std::cmp::Reverse((open[index], index)));
+    indices
+}
+
 pub(super) struct MeasureData {
     pub start: Tick,
     pub end: Tick,
@@ -106,8 +113,7 @@ impl TabScore {
         let percussion = track.performance.is_some()
             && fretforge::audio::bank::Preset::for_track(track, 27).bank == 128;
         let midi_score = song.tracks.iter().any(|track| track.performance.is_some());
-        let mut indices: Vec<_> = (0..open_strings.len()).collect();
-        indices.sort_unstable_by_key(|&index| std::cmp::Reverse((open_strings[index], index)));
+        let indices = string_order(open_strings);
         let mut rows = vec![0; indices.len()];
         for (row, index) in indices.iter().copied().enumerate() {
             rows[index] = row;

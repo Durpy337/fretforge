@@ -80,6 +80,7 @@ pub struct FretForge {
     reference: reference::Session,
     allow_close: bool,
     audio_panel: audio_ui::AudioPanel,
+    composer: tab::ComposerTools,
     pace: pace::Pace,
     splash: Splash,
     #[cfg(debug_assertions)]
@@ -176,11 +177,7 @@ impl eframe::App for FretForge {
             .frame(
                 Frame::new()
                     .fill(context.style().visuals.extreme_bg_color)
-                    .inner_margin(if self.preferences.workspace == Workspace::Practice {
-                        18
-                    } else {
-                        28
-                    }),
+                    .inner_margin(if self.score_page() { 18 } else { 28 }),
             )
             .show(context, |ui| {
                 design::paint_canvas(ui, ui.clip_rect());
@@ -190,6 +187,10 @@ impl eframe::App for FretForge {
                             ui.label(&self.notice);
                         }
                         self.practice(ui);
+                        return;
+                    }
+                    if self.score_page() {
+                        self.composer(ui);
                         return;
                     }
                     egui::ScrollArea::vertical()
@@ -204,6 +205,7 @@ impl eframe::App for FretForge {
                     self.show_tempo_editor(ui);
                 });
             });
+        self.update_composer(context);
         if self.session.playback.pending_setup() {
             context.request_repaint_after(std::time::Duration::from_millis(40));
         } else if self.preferences.workspace != Workspace::Practice

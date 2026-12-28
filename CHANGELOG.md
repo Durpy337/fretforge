@@ -2,6 +2,14 @@
 
 ## 0.1.0 (unreleased)
 
+### Milestone 009 — Smarter fingerings
+
+- Automatic fingerings look at the whole passage, so the hand stays in position and moves when the music gives it time.
+- Chords are checked for real stretch distances, barre shapes and the number of fingers.
+- Palm-muted notes favor the low strings, and bends avoid open strings.
+- Ringing notes can be picked again on the same string, so fewer notes are left without a position.
+- Guitar Pro fingerings and saved arrangements do not change.
+
 ### Milestone 008-D.4 — Usability and accessibility
 
 - **Instrument volumes** in the Practice toolbar has a volume slider for each instrument. It changes the same levels as the Mixer.

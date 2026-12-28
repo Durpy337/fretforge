@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest local commit removes the glint from the window buttons. `6d59a1e` before it holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,21 +12,21 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-final.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-008-D.4-final-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-009.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-009-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
-**008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved, committed and pushed. **Part 1 (speed)** is measured, with results at the end of this file, and its two fixes are approved and committed. This completes 008-D.4. Give the user a summary of the next milestone before starting it. Fixes:
+**Milestone 009 (smarter fingerings)** is finished, approved, committed and pushed. Give the user a summary of the next milestone before starting it. The user chose the core work only. A playing-style choice, manual fixing of a note and difficulty hints were not approved.
 
-- **Optimized build:** `design/mod.rs` exported `icon_button` and `checkbox` only in debug builds, so release builds failed. Both are now always exported. Run `cargo clippy --release --locked -- -D warnings` with the usual checks, with and without default features, because debug checks cannot catch this.
-- **Frame pacing:** in `src/ui/pace.rs`, the extra room after late frames now fades over 3,600 frames on time instead of lasting until playback stops. Fading over 600 frames saved a little more but doubled the late frames, so it was rejected.
-- **Checks:** formatting, check, strict Clippy (debug and release), both release builds, and tests (364 default, 350 offline, 10 ignored in each) passed.
+- **Solver:** `src/arrangement/search.rs` plans the whole passage with up to 48 open alternatives. [ARRANGEMENT_ENGINE.md](ARRANGEMENT_ENGINE.md) describes the costs. `Unit` in `src/arrangement.rs` carries times in seconds, slides, bends, palm mutes and taps.
+- **Overlap rule:** a ringing note may be picked again at the same fret, but only after its written end (`Unit::release`). Otherwise the saved project fails validation.
+- **Scores, old to new:** on 14 practice passages, hand travel 2,953 to 1,814 mm, rushed jumps 5 to 0, broken techniques 2 to 0. Across the test files, notes without a position 551 to 468. A 7,200-note part takes 0.15 s instead of 0.06 s (optimized).
+- **Weaker spot:** Copper Switchyard's own tab matches slightly less often (216 to 202 of 314 notes), although the hand travels less.
+- **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (368 and 354 tests, 11 opt-ins skipped in each). Not yet tried in the running app.
+- **User's verdict:** played the six pairs in `target/ui-menus/fingerings-before-after.html` on 2026-12-27 and found every new tab much better than the old one.
 
-- **Passed without changes:** 13 live tab-switching checks (position, track, mute, solo, speed, unsaved marks, one song playing at a time). Home, Practice, Arrange, Mixer and Settings were captured at 1280 x 720 (125% dark and 100% dark on the second monitor) and 1366 x 768 (125% light), and Home, Practice and Mixer at 2020 x 1340 (125% light). The leftmost tab scrolls fully into view when chosen.
-- **Fixed:** `design/focus.rs` makes Tab skip scroll areas, scroll bars and menu backgrounds, and returns focus to the opening button when a menu closes from the keyboard. Thin draggable controls must call `focus::keep`. Mixer controls name their track. The New Song beat unit has a name. The stacked player divider shows focus. Reduced motion also stops animated scrolling, busy spinners and caret blinking. Bold gradients back off where status text fell below 4.5:1. `design::count` writes counts with the right singular or plural.
-- **Added at the user's request:** an **Instrument volumes** button after Fretboard in the Practice toolbar, with one slider per track. It and the Mixer edit the same stored value through `Document::mix_tracks`. Narrow windows list it in Practice options.
-- **Three small changes, approved and committed.** Esc closes Find Songs Online (an open list closes first, through `focus::popup_was_open`). Sidebar tips use `tooltips::show_beside`. Scrolling content stops 12 px short of its bar everywhere except the score, the sidebar and the search table, which call `design::overlay_scroll`. Checked live at 1280 x 720 and 1000 x 560.
+008-D.4 (usability, accessibility and speed) is finished and in the archive.
 
 008-D.3-E (guitar sound) is in the archive. The user has not yet given listening notes. Nylon is liked and FluidR3 steel is "too robotic", so a better steel recording could be looked for later.
 

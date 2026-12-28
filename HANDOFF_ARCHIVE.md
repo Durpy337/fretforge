@@ -2,6 +2,19 @@
 
 Finished milestone sections moved verbatim from [HANDOFF.md](HANDOFF.md), newest first. Read this file only by targeted search. Status lines, paths and next steps describe the time of writing.
 
+## 008-D.4 Usability, accessibility and speed
+
+**008-D.4 Parts 2 and 3 (ease of use and accessibility)** and the quick mixer are done, approved, committed and pushed. **Part 1 (speed)** is measured, with results at the end of this file, and its two fixes are approved and committed. This completes 008-D.4. Give the user a summary of the next milestone before starting it. Fixes:
+
+- **Optimized build:** `design/mod.rs` exported `icon_button` and `checkbox` only in debug builds, so release builds failed. Both are now always exported. Run `cargo clippy --release --locked -- -D warnings` with the usual checks, with and without default features, because debug checks cannot catch this.
+- **Frame pacing:** in `src/ui/pace.rs`, the extra room after late frames now fades over 3,600 frames on time instead of lasting until playback stops. Fading over 600 frames saved a little more but doubled the late frames, so it was rejected.
+- **Checks:** formatting, check, strict Clippy (debug and release), both release builds, and tests (364 default, 350 offline, 10 ignored in each) passed.
+
+- **Passed without changes:** 13 live tab-switching checks (position, track, mute, solo, speed, unsaved marks, one song playing at a time). Home, Practice, Arrange, Mixer and Settings were captured at 1280 x 720 (125% dark and 100% dark on the second monitor) and 1366 x 768 (125% light), and Home, Practice and Mixer at 2020 x 1340 (125% light). The leftmost tab scrolls fully into view when chosen.
+- **Fixed:** `design/focus.rs` makes Tab skip scroll areas, scroll bars and menu backgrounds, and returns focus to the opening button when a menu closes from the keyboard. Thin draggable controls must call `focus::keep`. Mixer controls name their track. The New Song beat unit has a name. The stacked player divider shows focus. Reduced motion also stops animated scrolling, busy spinners and caret blinking. Bold gradients back off where status text fell below 4.5:1. `design::count` writes counts with the right singular or plural.
+- **Added at the user's request:** an **Instrument volumes** button after Fretboard in the Practice toolbar, with one slider per track. It and the Mixer edit the same stored value through `Document::mix_tracks`. Narrow windows list it in Practice options.
+- **Three small changes, approved and committed.** Esc closes Find Songs Online (an open list closes first, through `focus::popup_was_open`). Sidebar tips use `tooltips::show_beside`. Scrolling content stops 12 px short of its bar everywhere except the score, the sidebar and the search table, which call `design::overlay_scroll`. Checked live at 1280 x 720 and 1000 x 560.
+
 ## 008-D.3-E Guitar sound and window buttons
 
 The minimize, maximize and close buttons no longer have the Edge Sweep glint, at the user's request. This is in the latest local commit.

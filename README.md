@@ -34,6 +34,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - **Instrument volumes** in the toolbar, linked to the full Mixer.
 - Focus view, which hides everything except the score.
 - Tuning and capo changes that keep the pitches, or a separate retuned copy when you want different pitches.
+- Automatic fingerings that plan whole passages, so the hand stays in position and chords and techniques stay playable.
 
 ### Sound
 
@@ -107,8 +108,6 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Before the first public release**
 
-- Speed, memory and startup measurements.
-- Smarter fingerings that are easier to play.
 - **Composer:** edit tablature, standard notation and a piano roll together, with techniques, undo and redo.
 - Testing on Windows 11, choosing an open-source license, and preparing a release to download.
 

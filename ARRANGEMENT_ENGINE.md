@@ -8,9 +8,17 @@ String IDs are zero-based and follow stored tuning order, including re-entrant t
 
 ## Search and constraints
 
-Each note's candidate list includes every string on which its pitch is in range from the effective open pitch to the highest playable fret. A tie chain occupies one compatible position. The engine walks onset order and uses a 16-path local beam for up to 12 written attacks within 20 ticks. It ranks fewer missing notes first, then considers active fretted span, movement of the hand center, changes of string and low or open frets. The preferred span is a cost, with wide positions reported rather than treated as a hard reach limit. String reservations carry forward across search batches. A final pass checks expanded sounding playback order, including repeat jumps. Pedal, let-ring and other sounding extensions can conservatively leave more notes unresolved.
+Each note's candidate list includes every string on which its pitch is in range from the effective open pitch to the highest playable fret. A tie chain occupies one compatible position. The engine walks onset order and keeps up to 48 alternatives open across the whole passage, so a position is settled only once the music after it has been seen. It ranks fewer missing notes first, then the total cost for the hand. String reservations carry forward from note to note. A note that only rings on can be picked again at the same fret, but written notes never overlap on a string. A final pass checks expanded sounding playback order, including repeat jumps. Pedal, let-ring and other sounding extensions can conservatively leave more notes unresolved.
 
-Authored hammer-on, pull-off, slide and grace links constrain connected positions to the same string when the search can place them. Links whose fingering is missing remain in the source score and appear in the report. The solver adds no technique links to MIDI. An incompatible or out-of-range note has no physical fingering. No note is deleted or shortened. Search is local and bounded. Very dense chords or long passages requiring lookahead can have more unresolved positions than a hand-arranged transcription. The engine does not model fingers, partial capos, independent bend reach, picking patterns, or a global performance difficulty score.
+Notes that start within 20 ticks count as one chord and are judged together, so their order does not matter. The costs are:
+
+- **Moving:** four frets sit under the hand, and it moves no further than it has to. A move costs more the longer it is along the neck and the less time there is. Rests and open strings give time. Slides make a move almost free.
+- **Stretching:** measured as distance along the neck, so four frets near the nut cost more than four higher up. Bass necks count as a third longer. The preferred span is still a cost and not a limit.
+- **Fingers:** one finger can bar several strings at a fret. Shapes needing more than four fingers cost heavily but stay possible when nothing else fits.
+- **Chords:** skipped strings inside a chord cost a little, and so does changing shape between chords.
+- **Techniques:** bends and vibrato avoid open strings, palm-muted notes favor the lower half of the strings, and tapped notes leave the hand where it is.
+
+Authored hammer-on, pull-off, slide and grace links constrain connected positions to the same string when the search can place them. Links whose fingering is missing remain in the source score and appear in the report. The solver adds no technique links to MIDI. An incompatible or out-of-range note has no physical fingering. No note is deleted or shortened. The search is bounded and does not promise the best possible result. Very dense chords can have more unresolved positions than a hand-arranged transcription. The engine does not name fingers or model partial capos, bend reach, picking patterns or an overall difficulty score.
 
 ## Practice and saved projects
 
@@ -22,9 +30,11 @@ Keeping original frets requires a complete source fingering and the same string 
 
 In readable MIDI mode, distinct overlapping attacks within 20 ticks can share a visual column inside a beat. Near-conventional gates can use a glyph marked ≈. Ambiguous gates display ≈ and keep the exact duration in the tooltip. The Display menu can restore exact tick labels and separate columns. It never quantizes the notes, changes their seek targets or infers tuplets. Guitar Pro notation is unaffected.
 
+`tests/fingering_quality.rs` scores results on 14 original passages, project files and generated parts. Run it with `cargo test --release --locked --test fingering_quality -- --ignored --nocapture`, and set `SHOW_TABS=1` to print the tabs. The optimized build arranges a 7,200-note part in about 0.15 seconds. The figures below are from the solver before Milestone 009.
+
 The development debug build assigned a 4,000-note eight-string melody in roughly 39–43 ms. The first locally available melodic track contained 978 notes and took about 39–42 ms per conversion. Six-string E standard assigned 975, while seven-string B standard and Drop A each assigned 978. The source remained unchanged and each generated arrangement passed project validation. All assignment runs outside the audio callback.
 
-Milestone 006-C.1 delivers the foundational Milestone 008 controls for working with instrument profiles, capos, tuning and transposition in Practice. It brings forward Milestone 009's pitch-preserving position enumeration, bounded passage assignment, unresolved-note reports and alternate arrangements. Advanced technique-aware optimization and composition editing remain future work.
+Milestone 006-C.1 delivers the foundational Milestone 008 controls for working with instrument profiles, capos, tuning and transposition in Practice. It brings forward Milestone 009's pitch-preserving position enumeration, bounded passage assignment, unresolved-note reports and alternate arrangements. Milestone 009 plans whole passages and takes techniques into account. Composition editing remains future work.
 
 ## Import preview
 

@@ -8,10 +8,11 @@ use uuid::Uuid;
 use crate::{
     audio::{bank::Preset, sequence::Sequence},
     music::{
-        Articulation, EventKind, Fingering, InstrumentPreset, Pitch, Song, Tick, Track, Tuning,
-        ValidationError,
+        Articulation, EventKind, Fingering, InstrumentPreset, Pitch, Song, SpanTechnique, Tick,
+        Track, TransitionTechnique, Tuning, ValidationError,
     },
     project::{Arrangement, Project},
+    transport::Timeline,
 };
 
 const MAX_STRINGS: usize = 128;
@@ -224,9 +225,21 @@ struct Unit {
     ids: Vec<Uuid>,
     measure: u32,
     start: Tick,
+    /// When the written note stops. It can ring on until `end`.
+    release: Tick,
     end: Tick,
+    start_seconds: f32,
+    end_seconds: f32,
     options: Vec<Fingering>,
+    /// Notes joined to this one by a technique, which must share its string.
     links: Vec<usize>,
+    /// The linked notes that are reached by sliding.
+    slides: Vec<usize>,
+    /// Bends and vibrato need a fretted string.
+    bent: bool,
+    palm_muted: bool,
+    /// Played by the picking hand, so the fretting hand stays where it is.
+    tapped: bool,
 }
 
 pub struct Target {
@@ -347,15 +360,32 @@ pub fn convert(
             ids,
             measure,
             start,
+            release: index.notes[&tail.id].end,
             end: index.notes[&tail.id].end,
             options: positions(&target.tuning, pitch).collect(),
+            start_seconds: 0.0,
+            end_seconds: 0.0,
             links: Vec::new(),
+            slides: Vec::new(),
+            bent: false,
+            palm_muted: false,
+            tapped: false,
         });
     }
 
     for &(.., note) in &source_notes {
         let from = owner[&note.id];
         for mark in &note.articulations {
+            let unit = &mut units[from];
+            match mark {
+                Articulation::Bend { .. }
+                | Articulation::StringBend { .. }
+                | Articulation::Vibrato
+                | Articulation::MeasuredVibrato(_) => unit.bent = true,
+                Articulation::PalmMute => unit.palm_muted = true,
+                Articulation::Tapping => unit.tapped = true,
+                _ => {}
+            }
             if let Articulation::Transition { target, .. } | Articulation::GraceNote { target, .. } =
                 mark
                 && let Some(&to) = owner.get(target)
@@ -363,6 +393,16 @@ pub fn convert(
             {
                 units[from].links.push(to);
                 units[to].links.push(from);
+                if matches!(
+                    mark,
+                    Articulation::Transition {
+                        technique: TransitionTechnique::LegatoSlide
+                            | TransitionTechnique::ShiftSlide,
+                        ..
+                    }
+                ) {
+                    units[to].slides.push(from);
+                }
             }
         }
     }
@@ -378,6 +418,15 @@ pub fn convert(
         extend_sounding_ends(&sequence, &mut units, &owner);
         Some(sequence)
     };
+    let timeline = Timeline::new(song);
+    for unit in &mut units {
+        unit.start_seconds = timeline.seconds_at(unit.start as f64) as f32;
+        unit.end_seconds = timeline.seconds_at(unit.end as f64) as f32;
+        unit.palm_muted |= track.articulation_spans.iter().any(|span| {
+            span.technique == SpanTechnique::PalmMute
+                && (span.start_tick..span.end_tick).contains(&unit.start)
+        });
+    }
 
     let string_count = target.tuning.open_strings().len();
     let mut chosen = if mode == Mode::PreserveFrets {
@@ -408,20 +457,28 @@ pub fn convert(
         }
         chosen
     } else {
-        search::assign(&units, string_count, target.preferred_span)
+        search::assign(
+            &units,
+            string_count,
+            &search::Neck::new(&target.tuning, target.capo, target.preferred_span, &units),
+        )
     };
 
     if let Some(sequence) = sequence {
         // A release can cross a repeat jump. Check the expanded timeline as well
         // as the written reservations, even when two units never meet in print.
-        let mut occupied = vec![0; string_count];
+        let mut occupied = vec![(0, 0, 0); string_count];
         for note in sequence.notes {
             let index = owner[&note.source_note];
             let Some(fingering) = chosen[index] else {
                 continue;
             };
-            let end = &mut occupied[fingering.string as usize];
-            if *end > note.on_tick {
+            let (start, end, fret) = &mut occupied[fingering.string as usize];
+            // A ringing note can be picked again at the same fret.
+            let again = mode != Mode::PreserveFrets
+                && *fret == fingering.fret
+                && *start + search::STRUM_TICKS < note.on_tick;
+            if *end > note.on_tick && !again {
                 if mode == Mode::PreserveFrets {
                     return Err(ValidationError(format!(
                         "The source fret positions overlap in expanded playback near measure {}.",
@@ -430,7 +487,9 @@ pub fn convert(
                 }
                 chosen[index] = None;
             } else {
-                *end = note.sounding_end_tick;
+                *start = note.on_tick;
+                *end = note.sounding_end_tick.max(*end);
+                *fret = fingering.fret;
             }
         }
     }

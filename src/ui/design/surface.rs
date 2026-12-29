@@ -1,6 +1,6 @@
 //! Inexpensive finishes: gradients as a few triangles, and a glint that crosses a button's edge.
 use eframe::egui::{
-    Color32, Context, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Ui,
+    Color32, Context, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Ui, WidgetRect,
     collapsing_header::CollapsingState, pos2,
 };
 
@@ -151,6 +151,20 @@ struct Sweep {
     started: f64,
 }
 
+/// Whether a control belongs to a window's title bar: the bar itself, its fold arrow or its X.
+/// egui places these itself, so they can't opt out one by one.
+fn in_title_bar(ctx: &Context, widget: &WidgetRect) -> bool {
+    let window = widget.layer_id.id;
+    // Only windows save a folding state under their own id.
+    CollapsingState::load(ctx, window.with("collapsing")).is_some()
+        && ctx
+            .memory(|memory| memory.area_rect(window))
+            .is_some_and(|area| {
+                // The bar is at least this tall, and window content starts below it.
+                widget.interact_rect.top() < area.top() + ctx.style().spacing.interact_size.y
+            })
+}
+
 /// Runs one glint around the button under the pointer. Called once per frame, after every control
 /// has been placed, so ordinary buttons need no extra code. It stops redrawing when it finishes.
 pub(crate) fn edge_sweep(ctx: &Context) {
@@ -175,7 +189,7 @@ pub(crate) fn edge_sweep(ctx: &Context) {
     };
     let edge = ctx.data(|data| data.get_temp::<Edge>(edge_id(widget.id)));
     // A section heading that folds has no edge of its own. It shares its id with its saved state.
-    if CollapsingState::load(ctx, widget.id).is_some() {
+    if CollapsingState::load(ctx, widget.id).is_some() || in_title_bar(ctx, &widget) {
         return;
     }
     let (radius, inset) = match edge {
@@ -326,6 +340,62 @@ mod tests {
         let (glints, delay) = frame(4.0);
         assert_eq!(glints, 0);
         assert!(delay.is_some_and(|delay| !delay.is_zero()));
+    }
+
+    #[test]
+    fn window_title_bars_and_their_buttons_have_no_glint() {
+        // Finds the control with this label, rests the pointer on it and counts the glints.
+        let glints = |target: &str| {
+            let ctx = Context::default();
+            crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, false);
+            let mut pointer = pos2(0.0, 0.0);
+            let mut count = 0;
+            for step in 0..8 {
+                let input = eframe::egui::RawInput {
+                    time: Some(f64::from(step) * 0.02),
+                    events: vec![eframe::egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                };
+                let mut button = Rect::NOTHING;
+                let mut window = Rect::NOTHING;
+                let output = ctx.run(input, |ctx| {
+                    let shown = eframe::egui::Window::new("Find Songs Online")
+                        .open(&mut true)
+                        .default_pos(pos2(40.0, 40.0))
+                        .show(ctx, |ui| button = ui.button("Search the catalog").rect);
+                    window = shown.expect("the window is open").response.rect;
+                    edge_sweep(ctx);
+                });
+                let bar = ctx.style().spacing.interact_size.y;
+                let middle = window.top() + bar / 2.0 + 4.0;
+                pointer = match target {
+                    "title" => pos2(window.center().x, middle),
+                    "close" => pos2(window.right() - bar / 2.0 - 4.0, middle),
+                    "fold" => pos2(window.left() + bar / 2.0 + 4.0, middle),
+                    _ => button.center(),
+                };
+                let hovered = ctx.viewport(|view| {
+                    let mut hovered = view.interact_widgets.hovered.iter();
+                    hovered.any(|id| {
+                        let widget = view.this_pass.widgets.get(*id);
+                        widget.is_some_and(|widget| widget.sense.senses_click())
+                    })
+                });
+                assert!(step < 5 || hovered, "nothing under the pointer: {target}");
+                count += output
+                    .shapes
+                    .iter()
+                    .filter(
+                        |clipped| matches!(&clipped.shape, Shape::Mesh(mesh) if !mesh.is_empty()),
+                    )
+                    .count();
+            }
+            count
+        };
+        assert!(glints("button") > 0);
+        for part in ["title", "close", "fold"] {
+            assert_eq!(glints(part), 0, "{part}");
+        }
     }
 
     #[test]

@@ -464,7 +464,7 @@ impl Search {
             })
             .inner;
         if command.is_none() {
-            command = local_options(ui, Some(item.provider));
+            command = local_options(ui);
         }
         match item.tracks.as_deref() {
             None => {
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn table_shows_matching_track_and_unknown_metadata() {
-        let mut item = item(SourceId::Songsterr, "42");
+        let mut item = item(SourceId::GuitarProTabs, "42");
         item.tracks = Some(vec![track(0, 6), track(1, 8)]);
         item.default_track = Some(0);
         item.matching_tracks = vec![1];
@@ -549,7 +549,7 @@ mod tests {
     fn numeric_sort_keeps_unknown_last_and_selection_stable() {
         let mut search = Search::default();
         for strings in [Some(12), None, Some(7)] {
-            let mut entry = item(SourceId::Songsterr, "1");
+            let mut entry = item(SourceId::GuitarProTabs, "1");
             if let Some(strings) = strings {
                 entry.tracks = Some(vec![track(0, strings)]);
                 entry.matching_tracks.push(0);

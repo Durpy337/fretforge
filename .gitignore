@@ -47,7 +47,6 @@ __pycache__/
 !/assets/libraries/fretforge-raw-guitar.sf2
 !/tests/fixtures/breakwater-gp8.gp
 !/tests/fixtures/harbor-gp7.gp
-!/tests/fixtures/lantern-circuit.songsterr.json
 
 # Local recording diagnostics
 *.sync-trace.jsonl

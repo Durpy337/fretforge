@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+### Online import
+
+- Removed Songsterr from Find Songs Online and Import Song, with its JSON import. Its rules do not allow tools to fetch tabs, so its results could not be imported. Projects imported earlier still open, and Guitar Pro or MIDI files downloaded from any website still import.
+
 ### MIDI import
 
 - Every melodic part of a MIDI file now arrives as tablature with frets, whatever instrument it was made for. No setting is needed, and each part keeps its own sound. Drums keep their own view.
@@ -23,7 +27,7 @@
 - **Switch sharp or flat** (J) writes a selected note under its other name, such as D♭ for C♯. The sound and the fret stay the same.
 - Keys are read from Guitar Pro and MIDI files, and written to exported MIDI files. Import a file again to get its key.
 - The Tool menu can keep the root of new chords on one string.
-- The light that runs around buttons on hover no longer appears on the measure bar of the piano roll or on the X of a song tab.
+- The light that runs around buttons on hover no longer appears on the measure bar of the piano roll, on the X of a song tab, or on the title bar of windows such as Find Songs Online and their X.
 
 ### Milestone 010-C2 — More piano roll tools
 

@@ -7,7 +7,6 @@ pub enum SourceId {
     LocalMusic,
     NativeProject,
     DirectMusicUrl,
-    Songsterr,
     UltimateGuitar,
     Gtptabs,
     GuitarProTabs,
@@ -18,7 +17,6 @@ pub enum SourceId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     File,
-    FileAndUrl,
     Url,
     Repository,
 }
@@ -54,7 +52,6 @@ pub struct Source {
 }
 
 pub const MUSIC_EXTENSIONS: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"];
-pub const SONGSTERR_JSON_EXTENSIONS: &[&str] = &["json"];
 const MUSIC: &[Format] = &[
     Format::Gp3,
     Format::Gp4,
@@ -115,22 +112,6 @@ pub const SOURCES: &[Source] = &[
         requires_network: true,
         limits: "Authorized public HTTPS links to Guitar Pro or MIDI files.",
         capabilities: &[Capability::DirectFileRetrieval],
-    },
-    Source {
-        id: SourceId::Songsterr,
-        key: "songsterr",
-        name: "Songsterr",
-        input: Input::FileAndUrl,
-        formats: &[Format::SongsterrJson],
-        native_project: false,
-        availability: Availability::Available,
-        requires_network: false,
-        limits: "Import a Songsterr revision JSON file from your computer.",
-        capabilities: &[
-            Capability::CatalogSearch,
-            Capability::ResultMetadata,
-            Capability::ExternalNavigation,
-        ],
     },
     candidate(
         SourceId::UltimateGuitar,

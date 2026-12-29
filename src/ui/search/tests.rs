@@ -93,7 +93,7 @@ fn presets_and_custom_tunings_preserve_native_string_order() {
 fn provider_filter_and_preferences_are_local() {
     let coordinator = Coordinator::default();
     let mut prefs = Preferences {
-        provider: Some("songsterr".into()),
+        provider: Some("guitar-pro-tabs".into()),
         instrument: Some(Instrument::Guitar),
         strings: Some(7),
         difficulty: Some(catalog::Difficulty::Hard),
@@ -103,7 +103,10 @@ fn provider_filter_and_preferences_are_local() {
     };
     let encoded = serde_json::to_string(&prefs).unwrap();
     let decoded: Preferences = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(decoded.sources(&coordinator), [SourceId::Songsterr]);
+    assert_eq!(decoded.sources(&coordinator), [SourceId::GuitarProTabs]);
+    // A website that is no longer offered falls back to every website.
+    prefs.provider = Some("songsterr".into());
+    assert_eq!(prefs.sources(&coordinator), [SourceId::GuitarProTabs]);
     assert_eq!(decoded.query("").unwrap().tuning.unwrap()[0], Pitch(33));
     assert_eq!(decoded.query("").unwrap().order, Order::LatestRevision);
     prefs.clear_filters();
@@ -125,9 +128,9 @@ fn stale_provider_events_do_not_replace_active_rows() {
         Event::Completed(
             generation,
             catalog::ProviderResult {
-                provider: SourceId::Songsterr,
+                provider: SourceId::GuitarProTabs,
                 result: Ok(Page {
-                    items: vec![item(SourceId::Songsterr, id)],
+                    items: vec![item(SourceId::GuitarProTabs, id)],
                     next: None,
                 }),
             },
@@ -148,20 +151,21 @@ fn stale_provider_events_do_not_replace_active_rows() {
 }
 
 #[test]
-fn search_only_results_have_safe_links_and_no_retrieval_action() {
-    let mut item = item(SourceId::Songsterr, "42");
-    let safe = url::Url::parse("https://www.songsterr.com/a/wsa/catalog-tab-s42").unwrap();
+fn results_have_safe_links_and_no_unverified_retrieval_action() {
+    let mut item = item(SourceId::GuitarProTabs, "42");
+    let safe = url::Url::parse("https://guitarprotabs.org/tabs/cedar-clock/study-42").unwrap();
     item.source_url = Some(safe.clone());
     assert_eq!(item.external_url(item.source_url.as_ref()), Some(&safe));
     for address in [
         "https://localhost/song",
-        "http://www.songsterr.com/song",
-        "https://www.songsterr.com.example.org/song",
+        "http://guitarprotabs.org/tabs/cedar-clock/study-42",
+        "https://guitarprotabs.org.example.org/tabs/cedar-clock/study-42",
     ] {
         let url = url::Url::parse(address).unwrap();
         assert!(item.external_url(Some(&url)).is_none());
     }
-    // Even an inconsistent result cannot enable retrieval for the installed search-only adapter.
+    // A website that is only planned has no adapter, whatever its result claims.
+    item.provider = SourceId::UltimateGuitar;
     item.import = ImportAvailability::LiveScore;
     assert!(!Coordinator::default().can_retrieve(&item));
 }

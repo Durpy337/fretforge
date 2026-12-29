@@ -7,14 +7,7 @@ use fretforge::import::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args().skip(1).peekable();
-    let source = if args.peek().is_some_and(|arg| arg == "--guitar-pro-tabs") {
-        args.next();
-        SourceId::GuitarProTabs
-    } else {
-        SourceId::Songsterr
-    };
-    let pattern = args.collect::<Vec<_>>().join(" ");
+    let pattern = env::args().skip(1).collect::<Vec<_>>().join(" ");
     if pattern.trim().is_empty() {
         return Err("Pass an explicit song or artist query.".into());
     }
@@ -25,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page_size: 3,
             ..Query::default()
         },
-        &[source],
+        &[SourceId::GuitarProTabs],
     )?;
     while search.busy() {
         if let Some(batch) = search.poll() {

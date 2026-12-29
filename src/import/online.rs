@@ -98,7 +98,6 @@ pub fn identify(input: &str) -> Result<SourceMatch, Error> {
 fn classify(url: &Url) -> SourceMatch {
     if let Some(Host::Domain(domain)) = url.host() {
         for (name, source) in [
-            ("songsterr.com", SourceId::Songsterr),
             ("ultimate-guitar.com", SourceId::UltimateGuitar),
             ("gtptabs.com", SourceId::Gtptabs),
             ("gtp-tabs.ru", SourceId::Gtptabs),
@@ -434,35 +433,14 @@ fn request_http(
     Ok(response.map(ureq::Body::into_reader))
 }
 
-pub(super) const SONGSTERR_SEARCH: &str = "https://www.songsterr.com/api/search";
 pub(super) const CATALOG_LIMIT: usize = 1024 * 1024;
-
-pub(super) fn songsterr_catalog(
-    address: &Url,
-    cancelled: &AtomicBool,
-) -> Result<Vec<u8>, catalog::Error> {
-    retrieve_catalog(address, cancelled, request_http)
-}
-
-fn retrieve_catalog<R: Read>(
-    address: &Url,
-    cancelled: &AtomicBool,
-    request: impl FnOnce(&Url, Duration) -> Result<ureq::http::Response<R>, Error>,
-) -> Result<Vec<u8>, catalog::Error> {
-    let mut endpoint = checked_url(address.as_str())?;
-    endpoint.set_query(None);
-    if endpoint.as_str() != SONGSTERR_SEARCH {
-        return Err(Error::Destination.into());
-    }
-    read_catalog_page(address, cancelled, true, request)
-}
 
 pub(super) fn guitar_pro_tabs_page(
     address: &Url,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, catalog::Error> {
     check_guitar_pro_tabs_host(address)?;
-    read_catalog_page(address, cancelled, false, request_http)
+    read_catalog_page(address, cancelled, request_http)
 }
 
 fn check_guitar_pro_tabs_host(address: &Url) -> Result<(), Error> {
@@ -475,7 +453,6 @@ fn check_guitar_pro_tabs_host(address: &Url) -> Result<(), Error> {
 fn read_catalog_page<R: Read>(
     address: &Url,
     cancelled: &AtomicBool,
-    allow_not_found: bool,
     request: impl FnOnce(&Url, Duration) -> Result<ureq::http::Response<R>, Error>,
 ) -> Result<Vec<u8>, catalog::Error> {
     let deadline = Instant::now() + TOTAL_TIMEOUT;
@@ -485,7 +462,6 @@ fn read_catalog_page<R: Read>(
     let (parts, mut body) = response.into_parts();
     match parts.status.as_u16() {
         200 => {}
-        404 if allow_not_found => {}
         429 => return Err(rate_limited(&parts.headers)),
         status => return Err(Error::Status(status).into()),
     }

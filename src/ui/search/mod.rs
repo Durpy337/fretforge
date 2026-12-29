@@ -554,7 +554,7 @@ impl Search {
             {
                 ui.label("No results match these filters on the loaded pages.");
             }
-            return local_options(ui, None);
+            return local_options(ui);
         }
 
         let mut action = None;
@@ -580,15 +580,10 @@ impl Search {
     }
 }
 
-fn local_options(ui: &mut Ui, source: Option<SourceId>) -> Option<Action> {
+fn local_options(ui: &mut Ui) -> Option<Action> {
     ui.horizontal_wrapped(|ui| {
         if ui.button("Import a local music file…").clicked() {
             return Some(Action::Local(SourceId::LocalMusic));
-        }
-        if source == Some(SourceId::Songsterr)
-            && ui.button("Import local Songsterr JSON…").clicked()
-        {
-            return Some(Action::Local(SourceId::Songsterr));
         }
         None
     })

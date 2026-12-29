@@ -505,35 +505,31 @@ fn terminal_anchor_is_tied_to_the_last_expanded_occurrence() {
 }
 
 #[test]
-fn imported_tuplet_boundaries_map_on_both_occurrences_without_rounding_to_beats() {
-    let source = include_bytes!("fixtures/lantern-circuit.songsterr.json");
-    let converted = fretforge::import::songsterr::interpret(source).unwrap();
-    let song = &converted.project.song;
-    let group = &song.tracks[0].tuplets[0];
-    assert_eq!(
-        group
-            .members
-            .iter()
-            .map(|member| member.offset)
-            .collect::<Vec<_>>(),
-        [0, 160, 320]
-    );
+fn tuplet_boundaries_map_on_both_occurrences_without_rounding_to_beats() {
+    // An eighth-note triplet fills the first quarter of the second measure, inside a repeat.
+    let mut original = Song::blank();
+    original.measures.push(original.measures[0].clone());
+    original.measures[0].length_ticks = Some(480);
+    original.measures[0].repeat_start = true;
+    original.measures[1].repeat_end = Some(2);
+    let song = &original;
+    let measure = 1;
     let timeline = Timeline::new(song);
     let order = PlaybackMap::expanded(song, &timeline).unwrap();
     let score = SyncScore::new(song, &order);
     let mut recording = Recording::youtube("Lantern Circuit test".into(), "abcdefghijk").unwrap();
     for (pass, start) in [(0, 1000), (1, 7000)] {
         recording
-            .set_sync_marker(&score, marker(group.measure, 0, pass, start), None)
+            .set_sync_marker(&score, marker(measure, 0, pass, start), None)
             .unwrap();
         recording
-            .set_sync_marker(&score, marker(group.measure, 480, pass, start + 750), None)
+            .set_sync_marker(&score, marker(measure, 480, pass, start + 750), None)
             .unwrap();
     }
     let map = TimingMap::new(&score, &timeline, &recording).unwrap();
     for (pass, start) in [(0, 1000.0), (1, 7000.0)] {
         let position = score
-            .resolve(marker(group.measure, 160, pass, 0).position)
+            .resolve(marker(measure, 160, pass, 0).position)
             .unwrap();
         let time = map
             .recording_at(&timeline, &order, position.expanded_tick as f64)

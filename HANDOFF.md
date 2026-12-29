@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit is `0a5fd03` (rounded rhythm). `d970f0a` before it completes 010-C2. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit removes Songsterr and keeps the hover glint off window title bars. `7eb9caa` before it adds key signatures. `0a5fd03` before it adds rounded rhythm. `d970f0a` before it completes 010-C2. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D6.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D6-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D8.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D8-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -26,6 +26,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 **010-C2** is finished and pushed (`d970f0a`). Its notes are in the archive.
 
 **010-D (standard notation):** layout A, approved 2026-12-28 in three steps with a test app after each. Step 1 (reading) is pushed. Step 2 (key signatures) is pushed. Code: `src/music/key.rs`, `src/edit/keys.rs`, `src/notation.rs`, `src/ui/tab/composer/marks.rs`. A key is stored on every measure (`Measure::key`), and a chosen spelling on the note (`Note::spelling`). Guitar Pro and MIDI import read keys, and MIDI export writes them. All checks passed (476 and 462 tests). Tried live: the key box, clicking the key on the staff, changes inside a line, both layouts and Practice. `J` on a note is covered by tests only. Step 3 (writing on the staff) waits for the user's go-ahead.
+
+**Find Songs and Import Song redesign** (asked for on 2026-12-29) comes before writing on the staff. Research which other websites offer free tabs and allow tools to fetch them, then show layouts for approval before building. Songsterr is removed and stays out ([reason](ONLINE_IMPORT.md#songsterr)). RULES.md section 13 still mentions its JSON importer. Only the user changes that file.
 
 **Release setup:** after 010, rename `ui-modernization` to `develop`, keep `main` for solid releases and add nightly builds. The plan is in [ROADMAP.md](ROADMAP.md). Present a summary first.
 

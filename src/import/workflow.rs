@@ -1,6 +1,5 @@
 //! Validated import candidates, track selection and bounded background jobs.
 use std::{
-    borrow::Cow,
     collections::{BTreeSet, HashSet},
     fmt::Write,
     io,
@@ -26,8 +25,6 @@ use crate::{
 
 use super::{
     Format, ImportError, Imported, Report,
-    providers::{RECORDING_UNKNOWN, RECORDING_WITHOUT_SYNC},
-    songsterr::{self, BrowserMetadata},
     sources::{Provenance, SourceId},
 };
 
@@ -99,41 +96,6 @@ impl Candidate {
             imported.project.song.attribution.source = filename.clone();
         }
         Ok(Self::from_imported(imported, provenance))
-    }
-
-    /// Inspect a user-supplied Songsterr JSON document without a network request.
-    pub fn from_songsterr_json(data: &[u8]) -> Result<Self, ImportError> {
-        Self::from_songsterr_json_with_metadata(data, None)
-    }
-
-    pub fn from_songsterr_json_with_metadata(
-        data: &[u8],
-        metadata: Option<&BrowserMetadata>,
-    ) -> Result<Self, ImportError> {
-        Ok(Self::from_imported(
-            songsterr::interpret_with_metadata(data, metadata)?,
-            Provenance {
-                source: SourceId::Songsterr,
-                filename: None,
-                origin: None,
-            },
-        ))
-    }
-
-    pub fn from_songsterr_file(path: &Path) -> Result<Self, ImportError> {
-        Self::from_songsterr_file_with_metadata(path, None)
-    }
-
-    pub fn from_songsterr_file_with_metadata(
-        path: &Path,
-        metadata: Option<&BrowserMetadata>,
-    ) -> Result<Self, ImportError> {
-        let mut candidate =
-            Self::from_songsterr_json_with_metadata(&songsterr::read_input(path)?, metadata)?;
-        candidate.provenance.filename = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        Ok(candidate)
     }
 
     fn from_imported(mut imported: Imported, provenance: Provenance) -> Self {
@@ -331,23 +293,6 @@ impl Candidate {
                 _ => "Modern Guitar Pro",
             },
             Format::Midi => "Standard MIDI",
-            Format::SongsterrJson => "Songsterr JSON",
-        }
-    }
-
-    pub fn recording_status(&self) -> Cow<'static, str> {
-        let recordings = &self.project().recordings;
-        let markers: usize = recordings
-            .iter()
-            .map(|recording| recording.markers.len())
-            .sum();
-        if markers > 0 {
-            let label = if markers == 1 { "marker" } else { "markers" };
-            format!("YouTube reference preserved with {markers} synchronization {label}.").into()
-        } else if recordings.is_empty() {
-            RECORDING_UNKNOWN.into()
-        } else {
-            RECORDING_WITHOUT_SYNC.into()
         }
     }
 
@@ -358,11 +303,8 @@ impl Candidate {
         if let Some(name) = &self.provenance.filename {
             let _ = writeln!(text, "File: {name}");
         }
-        if self.retrieved_at.is_some() || report.provider.is_some() {
+        if self.retrieved_at.is_some() {
             let _ = writeln!(text, "{}", self.project().song.attribution.source);
-        }
-        if report.provider.is_some() {
-            let _ = writeln!(text, "{}", self.recording_status());
         }
         if let Some(version) = &report.version {
             let _ = writeln!(text, "Version: {version}");

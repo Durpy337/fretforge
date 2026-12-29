@@ -8,10 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{
-    Cursor, Error, Page, Provider, Query, ResultItem, guitar_pro_tabs::GuitarProTabs,
-    songsterr::Songsterr,
-};
+use super::{Cursor, Error, Page, Provider, Query, ResultItem, guitar_pro_tabs::GuitarProTabs};
 use crate::import::{
     online,
     sources::{SOURCES, SourceId},
@@ -116,10 +113,7 @@ pub struct Coordinator {
 
 impl Default for Coordinator {
     fn default() -> Self {
-        Self::with_providers([
-            Arc::new(Songsterr) as Arc<dyn Provider>,
-            Arc::new(GuitarProTabs),
-        ])
+        Self::with_providers([Arc::new(GuitarProTabs) as Arc<dyn Provider>])
     }
 }
 

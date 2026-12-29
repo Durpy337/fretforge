@@ -65,13 +65,12 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 | Guitar Pro 6 (GPX) | Import |
 | Guitar Pro 7 and 8 (GP) | Import |
 | Standard MIDI | Import types 0 and 1, export type 1 |
-| Songsterr JSON | Import a file saved on your computer |
 | FretForge (.ffsong) | Open and save |
 
 - A preview before each import shows the tracks, the song details and anything that could not be converted exactly.
 - Every melodic part of a MIDI file becomes playable tablature when you import it, in a tuning that fits. Drums keep their own view.
 - Hand-played MIDI is written in ordinary note lengths that are easy to read. Playback keeps the recorded timing.
-- **Find Songs Online** searches Songsterr and GuitarProTabs.org. Files can be imported directly from GuitarProTabs.org. Songsterr results link to its website.
+- **Find Songs Online** searches GuitarProTabs.org and imports the file you choose.
 - Guitar Pro and MIDI files can also be imported from a direct web link.
 
 ### Play along with YouTube
@@ -178,4 +177,4 @@ The code is written with other platforms in mind, but only Windows has been test
 
 A license for FretForge itself has not been chosen yet. Bundled sounds, fonts and icons keep their own licenses, which are included in [assets](assets). The recorded instruments come from FluidR3 (MIT) and FreePats (CC0). See [the sound library notes](assets/libraries/README.md) for sources.
 
-FretForge is not affiliated with Guitar Pro, Songsterr, GuitarProTabs.org or YouTube.
+FretForge is not affiliated with Guitar Pro, GuitarProTabs.org or YouTube.

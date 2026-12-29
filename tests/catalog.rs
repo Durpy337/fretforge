@@ -84,80 +84,28 @@ fn await_batch(search: &mut Coordinator) -> Batch {
 }
 
 #[test]
-fn registry_enables_metadata_search_independently_of_score_retrieval() {
+fn registry_enables_only_the_catalogs_that_are_offered() {
     let coordinator = Coordinator::default();
     assert_eq!(
         coordinator.available().collect::<Vec<_>>(),
-        [SourceId::Songsterr, SourceId::GuitarProTabs]
+        [SourceId::GuitarProTabs]
     );
     for capability in [
         Capability::CatalogSearch,
         Capability::ResultMetadata,
         Capability::ExternalNavigation,
-    ] {
-        assert!(SourceId::Songsterr.supports(capability));
-    }
-    for capability in [
-        Capability::StructuredScoreRetrieval,
         Capability::DirectFileRetrieval,
-        Capability::RecordingMetadata,
     ] {
-        assert!(!SourceId::Songsterr.supports(capability));
+        assert!(SourceId::GuitarProTabs.supports(capability));
     }
+    assert!(!SourceId::GuitarProTabs.supports(Capability::StructuredScoreRetrieval));
     assert!(!SourceId::UltimateGuitar.supports(Capability::CatalogSearch));
     assert!(SourceId::DirectMusicUrl.supports(Capability::DirectFileRetrieval));
 }
 
 #[test]
-fn blocked_or_changed_songsterr_catalog_leaves_other_provider_and_local_handoff_usable() {
-    use fretforge::import::{songsterr::BrowserMetadata, workflow::Candidate};
-
-    let songsterr = SourceId::Songsterr;
-    let other = SourceId::UltimateGuitar;
-    for blocked in [true, false] {
-        let mut search = Coordinator::with_providers([
-            provider(songsterr, move |_, _, _| {
-                Err(if blocked {
-                    Error::Network(online::Error::Status(403))
-                } else {
-                    Error::InvalidResponse("Songsterr catalog response structure changed.")
-                })
-            }),
-            provider(other, move |_, _, _| {
-                Ok(page(other, &["original fixture"], None))
-            }),
-        ]);
-        search.start(Query::default(), &[songsterr, other]).unwrap();
-        let batch = await_batch(&mut search);
-        let songsterr_error = batch.providers[0].result.as_ref().unwrap_err();
-        if blocked {
-            assert!(matches!(
-                songsterr_error,
-                Error::Network(online::Error::Status(403))
-            ));
-        } else {
-            assert!(matches!(songsterr_error, Error::InvalidResponse(_)));
-        }
-        assert_eq!(
-            batch.providers[1].result.as_ref().unwrap().items[0].provider,
-            other
-        );
-        let metadata = BrowserMetadata::parse(include_bytes!(
-            "fixtures/lantern-circuit-browser-metadata.json"
-        ))
-        .unwrap();
-        let candidate = Candidate::from_songsterr_json_with_metadata(
-            include_bytes!("fixtures/lantern-circuit.songsterr.json"),
-            Some(&metadata),
-        )
-        .unwrap();
-        assert_eq!(candidate.project().song.title, "Lantern Circuit");
-    }
-}
-
-#[test]
 fn partial_errors_keep_other_providers_and_retry_only_failed_pages() {
-    let a = SourceId::Songsterr;
+    let a = SourceId::GuitarProTabs;
     let b = SourceId::UltimateGuitar;
     let calls = Arc::new(AtomicUsize::new(0));
     let attempts = Arc::clone(&calls);
@@ -201,7 +149,7 @@ fn partial_errors_keep_other_providers_and_retry_only_failed_pages() {
 
 #[test]
 fn pagination_resolves_each_provider_cursor_and_deduplicates_across_pages() {
-    let a = SourceId::Songsterr;
+    let a = SourceId::GuitarProTabs;
     let b = SourceId::UltimateGuitar;
     let mut search = Coordinator::with_providers([
         provider(a, move |_, cursor, _| {
@@ -238,7 +186,7 @@ fn pagination_resolves_each_provider_cursor_and_deduplicates_across_pages() {
 
 #[test]
 fn newer_generation_and_cancel_discard_obsolete_results() {
-    let source = SourceId::Songsterr;
+    let source = SourceId::GuitarProTabs;
     let (entered, seen) = mpsc::channel();
     let (resume, blocked) = mpsc::channel();
     let blocked = std::sync::Mutex::new(blocked);
@@ -289,7 +237,7 @@ fn newer_generation_and_cancel_discard_obsolete_results() {
 
 #[test]
 fn cache_is_bounded_and_only_successful_pages_are_reused() {
-    let source = SourceId::Songsterr;
+    let source = SourceId::GuitarProTabs;
     let calls = Arc::new(AtomicUsize::new(0));
     let counts = Arc::clone(&calls);
     let mut search = Coordinator::with_providers([provider(source, move |query, _, _| {
@@ -327,7 +275,7 @@ fn cache_is_bounded_and_only_successful_pages_are_reused() {
 
 #[test]
 fn first_provider_is_published_before_the_next_finishes() {
-    let a = SourceId::Songsterr;
+    let a = SourceId::GuitarProTabs;
     let b = SourceId::UltimateGuitar;
     let (resume, blocked) = mpsc::channel();
     let blocked = std::sync::Mutex::new(blocked);
@@ -377,7 +325,7 @@ fn first_provider_is_published_before_the_next_finishes() {
 
 #[test]
 fn deduplication_preserves_distinct_revisions_of_one_song() {
-    let source = SourceId::Songsterr;
+    let source = SourceId::GuitarProTabs;
     let mut search = Coordinator::with_providers([provider(source, move |_, cursor, _| {
         let mut page = if cursor.is_none() {
             page(source, &["same", "same", "same"], Some(Cursor::Offset(3)))
@@ -440,7 +388,7 @@ fn a_pending_catalog_request_preserves_project_and_sample_clock()
         });
     }
 
-    let source = SourceId::Songsterr;
+    let source = SourceId::GuitarProTabs;
     let (entered, seen) = mpsc::channel();
     let (resume, blocked) = mpsc::channel();
     let blocked = std::sync::Mutex::new(blocked);

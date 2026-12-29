@@ -249,7 +249,6 @@ fn source_identification_is_offline_and_provider_links_are_unavailable() {
     );
     assert_eq!(identify(ADDRESS).unwrap(), SourceMatch::Unknown);
     for (domain, expected) in [
-        ("www.songsterr.com", SourceId::Songsterr),
         ("tabs.ultimate-guitar.com", SourceId::UltimateGuitar),
         ("gtptabs.com", SourceId::Gtptabs),
         ("www.guitarprotabs.org", SourceId::GuitarProTabs),
@@ -259,17 +258,17 @@ fn source_identification_is_offline_and_provider_links_are_unavailable() {
         assert!(matches!(DirectUrl::parse(&url), Err(Error::Provider(id)) if id == expected));
     }
     assert!(matches!(
-        identify("https://songsterr.com.example.org/file.mid"),
+        identify("https://gtptabs.com.example.org/file.mid"),
         Ok(SourceMatch::MusicFile)
     ));
     assert!(matches!(
-        identify("https://not-songsterr.com/file.mid"),
+        identify("https://not-gtptabs.com/file.mid"),
         Ok(SourceMatch::MusicFile)
     ));
 }
 
 #[test]
-fn direct_download_errors_do_not_fall_back_to_songsterr_retrieval() {
+fn direct_download_errors_do_not_fall_back_to_another_website() {
     let mut calls = 0;
     let result = retrieve_with(
         address(),
@@ -292,15 +291,15 @@ fn direct_download_errors_do_not_fall_back_to_songsterr_retrieval() {
             calls += 1;
             Ok(Response::builder()
                 .status(302)
-                .header(
-                    "Location",
-                    "https://www.songsterr.com/a/wsa/lantern-tab-s901t0/r17",
-                )
+                .header("Location", "https://tabs.ultimate-guitar.com/tab/lantern")
                 .body(io::empty())
                 .unwrap())
         },
     );
-    assert!(matches!(result, Err(Error::Provider(SourceId::Songsterr))));
+    assert!(matches!(
+        result,
+        Err(Error::Provider(SourceId::UltimateGuitar))
+    ));
     assert_eq!(calls, 1);
 }
 
@@ -371,81 +370,72 @@ fn production_connector_rejects_loopback_at_the_resolver_boundary() {
 }
 
 #[test]
-fn catalog_transport_only_fetches_the_documented_https_route() {
+fn catalog_transport_only_fetches_the_catalog_website_and_follows_no_redirect() {
     let cancelled = AtomicBool::new(false);
     for address in [
-        "https://songsterr.com/api/search",
-        "https://www.songsterr.com.example.com/api/search",
-        "https://www.songsterr.com/api/song",
-        "https://www.songsterr.com/api/search#anchor",
-        "http://www.songsterr.com/api/search",
-        "https://user@www.songsterr.com/api/search",
+        "https://guitarprotabs.org.example.com/search",
+        "http://guitarprotabs.org/search",
+        "https://user@guitarprotabs.org/search",
     ] {
         let url = Url::parse(address).unwrap();
-        assert!(
-            retrieve_catalog::<io::Empty>(&url, &cancelled, |_, _| {
-                panic!("invalid catalog destination reached the connector")
-            })
-            .is_err()
-        );
+        assert!(guitar_pro_tabs_page(&url, &cancelled).is_err());
     }
-    assert!(matches!(
-        DirectUrl::parse(SONGSTERR_SEARCH),
-        Err(Error::Provider(SourceId::Songsterr))
-    ));
-    let url = Url::parse(SONGSTERR_SEARCH).unwrap();
     let response = ureq::http::Response::builder()
         .status(302)
-        .header(header::LOCATION, "https://www.songsterr.com/private")
+        .header(header::LOCATION, "https://scores.example.org/private")
         .body(io::empty())
         .unwrap();
     assert!(matches!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)),
+        read_catalog_page(&catalog_url(), &cancelled, |_, _| Ok(response)),
         Err(catalog::Error::Network(Error::Status(302)))
     ));
 }
 
+fn catalog_url() -> Url {
+    Url::parse("https://guitarprotabs.org/search").unwrap()
+}
+
 #[test]
-fn catalog_transport_handles_no_matches_rate_limits_and_network_errors() {
-    let url = Url::parse(SONGSTERR_SEARCH).unwrap();
+fn catalog_transport_handles_missing_pages_rate_limits_and_network_errors() {
+    let url = catalog_url();
     let cancelled = AtomicBool::new(false);
     let response = ureq::http::Response::builder()
         .status(404)
-        .body(&b"{\"records\":[]}"[..])
+        .body(io::empty())
         .unwrap();
-    assert_eq!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)).unwrap(),
-        b"{\"records\":[]}"
-    );
+    assert!(matches!(
+        read_catalog_page(&url, &cancelled, |_, _| Ok(response)),
+        Err(catalog::Error::Network(Error::Status(404)))
+    ));
     let response = ureq::http::Response::builder()
         .status(429)
         .header(header::RETRY_AFTER, "12")
         .body(io::empty())
         .unwrap();
     assert!(matches!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)),
+        read_catalog_page(&url, &cancelled, |_, _| Ok(response)),
         Err(catalog::Error::RateLimited {
             retry_after_seconds: Some(12)
         })
     ));
     assert!(matches!(
-        retrieve_catalog::<io::Empty>(&url, &cancelled, |_, _| Err(Error::Timeout)),
+        read_catalog_page::<io::Empty>(&url, &cancelled, |_, _| Err(Error::Timeout)),
         Err(catalog::Error::Network(Error::Timeout))
     ));
     cancelled.store(true, Ordering::Relaxed);
     assert!(matches!(
-        retrieve_catalog::<io::Empty>(&url, &cancelled, |_, _| panic!("cancelled")),
+        read_catalog_page::<io::Empty>(&url, &cancelled, |_, _| panic!("cancelled")),
         Err(catalog::Error::Cancelled)
     ));
 }
 
 #[test]
 fn catalog_transport_bounds_streaming_bodies_and_rejects_compression() {
-    let url = Url::parse(SONGSTERR_SEARCH).unwrap();
+    let url = catalog_url();
     let cancelled = AtomicBool::new(false);
     let response = ureq::http::Response::new(io::repeat(b' ').take(CATALOG_LIMIT as u64 + 1));
     assert!(matches!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)),
+        read_catalog_page(&url, &cancelled, |_, _| Ok(response)),
         Err(catalog::Error::Network(Error::TooLarge))
     ));
     let response = ureq::http::Response::builder()
@@ -453,7 +443,7 @@ fn catalog_transport_bounds_streaming_bodies_and_rejects_compression() {
         .body(io::empty())
         .unwrap();
     assert!(matches!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)),
+        read_catalog_page(&url, &cancelled, |_, _| Ok(response)),
         Err(catalog::Error::Network(Error::Encoding))
     ));
     let response = ureq::http::Response::builder()
@@ -461,7 +451,7 @@ fn catalog_transport_bounds_streaming_bodies_and_rejects_compression() {
         .body(&b"{}"[..])
         .unwrap();
     assert!(matches!(
-        retrieve_catalog(&url, &cancelled, |_, _| Ok(response)),
+        read_catalog_page(&url, &cancelled, |_, _| Ok(response)),
         Err(catalog::Error::Network(Error::Interrupted))
     ));
 }
@@ -522,7 +512,7 @@ fn follows_bounded_same_origin_redirects_and_checks_each_destination() {
         "http://scores.example.org/file",
         "//other.example.org/file",
         "https://@scores.example.org/a",
-        "https://songsterr.com/file",
+        "https://gtptabs.com/file",
         "",
     ] {
         let mut hops = 0;

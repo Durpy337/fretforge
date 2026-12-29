@@ -15,7 +15,7 @@ pub(super) fn parse(data: &[u8], format: Format) -> Result<gp::Song, ImportError
         Format::Gp3 => song.read_gp3(data),
         Format::Gp4 => song.read_gp4(data),
         Format::Gp5 => song.read_gp5(data),
-        Format::Gpx | Format::Gp | Format::Midi | Format::SongsterrJson => {
+        Format::Gpx | Format::Gp | Format::Midi => {
             return Err(ImportError::UnsupportedFormat);
         }
     }
@@ -86,7 +86,7 @@ fn check_prefix(data: &[u8], format: Format) -> Result<(), ImportError> {
                 Format::Gp3 => 8,
                 Format::Gp4 => 9,
                 Format::Gp5 => 51 + usize::from(later_gp5),
-                Format::Gpx | Format::Gp | Format::Midi | Format::SongsterrJson => {
+                Format::Gpx | Format::Gp | Format::Midi => {
                     return Err(ImportError::UnsupportedFormat);
                 }
             },

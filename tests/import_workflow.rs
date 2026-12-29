@@ -38,13 +38,13 @@ fn from_bytes(data: &[u8], name: &str) -> Result<Candidate, fretforge::import::I
 #[test]
 fn registry_separates_available_files_native_open_and_planned_providers() {
     let keys: BTreeSet<_> = SOURCES.iter().map(|source| source.key).collect();
-    assert_eq!(keys.len(), 9);
+    assert_eq!(keys.len(), 8);
     assert_eq!(
         SOURCES
             .iter()
             .filter(|s| s.availability == Availability::Available)
             .count(),
-        4
+        3
     );
     assert_eq!(SourceId::default().capability().input, Input::File);
     assert_eq!(
@@ -63,11 +63,6 @@ fn registry_separates_available_files_native_open_and_planned_providers() {
         SourceId::DirectMusicUrl.capability().availability,
         Availability::Available
     );
-    let songsterr = SourceId::Songsterr.capability();
-    assert_eq!(songsterr.input, Input::FileAndUrl);
-    assert_eq!(songsterr.availability, Availability::Available);
-    assert_eq!(songsterr.formats, &[Format::SongsterrJson]);
-    assert!(!songsterr.requires_network);
     for ext in ["gp3", "gp4", "gp5", "gpx", "gp", "mid", "midi"] {
         assert!(
             SourceId::LocalMusic

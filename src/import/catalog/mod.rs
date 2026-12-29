@@ -1,7 +1,6 @@
 //! Read-only catalog search. Results are metadata and never become score candidates.
 mod coordinator;
 pub mod guitar_pro_tabs;
-mod songsterr;
 
 pub use coordinator::{Batch, Coordinator, Event, Generation, ProviderResult, ScoreRequest};
 
@@ -175,7 +174,6 @@ impl ResultItem {
         (self.provider.supports(Capability::ExternalNavigation)
             && online::checked_url(link.as_str()).is_ok()
             && match self.provider {
-                SourceId::Songsterr => link.host_str() == Some("www.songsterr.com"),
                 SourceId::GuitarProTabs => matches!(
                     guitar_pro_tabs::recognize(link.as_str()),
                     Ok(guitar_pro_tabs::Link::Arrangement(_))
@@ -200,7 +198,7 @@ pub struct Track {
     pub source_index: usize,
     pub tuning_name: Option<&'static str>,
     pub difficulty: Option<Difficulty>,
-    /// Provider-specific rating. Songsterr uses 1 to 8.
+    /// Provider-specific rating.
     pub rating: Option<u8>,
     pub capo: Option<u16>,
     pub views: Option<u64>,

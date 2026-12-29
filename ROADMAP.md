@@ -20,12 +20,12 @@ Internal milestones build toward the first public release, v0.1.0. Later milesto
 | 006-C.1 | Implemented. Basic MIDI-to-tab arranging, pitch-preserving alternates, Practice tuning and capo controls, explicit pitch-changing derived scores, and readable MIDI rhythm. |
 | 006-D | Implemented. Unified local import with metadata and compatibility preview, track selection, optional MIDI guitar conversion, and a provider capability registry. |
 | 007-A | Implemented. Direct HTTPS score retrieval with address validation, the existing preview, and the native project workflow. |
-| 007-B.1 | Offline Songsterr revision JSON interpretation and native score fidelity. |
-| 007-B.2 | Desktop import of local Songsterr revision JSON, offline link recognition and provider access review. Live score retrieval awaits a verified authorized contract. |
-| 007-C.1 | Native catalog coordinator, normalized results, independent provider capabilities and Songsterr public metadata search. |
+| 007-B.1 | Offline Songsterr JSON interpretation. Removed on 2026-12-29 at the user's request. |
+| 007-B.2 | Desktop import of local Songsterr JSON. Removed on 2026-12-29 at the user's request. |
+| 007-C.1 | Native catalog coordinator, normalized results and independent provider capabilities. Its Songsterr search was removed on 2026-12-29. |
 | 007-C.2 | Implemented. Shared desktop search, sortable results and track inspection, source navigation, local imports and a capability-checked route to the shared import preview. |
 | 007-C.3 | Implemented. GuitarProTabs.org public search, exact tuning collections and selected Guitar Pro downloads. |
-| 007-D | Added the optional Songsterr local metadata handoff. Evaluate documented access for alternate providers and community project sources. |
+| 007-D | Evaluate documented access for alternate providers and community project sources. |
 | 008 | Authorized YouTube playback, an optional reusable Windows browser surface, and synchronization editing. Instrument profiles, tunings, capo, retuning and explicit transposition were delivered early in 006-C.1. |
 | 008-A.1 | Optional Windows WebView2 child host, saved YouTube associations and official embedded playback in Sync Editor. |
 | 008-A.2 | Implemented. Shared synthesized, silent and YouTube transport source selection, bidirectional controls, confirmed recording time, and a compact resizable player with pause-on-hide and retained position. |
@@ -81,7 +81,7 @@ Plan automatic alignment research using appropriately supplied local recordings.
 
 ### 007-C catalog results and desktop workflow
 
-The source registry declares catalog search, result metadata, direct file retrieval, structured score retrieval, recording metadata and external navigation independently. Songsterr supports catalog search, metadata from search and external links. GuitarProTabs.org also supports checking and retrieving an individually selected public arrangement. Direct HTTPS file retrieval continues through its separate source.
+The source registry declares catalog search, result metadata, direct file retrieval, structured score retrieval, recording metadata and external navigation independently. GuitarProTabs.org supports catalog search, metadata from search, external links, and checking and retrieving an individually selected public arrangement. Direct HTTPS file retrieval continues through its separate source.
 
 | Result field | Contents |
 | --- | --- |

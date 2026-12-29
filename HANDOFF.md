@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E9.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E9-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E10.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E10-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -23,11 +23,13 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - Live checks and speed figures for 010-A to 010-C: archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**Built and pushed (2026-12-29):** 010-E step 2 of 4, **scale positions**. The Scales page steps along the neck, and Insert writes a position as notes going up, down or both. **Whole neck** keeps the full view from step 1. Code: `src/arrangement/scales.rs`, `write_run` and `stamp_run` in `src/edit/reshape.rs`, `src/ui/tab/composer/library.rs`. Rules are in [COMPOSER.md](COMPOSER.md). Step 1 and the tuning window are pushed and in the archive. All checks passed for step 2 (489 and 475 tests). Not tried live: inserting on the piano roll, and Hear by ear.
+**Built and pushed (2026-12-29):** 010-E step 2 of 4, **scale positions**. The Scales page steps along the neck, and Insert writes a position as notes going up, down or both. **Whole neck** keeps the full view from step 1. Code: `src/arrangement/scales.rs`, `write_run` and `stamp_run` in `src/edit/reshape.rs`, `src/ui/tab/composer/library.rs`. Rules are in [COMPOSER.md](COMPOSER.md). All checks passed for step 2. Not tried live: scales on the piano roll, Hear by ear.
 
 **Also pushed:** Practice's fretboard is docked like Composer's and replaces its window and toolbar button. It stays in the tablature column and follows synced videos like the lit tablature numbers. The logo glows on hover. `src/ui/tab/neck.rs` draws both. `Preferences::neck` has Left-handed and Flip strings.
 
-**Next:** 010-E step 3 (chords in the key, chord names, intervals) and 4 (drag and drop), each with a go-ahead. Mutopia Project is skipped, so do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+**Also pushed (2026-12-29):** 010-E step 3: chords in the key, chord names and intervals (`src/music/harmony.rs`, `Key::chords`, the panel).
+
+**In progress:** step 4 (drag and drop), approved 2026-12-29. Mutopia Project is skipped, so do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 

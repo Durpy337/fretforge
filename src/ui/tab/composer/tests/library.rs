@@ -1,5 +1,5 @@
 //! The panel with chords and scales.
-use fretforge::music::{Chord, ChordKind, Fingering, ScaleKind};
+use fretforge::music::{Chord, ChordKind, Fingering, Key as Signature, ScaleKind};
 
 use super::{
     super::library::{Tab, Way},
@@ -227,4 +227,66 @@ fn the_fretboard_marks_one_position_or_the_whole_neck() {
     assert_eq!(marked(&mut page), None);
     page.insert_scale();
     assert_eq!(played(&page), []);
+}
+
+/// What the panel says about the selected notes.
+fn named(page: &Page) -> Option<(String, String)> {
+    let view = page.app.view().unwrap();
+    let project = &page.app.session.document.as_ref().unwrap().project;
+    let composer = &page.app.session.composer;
+    let key = page.app.composer.library.key;
+    super::super::library::describe(&composer.pitches(project, view), key)
+}
+
+#[test]
+fn the_panel_follows_the_key_at_the_cursor() {
+    let mut page = Page::library();
+    let first = |page: &Page| page.app.composer.library.key.chords()[0].chord;
+    assert_eq!(first(&page).symbol(), "C");
+    let ctx = page.ctx.clone();
+    let key = Signature::new(1, true).unwrap();
+    let range = fretforge::edit::KeyRange::NextChange;
+    page.app.edit(&ctx, |history, project, _, _| {
+        history.set_key(project, 1, key, range)
+    });
+    page.frame(vec![]);
+    assert_eq!(first(&page).symbol(), "C");
+    page.app.move_cursor(Place::new(1, 0), false);
+    page.frame(vec![]);
+    assert_eq!(first(&page).symbol(), "Em");
+}
+
+#[test]
+fn chords_and_intervals_are_named_on_the_score_and_the_piano_roll() {
+    let mut page = Page::library();
+    assert_eq!(named(&page), None);
+    assert!(page.search("Am"));
+    page.insert();
+    let minor = Some(("Am".to_owned(), "A  E  C".to_owned()));
+    assert_eq!(named(&page), minor);
+    // The selection goes along to the piano roll, and nothing selected has no name.
+    page.app.move_cursor(Place::new(0, 0), true);
+    page.app.toggle_roll();
+    page.frame(vec![]);
+    assert_eq!(named(&page), minor);
+    let picked = page.app.session.composer.roll.picked.clone();
+    page.app.session.composer.roll.picked.clear();
+    assert_eq!(named(&page), None);
+    // Two of its notes make an interval.
+    let view = page.app.view().unwrap();
+    let project = &page.app.session.document.as_ref().unwrap().project;
+    let mut blocks = fretforge::edit::blocks(project, view);
+    blocks.retain(|block| picked.contains(&block.id()));
+    blocks.sort_by_key(|block| block.pitch);
+    let pick = |page: &mut Page, notes: &[usize]| {
+        let ids = notes.iter().map(|note| blocks[*note].id());
+        page.app.session.composer.roll.picked = ids.collect();
+        named(page).map(|(title, _)| title)
+    };
+    assert_eq!(pick(&mut page, &[0, 2]).as_deref(), Some("Octave"));
+    assert_eq!(
+        pick(&mut page, &[0, 1]).as_deref(),
+        Some("Perfect fifth · A5")
+    );
+    assert_eq!(pick(&mut page, &[0]), None);
 }

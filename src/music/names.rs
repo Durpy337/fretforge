@@ -1,5 +1,5 @@
 //! Names of chords and scales: how their notes are written, and how typed names are read.
-use super::{ChordKind, Scale, ScaleKind};
+use super::{ChordKind, Key, Scale, ScaleKind};
 
 const LETTERS: [(char, i16); 7] = [
     ('C', 0),
@@ -22,6 +22,17 @@ pub struct Chord {
 impl Chord {
     /// The names of its notes, from the root up. A ninth comes last.
     pub fn notes(self) -> Vec<String> {
+        self.names(None).into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// The names of its notes. A root that belongs to the key is written like there.
+    pub fn notes_in(self, key: Key) -> Vec<String> {
+        let names = self.names(Some(key)).into_iter();
+        names.map(|(_, name)| name).collect()
+    }
+
+    /// Semitones above the root and the name of each note.
+    pub(super) fn names(self, key: Option<Key>) -> Vec<(u8, String)> {
         let mut members = self.kind.members();
         if self.kind.steps().len() > 3
             && let Some(ninth) = members.iter().position(|(step, _)| *step == 2)
@@ -29,12 +40,21 @@ impl Chord {
             let ninth = members.remove(ninth);
             members.push(ninth);
         }
-        spell(self.root, &members)
+        let root = key.and_then(|key| key.note(self.root));
+        let steps = members.iter().map(|(step, _)| *step);
+        steps
+            .zip(spell(self.root, &members, root.as_deref()))
+            .collect()
     }
 
     /// The short name, such as `F#m7`.
     pub fn symbol(self) -> String {
         format!("{}{}", self.notes()[0], self.kind.symbol())
+    }
+
+    /// The short name as it is written in a key, such as `Gb` in D flat major.
+    pub fn symbol_in(self, key: Key) -> String {
+        format!("{}{}", self.notes_in(key)[0], self.kind.symbol())
     }
 
     /// Reads a name such as `Am7`, `F# sus4` or `minor 7`. The root is optional.
@@ -46,7 +66,7 @@ impl Chord {
 impl Scale {
     /// The names of its notes, from the root up.
     pub fn notes(self) -> Vec<String> {
-        spell(self.root, &self.kind.members())
+        spell(self.root, &self.kind.members(), None)
     }
 
     /// The name with the root as musicians write it, such as `Bb major`.
@@ -61,13 +81,15 @@ impl Scale {
 }
 
 /// Writes notes with one letter for each degree. Of the two names of a black key, the root gets
-/// the one that needs fewer sharps and flats in total.
-fn spell(root: u8, members: &[(u8, u8)]) -> Vec<String> {
+/// the one that needs fewer sharps and flats in total, unless its name is given.
+fn spell(root: u8, members: &[(u8, u8)], name: Option<&str>) -> Vec<String> {
     let sign = |letter: usize, step: u8| {
         (i16::from(root) + i16::from(step) - LETTERS[letter % 7].1 + 6).rem_euclid(12) - 6
     };
     let place = |start: usize, degree: u8| start + usize::from(degree) - 1;
-    let start = (0..7)
+    let given = name.and_then(|name| name.chars().next());
+    let given = given.and_then(|name| LETTERS.iter().position(|(letter, _)| *letter == name));
+    let fewest = (0..7)
         .filter(|start| sign(*start, 0).abs() <= 1)
         .min_by_key(|start| {
             let signs = members
@@ -77,6 +99,7 @@ fn spell(root: u8, members: &[(u8, u8)]) -> Vec<String> {
             (signs.sum::<i16>(), sign(*start, 0) < 0)
         })
         .unwrap_or(0);
+    let start = given.unwrap_or(fewest);
     members
         .iter()
         .map(|(step, degree)| {

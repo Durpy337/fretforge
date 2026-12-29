@@ -14,6 +14,8 @@
 - A chord shows its notes and several playable shapes along the neck, for the tuning of your part. **Hear** plays it, and **Insert** writes it at the cursor in place of the notes there. It is one step for undo, and works on the score and the piano roll.
 - A scale shows its notes, plays from its root up, and is marked on the Composer fretboard with the roots filled in.
 - Step through the positions of a scale along the neck, in any tuning, or show the whole neck. **Insert** writes a position as notes going up, down, or up and back, in the current note length. It is one step for undo.
+- **Chords in the key:** the Chords page lists the chords of the key at the cursor, with their Roman numerals. Pressing one plays it and shows its shapes. Minor keys also list the major chord on the fifth note, such as E in A minor.
+- **Chord names and intervals:** the panel names the chord that the selected notes make, such as `Am7/G`, or the distance between two notes, such as a perfect fifth. On the score it also names the notes at the cursor. With the fretboard open, the name is in its header.
 - Seven more chord types: 6, minor 6, 9, minor 9, major 9, 7sus4 and half-diminished. The Chord tool of the piano roll has them too.
 
 ### Fretboard

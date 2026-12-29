@@ -48,7 +48,7 @@ The audio engine uses separate melodic MIDI channels to keep simultaneous bends 
 
 ## Composition and arrangement
 
-Synchronize tablature, notation, and piano-roll editing. Composer has a panel that finds chords and scales by name, shows playable chord shapes for the current tuning, inserts them, and marks scales on the fretboard. It steps through scale positions and inserts them as notes. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
+Synchronize tablature, notation, and piano-roll editing. Composer has a panel that finds chords and scales by name, shows playable chord shapes for the current tuning, inserts them, and marks scales on the fretboard. It lists the chords of the key at the cursor and names the chord or interval of the selected notes. It steps through scale positions and inserts them as notes. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
 
 Provide a dedicated articulation toolbar, context menus, and configurable keyboard shortcuts to add, remove, and customize note markings, links, curves, and spans.
 

@@ -1,5 +1,5 @@
 //! The panel with chords and scales beside the score.
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use eframe::egui::{
     self, Align2, FontId, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
@@ -8,7 +8,11 @@ use eframe::egui::{
 use fretforge::{
     arrangement,
     edit::{self, View},
-    music::{Chord, ChordKind, Fingering, Pitch, Scale, ScaleKind, Song, Tick, Tuning},
+    music::{
+        self, Articulation, Chord, ChordKind, Fingering, Key, KeyChord, Named, Pitch, Scale,
+        ScaleKind, Song, Tick, Tuning,
+    },
+    project::Project,
     transport::State,
 };
 
@@ -26,6 +30,10 @@ const WHOLE: f32 = 92.0;
 /// Height of a fret in the diagram of a scale position.
 const FRET: f32 = 20.0;
 const TILE: f32 = 104.0;
+/// Height of a chord of the key.
+const CHORD: f32 = 40.0;
+/// Height of the lines about the selected notes.
+const PICKED: f32 = 44.0;
 /// Frets that a diagram shows.
 const FRETS: u16 = 4;
 
@@ -68,6 +76,8 @@ pub(super) struct Library {
     pub open: bool,
     /// Whether diagrams are mirrored.
     pub left: bool,
+    /// The key at the cursor.
+    pub key: Key,
     pub tab: Tab,
     pub root: u8,
     pub chord: ChordKind,
@@ -239,7 +249,7 @@ impl Library {
         let named = |root| match self.tab {
             Tab::Chords => {
                 let kind = self.chord;
-                Chord { root, kind }.notes().swap_remove(0)
+                Chord { root, kind }.notes_in(self.key).swap_remove(0)
             }
             Tab::Scales => {
                 let kind = self.scale().kind;
@@ -295,13 +305,20 @@ impl Library {
             }
         }
 
+        if self.tab == Tab::Chords && self.key_chords(ui) {
+            act = Some(Act::Hear);
+        }
+
         // The arrows come first, so they stay in sight above an open fretboard.
         let run = match self.tab {
             Tab::Scales => self.position_controls(ui, tuning),
             Tab::Chords => None,
         };
         let (title, notes) = match self.tab {
-            Tab::Chords => (self.chord().symbol(), self.chord().notes()),
+            Tab::Chords => (
+                self.chord().symbol_in(self.key),
+                self.chord().notes_in(self.key),
+            ),
             Tab::Scales => (self.scale().title(), self.scale().notes()),
         };
         ui.horizontal_wrapped(|ui| {
@@ -329,6 +346,37 @@ impl Library {
             }
         }
         act
+    }
+
+    /// The chords of the key at the cursor. Returns whether one was chosen.
+    fn key_chords(&mut self, ui: &mut Ui) -> bool {
+        const GAP: f32 = 3.0;
+        let key = self.key;
+        let title = format!("Chords in {}", plain(&key.title()));
+        let label = ui.label(Type::Secondary.text(title));
+        tooltips::show(
+            &label,
+            "The key signature at the cursor. Click it on the staff to change it.",
+        );
+        let chords = key.chords();
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let count = chords.len() as f32;
+            let width = (ui.available_width() - GAP * (count - 1.0)) / count;
+            for on in chords {
+                let chosen = on.chord == self.chord();
+                if key_chord(ui, on, key, chosen, width).clicked() {
+                    picked = Some(on.chord);
+                }
+            }
+        });
+        if let Some(chord) = picked {
+            (self.root, self.chord) = (chord.root, chord.kind);
+            self.shape = 0;
+            self.search.clear();
+        }
+        picked.is_some()
     }
 
     /// Steps along the neck and chooses the direction. Returns the chosen position.
@@ -433,6 +481,80 @@ impl Library {
     }
 }
 
+/// Key titles use music signs. The panel writes sharps and flats like chord names do.
+fn plain(title: &str) -> String {
+    title.replace('♯', "#").replace('♭', "b")
+}
+
+/// A small button with a chord and its place in the key.
+fn key_chord(ui: &mut Ui, on: KeyChord, key: Key, selected: bool, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CHORD), Sense::click());
+    let symbol = on.chord.symbol_in(key);
+    response.widget_info(|| {
+        let name = format!("{symbol}, {}", on.numeral);
+        WidgetInfo::selected(WidgetType::Button, true, selected, name)
+    });
+    design::no_sweep(&response);
+    if ui.is_rect_visible(rect) {
+        let p = Palette::of(ui);
+        let (fill, edge) = match selected {
+            true => (p.selected, p.accent),
+            false if response.hovered() => (p.raised, p.outline),
+            false => (p.canvas, p.border),
+        };
+        let focused = response.has_focus();
+        let line = Stroke::new(
+            if focused { 2.0_f32 } else { 1.0 },
+            if focused { p.accent } else { edge },
+        );
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            spacing::CONTROL_RADIUS,
+            fill,
+            line,
+            StrokeKind::Inside,
+        );
+        // The narrow buttons use the round sign for diminished.
+        let short = symbol.replace("dim", "°");
+        let middle = rect.center();
+        for (text, y, size, ink) in [
+            (short.as_str(), -6.0, 12.0, p.text),
+            (on.numeral, 9.0, 10.0, p.secondary),
+        ] {
+            painter.text(
+                middle + vec2(0.0, y),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(size),
+                ink,
+            );
+        }
+    }
+    let notes = on.chord.notes_in(key).join("  ");
+    tooltips::show(&response, format!("{symbol}\n{notes}"));
+    response
+}
+
+/// What the selected notes are: the name of their chord or interval, and the notes.
+pub(super) fn describe(pitches: &[Pitch], key: Key) -> Option<(String, String)> {
+    let mut each = pitches.to_vec();
+    each.sort_unstable();
+    each.dedup();
+    let named = Named::find(&each).map(|named| named.symbol(key));
+    let title = match each.as_slice() {
+        [] => return None,
+        [_] if pitches.len() == 1 => return None,
+        [one] => music::interval(*one, *one),
+        [low, high] => {
+            let distance = music::interval(*low, *high);
+            named.map_or(distance.clone(), |chord| format!("{distance} · {chord}"))
+        }
+        _ => named.unwrap_or_else(|| "No common chord".into()),
+    };
+    Some((title, music::note_names(&each, key).join("  ")))
+}
+
 /// The frets of a shape from the lowest string up, such as `x 0 2 2 1 0`.
 fn written(order: &[usize], shape: &[Fingering]) -> String {
     let frets: Vec<_> = order
@@ -494,6 +616,26 @@ fn position_diagram(ui: &mut Ui, tuning: &Tuning, scale: Scale, run: &[Fingering
             let fill = if root { p.accent } else { p.canvas };
             let size = (step * 0.36).min(if at.fret == 0 { 4.0 } else { 7.0 });
             painter.circle(pos2(x, y), size, fill, Stroke::new(1.6_f32, p.accent));
+        }
+    }
+}
+
+/// Two lines about the selected notes. They keep their place when nothing is selected.
+fn picked_notes(ui: &mut Ui, rect: Rect, picked: Option<&(String, String)>) {
+    let p = Palette::of(ui);
+    ui.painter()
+        .hline(rect.x_range(), rect.top(), Stroke::new(1.0_f32, p.divider));
+    let mut ui = ui.new_child(UiBuilder::new().id_salt("library_notes").max_rect(rect));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.add_space(6.0);
+    match picked {
+        Some((title, notes)) => {
+            ui.add(egui::Label::new(Type::Button.text(title)).truncate());
+            ui.add(egui::Label::new(Type::Secondary.text(notes)).truncate());
+        }
+        None => {
+            ui.label(Type::Secondary.text("Select notes to name their chord or interval."));
         }
     }
 }
@@ -599,6 +741,42 @@ fn diagram(
 }
 
 impl Composer {
+    /// The selected notes that have a pitch, or on the score the notes at the cursor.
+    pub(super) fn pitches(&self, project: &Project, view: View) -> Vec<Pitch> {
+        let Ok(track) = view.track(project) else {
+            return Vec::new();
+        };
+        let (from, to) = self.range();
+        let inside = |event: &&music::Event| {
+            let place = edit::Place::new(event.measure, event.offset_ticks);
+            self.roll.on || (from..=to).contains(&place)
+        };
+        let picked = &self.roll.picked;
+        let notes: Vec<_> = track
+            .events
+            .iter()
+            .filter(inside)
+            .flat_map(super::notes)
+            .chain(
+                track
+                    .spare
+                    .iter()
+                    .map(|spare| &spare.note)
+                    .filter(|_| self.roll.on),
+            )
+            .filter(|note| !self.roll.on || picked.contains(&note.id))
+            .collect();
+        // The rest of a tied note is not another note.
+        let tied: HashSet<_> = notes.iter().filter_map(|note| note.tie_to).collect();
+        let sounds = notes
+            .iter()
+            .filter(|note| !note.articulations.contains(&Articulation::DeadNote));
+        sounds
+            .filter(|note| !tied.contains(&note.id))
+            .map(|note| note.pitch)
+            .collect()
+    }
+
     /// Where the cursor is on the piano roll, and how long a new note is there.
     fn roll_cursor(&self, song: &Song) -> (Tick, u32) {
         let starts = edit::starts(song);
@@ -636,15 +814,26 @@ impl FretForge {
         };
         let hears = self.composing_with_sound() && self.session.playback.state() != State::Playing;
         let on_neck = self.preferences.composer_fretboard;
+        let composer = &self.session.composer;
         let library = &mut self.composer.library;
         library.left = self.preferences.neck.left_handed;
+        let song = &document.project.song;
+        let measure = song.measures.get(composer.place.measure as usize);
+        library.key = measure.map_or(Key::default(), |measure| measure.key);
+        // Above an open fretboard the panel is short, so the fretboard says this instead.
+        let about = if on_neck { 0.0 } else { PICKED + 8.0 };
+        let picked = describe(&composer.pitches(&document.project, view), library.key);
         let inner = rect.shrink(12.0);
         let foot = Rect::from_min_max(
             pos2(inner.left(), inner.bottom() - spacing::CONTROL),
             inner.max,
         );
+        let about = Rect::from_min_max(
+            pos2(inner.left(), foot.top() - about),
+            pos2(inner.right(), foot.top() - 8.0),
+        );
         // The scroll bar runs beside the list, in the margin of the panel.
-        let list = Rect::from_min_max(inner.min, pos2(rect.right() - 1.0, foot.top() - 8.0));
+        let list = Rect::from_min_max(inner.min, pos2(rect.right() - 1.0, about.top() - 8.0));
         let mut child = ui.new_child(UiBuilder::new().id_salt("library").max_rect(list));
         child.set_clip_rect(list.intersect(ui.clip_rect()));
         design::overlay_scroll(&mut child);
@@ -662,6 +851,9 @@ impl FretForge {
         } else {
             library.run(tuning).is_some()
         };
+        if !on_neck {
+            picked_notes(ui, about, picked.as_ref());
+        }
         let mut foot = ui.new_child(UiBuilder::new().id_salt("library_foot").max_rect(foot));
         let width = design::share(&foot, 2);
         foot.horizontal(|ui| {

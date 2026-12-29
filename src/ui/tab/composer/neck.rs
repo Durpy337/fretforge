@@ -85,6 +85,13 @@ impl FretForge {
         };
         let capo = view.capo(project);
         let mut facts: Vec<String> = scale.iter().map(|on| on.scale.title()).collect();
+        let library = &self.composer.library;
+        if library.open
+            && let Some((name, _)) =
+                super::library::describe(&composer.pitches(project, view), library.key)
+        {
+            facts.push(format!("Selected: {name}"));
+        }
         if capo > 0 {
             facts.push(format!("Capo {capo}"));
         }

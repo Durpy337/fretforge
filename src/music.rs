@@ -2,6 +2,7 @@
 mod articulation;
 mod articulation_validation;
 mod chord;
+mod harmony;
 mod instrument;
 mod key;
 mod names;
@@ -16,8 +17,9 @@ pub use articulation::{
     VibratoWidth,
 };
 pub use chord::ChordKind;
+pub use harmony::{Named, interval, note_names};
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
-pub use key::Key;
+pub use key::{Key, KeyChord};
 pub use names::Chord;
 pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};

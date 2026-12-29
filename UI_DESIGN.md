@@ -206,7 +206,7 @@ The window buttons are as tall as the header, 46 px wide and touch the top and r
 - On the fretboard, a filled dot is the selected note, an accent outline is another place to play it, and a gray dot is a string in use.
 - Edits that cannot be made show a short message at the bottom left of the score for five seconds.
 
-- The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. A chosen shape has an accent edge. On the Scales page the arrows and the direction come right after the lists, so they stay in sight above an open fretboard.
+- The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. Two lines above them name the selected notes, or the fretboard header does while the fretboard is open. The chords of the key are one row of 40 px buttons, with the Roman numeral under the name. A chosen shape has an accent edge. On the Scales page the arrows and the direction come right after the lists, so they stay in sight above an open fretboard.
 - On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them. **Options** at the right above the strings has **Left-handed**, which puts the nut at the right and the lowest string of a diagram too, and **Flip strings**, which puts the lowest string at the top.
 
 ## 010-B Techniques, tempo and time signature

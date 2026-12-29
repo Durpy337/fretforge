@@ -279,6 +279,29 @@ fn clicks_choose_a_beat_and_the_fretboard_writes_there() {
 }
 
 #[test]
+fn the_fretboard_is_mirrored_for_left_handed_players() {
+    let mut page = Page::new();
+    page.app.preferences.composer_fretboard = true;
+    page.app.preferences.neck.left_handed = true;
+    for _ in 0..8 {
+        page.frame(vec![]);
+    }
+    let bottom = page.ctx.content_rect().bottom() - 8.0 - 26.0;
+    let width = (1200.0 - 16.0 - 86.0) / 24.0;
+    let nut = 1200.0 - 8.0 - 66.0;
+    page.click(pos2(nut - 4.5 * width, bottom - 4.5 * 27.0));
+    assert_eq!(page.fret(0, 0, 4), Some(5));
+    // Open strings are at the right of the nut now.
+    page.click(pos2(nut + 9.0, bottom - 0.5 * 27.0));
+    assert_eq!(page.fret(0, 0, 0), Some(0));
+    // Flipped, the lowest string is at the top.
+    page.app.preferences.neck.flipped = true;
+    page.frame(vec![]);
+    page.click(pos2(nut - 0.5 * width, bottom - 4.5 * 27.0));
+    assert_eq!(page.fret(0, 0, 1), Some(1));
+}
+
+#[test]
 fn space_plays_from_the_cursor_and_measures_can_be_added() {
     let mut page = Page::new();
     page.press(Key::ArrowRight, Modifiers::CTRL);

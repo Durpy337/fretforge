@@ -1,7 +1,9 @@
 //! Physical fingering and derived-score operations, independent of the UI.
+mod scales;
 mod search;
 mod shapes;
 
+pub use scales::{scale_positions, span};
 pub use shapes::{holds, neck, shape, shapes};
 
 use std::collections::{BTreeMap, HashMap, HashSet};

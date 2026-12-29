@@ -180,7 +180,7 @@ pub(super) fn writable(track: &Track) -> Result<()> {
 }
 
 /// Writes a fret at a place, replacing whatever was on that string.
-fn write(
+pub(super) fn write(
     project: &mut Project,
     view: View,
     place: Place,

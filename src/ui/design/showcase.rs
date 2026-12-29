@@ -382,7 +382,10 @@ fn typography(ui: &mut Ui) {
             (Icon::Focus, "Focus"),
             (Icon::Expand, "More"),
             (Icon::Collapse, "Less"),
+            (Icon::Left, "Left"),
+            (Icon::Right, "Right"),
             (Icon::Panel, "Panel"),
+            (Icon::Score, "Score"),
             (Icon::More, "Menu"),
         ] {
             super::controls::icon_sample(ui, icon, label, spacing::ICON_PROMINENT);

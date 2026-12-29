@@ -241,3 +241,100 @@ fn chords_can_be_stamped_in_triplets_and_in_an_arrangement() {
     assert_eq!(desk.sounds().len(), 9);
     desk.check();
 }
+
+/// The first pattern of A minor pentatonic, from the lowest string up.
+fn box_one() -> Vec<Fingering> {
+    let tuning = standard();
+    let scale = Scale {
+        root: 9,
+        kind: ScaleKind::MinorPentatonic,
+    };
+    arrangement::scale_positions(&tuning, scale)[2].clone()
+}
+
+impl Desk {
+    fn write_run(&mut self, place: Place, run: &[Fingering], length: Length) -> Result<Place> {
+        self.history
+            .write_run(&mut self.project, self.view, place, run, length)
+    }
+
+    /// The strings and frets of all notes in order. Tied parts count once.
+    fn played(&self) -> Vec<Fingering> {
+        let mut blocks = self.blocks();
+        blocks.sort_by_key(|block| block.start);
+        blocks.iter().filter_map(|block| block.position).collect()
+    }
+}
+
+#[test]
+fn a_scale_is_written_as_notes_and_undone_in_one_step() {
+    let mut desk = Desk::new(3);
+    // Notes in its way are replaced, and later ones stay.
+    desk.write(0, 480, 3, 9, QUARTER);
+    desk.write(2, 960, 3, 9, QUARTER);
+    let before = desk.project.clone();
+    let run = box_one();
+    assert_eq!(run.len(), 12);
+    let after = desk.write_run(Place::new(0, 0), &run, EIGHTH).unwrap();
+    assert_eq!(after, Place::new(1, 960));
+    let written = desk.played();
+    assert_eq!(written[..12], run);
+    assert_eq!(written.len(), 13);
+    let sounds = desk.sounds();
+    for (index, pitch) in [45, 48, 50, 52].into_iter().enumerate() {
+        let from = index as Tick * 240;
+        assert!(sounds.contains(&(from, from + 240, pitch)), "{sounds:?}");
+    }
+    desk.undo();
+    assert_eq!(desk.project, before);
+    desk.redo();
+    assert_eq!(desk.played(), written);
+}
+
+#[test]
+fn every_length_of_a_scale_fits_the_measures() {
+    let run = box_one();
+    for value in 0..=Length::SHORTEST {
+        for (dotted, triplet) in [(false, false), (true, false), (false, true)] {
+            let length = Length {
+                value,
+                dotted,
+                triplet,
+            };
+            let mut desk = Desk::new(18);
+            desk.write_run(Place::new(0, 0), &run, length)
+                .unwrap_or_else(|error| panic!("{length:?}: {error}"));
+            assert_eq!(desk.played(), run, "{length:?}");
+            let ticks = Tick::from(length.ticks());
+            let spans: Vec<_> = desk.sounds().iter().map(|(a, b, _)| (*a, *b)).collect();
+            let expected: Vec<_> = (0..12).map(|at| (at * ticks, (at + 1) * ticks)).collect();
+            assert_eq!(spans, expected, "{length:?}");
+            // Triplets that fit in a measure are written as such, without ties.
+            if triplet && value > 0 {
+                let track = desk.view.track(&desk.project).unwrap();
+                assert_eq!(track.tuplets.len(), 4, "{length:?}");
+                assert_eq!(track.events.iter().flat_map(event_notes).count(), 12);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scale_without_room_changes_nothing() {
+    let mut desk = Desk::new(1);
+    let before = desk.project.clone();
+    let error = desk.write_run(Place::new(0, 0), &box_one(), QUARTER);
+    assert!(error.unwrap_err().0.contains("2 more measures"));
+    let error = desk.write_run(Place::new(0, 0), &box_one(), EIGHTH);
+    assert!(error.unwrap_err().0.contains("one more measure"));
+    assert_eq!(desk.project, before);
+    // A note that still sounds keeps its string.
+    let mut desk = Desk::new(4);
+    desk.draw(0, 960, 45).unwrap();
+    let string = desk.played()[0].string;
+    let before = desk.project.clone();
+    let on = Fingering { string, fret: 7 };
+    let error = desk.write_run(Place::new(0, 480), &[on], QUARTER);
+    assert_eq!(error.unwrap_err().0, BUSY);
+    assert_eq!(desk.project, before);
+}

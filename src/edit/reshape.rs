@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::{
-    EditError, History, Result, View, fail, note_mut,
+    BUSY, EditError, History, Length, Place, Result, View, fail, note_mut,
+    notes::{writable, write},
     roll::{self, Block, Move, blocks, chosen, near, spot, timed, whole},
     starts,
 };
@@ -202,6 +203,121 @@ impl<L> History<L> {
                 roll::erase(project, view, old)?;
             }
             put_shape(project, view, span, shape)
+        })
+    }
+
+    /// Writes single notes one after another, in place of the notes that start in that stretch.
+    /// Notes that cross a barline are tied. Returns the place after them.
+    pub fn write_run(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        place: Place,
+        run: &[Fingering],
+        length: Length,
+    ) -> Result<Place> {
+        writable(view.track(project)?)?;
+        let starts = starts(&project.song);
+        let measure = starts.get(place.measure as usize).copied().unwrap_or(0);
+        let at = measure + Tick::from(place.offset);
+        // Whole triplets read better than the tied parts they would become otherwise.
+        let group = Tick::from(length.ticks()) * 3;
+        let whole = length.triplet
+            && (0..run.len().div_ceil(3)).all(|index| {
+                let from = at + group * index as Tick;
+                let next = starts.iter().find(|start| **start > from);
+                next.is_some_and(|next| from + group <= *next)
+            });
+        self.place_run(
+            project,
+            view,
+            (at, length.ticks()),
+            run,
+            whole.then_some(length),
+        )
+        .map_err(|error| match error.0.as_str() {
+            // The tab has no grid to choose.
+            roll::MISFIT => EditError(
+                "The notes don't line up with the measure here. Start on a beat, or choose \
+                     another note length."
+                    .into(),
+            ),
+            _ => error,
+        })?;
+        let after = at + Tick::from(length.ticks()) * run.len() as Tick;
+        let end = *starts.last().unwrap_or(&0);
+        Ok(if after < end {
+            roll::place_at(&starts, after)
+        } else {
+            place
+        })
+    }
+
+    /// Like `write_run`, from any time on the piano roll. Returns the new notes.
+    pub fn stamp_run(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        ticks: u32,
+        run: &[Fingering],
+    ) -> Result<Vec<Uuid>> {
+        self.place_run(project, view, (at, ticks), run, None)
+    }
+
+    fn place_run(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        (at, ticks): (Tick, u32),
+        run: &[Fingering],
+        triplets: Option<Length>,
+    ) -> Result<Vec<Uuid>> {
+        let starts = starts(&project.song);
+        let end = *starts.last().unwrap_or(&0);
+        let ticks = Tick::from(ticks.max(1));
+        let to = at + ticks * run.len() as Tick;
+        if to > end {
+            let bar = starts
+                .windows(2)
+                .last()
+                .map_or(1920, |last| last[1] - last[0]);
+            let more = (to - end).div_ceil(bar.max(1));
+            return fail(&if more == 1 {
+                "These notes need one more measure. Add it at the end of the song first.".into()
+            } else {
+                format!(
+                    "These notes need {more} more measures. Add them at the end of the song first."
+                )
+            });
+        }
+        self.run(project, "Insert scale", spot(&starts, at), |project| {
+            let (old, rest): (Vec<_>, Vec<_>) = blocks(project, view)
+                .into_iter()
+                .partition(|block| (at..to).contains(&block.start));
+            if !old.is_empty() {
+                roll::erase(project, view, old)?;
+            }
+            let mut ids = Vec::new();
+            let mut new = Vec::new();
+            for (index, &position) in run.iter().enumerate() {
+                let from = at + ticks * index as Tick;
+                let span = (from, from + ticks);
+                if taken(&rest, span).0.contains(&position.string) {
+                    return fail(BUSY);
+                }
+                if let Some(length) = triplets {
+                    let place = roll::place_at(&starts, from);
+                    ids.push(write(project, view, place, position, length)?);
+                    continue;
+                }
+                let pitch = view.tuning(project)?.pitch_at(position);
+                let pitch = pitch.map_err(|error| EditError(error.to_string()))?;
+                let note = roll::plain_note(view.track(project)?, &starts, at, pitch);
+                new.push((span, note, Some(position)));
+            }
+            ids.extend(roll::put(project, view, new)?);
+            Ok(ids)
         })
     }
 

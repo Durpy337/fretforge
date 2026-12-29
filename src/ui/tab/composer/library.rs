@@ -8,11 +8,11 @@ use eframe::egui::{
 use fretforge::{
     arrangement,
     edit::{self, View},
-    music::{Chord, ChordKind, Fingering, Pitch, Scale, ScaleKind, Tick, Tuning},
+    music::{Chord, ChordKind, Fingering, Pitch, Scale, ScaleKind, Song, Tick, Tuning},
     transport::State,
 };
 
-use super::{FretForge, drop_focus, score};
+use super::{Composer, FretForge, drop_focus, score};
 use crate::ui::{
     design::{self, Icon, Palette, Type, spacing, tooltips},
     tab::toolbar,
@@ -21,6 +21,10 @@ use crate::ui::{
 pub(super) const TITLE: &str = "Chords & scales";
 const WIDTH: f32 = 296.0;
 const GAP: f32 = 10.0;
+/// Width of the button for the whole neck.
+const WHOLE: f32 = 92.0;
+/// Height of a fret in the diagram of a scale position.
+const FRET: f32 = 20.0;
 const TILE: f32 = 104.0;
 /// Frets that a diagram shows.
 const FRETS: u16 = 4;
@@ -32,12 +36,38 @@ pub(super) enum Tab {
     Scales,
 }
 
+/// Positions of a scale, and what they were made for.
+type Positions = ((Tuning, Scale), Vec<Vec<Fingering>>);
+
+/// How a position is written and played.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Way {
+    #[default]
+    Up,
+    Down,
+    /// Up and back down. The highest note comes once.
+    Both,
+}
+
+impl Way {
+    pub fn along(self, run: &[Fingering]) -> Vec<Fingering> {
+        let back = run.iter().rev().copied();
+        match self {
+            Self::Up => run.to_vec(),
+            Self::Down => back.collect(),
+            Self::Both => run.iter().copied().chain(back.skip(1)).collect(),
+        }
+    }
+}
+
 /// What the shapes were made for.
 type Wanted = (Tuning, u8, ChordKind);
 
 #[derive(Default)]
 pub(super) struct Library {
     pub open: bool,
+    /// Whether diagrams are mirrored.
+    pub left: bool,
     pub tab: Tab,
     pub root: u8,
     pub chord: ChordKind,
@@ -46,6 +76,19 @@ pub(super) struct Library {
     /// The chosen one of the shapes.
     pub shape: usize,
     shapes: Option<(Wanted, Vec<Vec<Fingering>>)>,
+    /// Shows a scale on the whole neck instead of one position.
+    pub whole: bool,
+    /// The chosen position, or else the one that starts on the root.
+    pub position: Option<usize>,
+    pub way: Way,
+    positions: Option<Positions>,
+}
+
+/// What the fretboard shows of a scale.
+pub(super) struct Marked {
+    pub scale: Scale,
+    /// The notes of one position, or every note if there is none.
+    pub only: Option<Vec<Fingering>>,
 }
 
 /// A button of the panel.
@@ -73,8 +116,50 @@ impl Library {
     }
 
     /// The scale to mark on the fretboard.
-    pub fn on_neck(&self) -> Option<Scale> {
-        (self.open && self.tab == Tab::Scales).then(|| self.scale())
+    pub fn on_neck(&mut self, tuning: &Tuning) -> Option<Marked> {
+        (self.open && self.tab == Tab::Scales).then(|| Marked {
+            scale: self.scale(),
+            only: self.run(tuning),
+        })
+    }
+
+    /// The positions of the chosen scale on this instrument, and which one is chosen.
+    pub fn positions(&mut self, tuning: &Tuning) -> (usize, &[Vec<Fingering>]) {
+        let scale = self.scale();
+        let made = self.positions.take();
+        let made = made.filter(|((on, of), _)| on == tuning && *of == scale);
+        let (_, found) = self.positions.insert(made.unwrap_or_else(|| {
+            let found = arrangement::scale_positions(tuning, scale);
+            ((tuning.clone(), scale), found)
+        }));
+        let is_root = |at: &Fingering| {
+            tuning
+                .pitch_at(*at)
+                .is_ok_and(|p| scale.degree(p) == Some(0))
+        };
+        let last = found.len().saturating_sub(1);
+        let chosen = self.position.map(|index| index.min(last));
+        let chosen = chosen.unwrap_or_else(|| {
+            let first = |run: &Vec<Fingering>| run.first().is_some_and(is_root);
+            let low = |run: &Vec<Fingering>| {
+                let mut on = run.iter().take_while(|at| at.string == run[0].string);
+                on.any(is_root)
+            };
+            let from_root = found.iter().position(first);
+            from_root
+                .or_else(|| found.iter().position(low))
+                .unwrap_or(0)
+        });
+        (chosen, found)
+    }
+
+    /// The notes of the chosen position from the lowest up. None on the whole neck.
+    pub fn run(&mut self, tuning: &Tuning) -> Option<Vec<Fingering>> {
+        if self.whole {
+            return None;
+        }
+        let (index, found) = self.positions(tuning);
+        found.get(index).cloned()
     }
 
     /// Goes to the typed chord or scale. Names that are both stay on the page that is open.
@@ -97,6 +182,7 @@ impl Library {
         };
         self.root = root.unwrap_or(self.root);
         self.shape = 0;
+        self.position = None;
         true
     }
 
@@ -203,11 +289,17 @@ impl Library {
         });
         if before != (self.root, self.chord, self.scale()) {
             self.shape = 0;
+            self.position = None;
             if !field.changed() {
                 self.search.clear();
             }
         }
 
+        // The arrows come first, so they stay in sight above an open fretboard.
+        let run = match self.tab {
+            Tab::Scales => self.position_controls(ui, tuning),
+            Tab::Chords => None,
+        };
         let (title, notes) = match self.tab {
             Tab::Chords => (self.chord().symbol(), self.chord().notes()),
             Tab::Scales => (self.scale().title(), self.scale().notes()),
@@ -222,11 +314,16 @@ impl Library {
                     act = Some(Act::Hear);
                 }
             }
-            Tab::Scales if on_neck => {
-                ui.label(Type::Secondary.text("Its notes are marked on the fretboard below."));
-            }
             Tab::Scales => {
-                if design::wide_button(ui, "Show on fretboard", ui.available_width()).clicked() {
+                // A diagram stands in for a hidden fretboard.
+                if let Some(run) = run.filter(|_| !on_neck) {
+                    position_diagram(ui, tuning, self.scale(), &run, self.left);
+                }
+                if on_neck {
+                    ui.label(Type::Secondary.text("Its notes are marked on the fretboard below."));
+                } else if design::wide_button(ui, "Show on fretboard", ui.available_width())
+                    .clicked()
+                {
                     act = Some(Act::Fretboard);
                 }
             }
@@ -234,9 +331,77 @@ impl Library {
         act
     }
 
+    /// Steps along the neck and chooses the direction. Returns the chosen position.
+    fn position_controls(&mut self, ui: &mut Ui, tuning: &Tuning) -> Option<Vec<Fingering>> {
+        let mut whole = self.whole;
+        let (index, found) = self.positions(tuning);
+        let count = found.len();
+        let Some(run) = found.get(index).cloned() else {
+            let text = "This instrument is too short for a position of this scale.";
+            ui.label(Type::Secondary.text(text));
+            return None;
+        };
+        let (low, high) = arrangement::span(&run);
+        let mut next = index;
+        ui.horizontal(|ui| {
+            let step = |ui: &mut Ui, label, icon, enabled| {
+                let button = |ui: &mut Ui| toolbar::icon_control(ui, label, icon, None).clicked();
+                ui.add_enabled_ui(enabled, button).inner
+            };
+            if step(ui, "Lower position", Icon::Left, !whole && index > 0) {
+                next -= 1;
+            }
+            let gaps = 2.0 * ui.spacing().item_spacing.x;
+            let room = (ui.available_width() - toolbar::HIT - WHOLE - gaps).max(0.0);
+            let (rect, label) =
+                ui.allocate_exact_size(vec2(room, toolbar::HIT), Sense::focusable_noninteractive());
+            let text = if whole {
+                "Every note".into()
+            } else {
+                format!("Frets {low}\u{2013}{high}")
+            };
+            let place = format!("Position {} of {count}", index + 1);
+            label.widget_info(|| {
+                WidgetInfo::labeled(WidgetType::Label, true, format!("{text}, {place}"))
+            });
+            if !whole {
+                tooltips::show(&label, place);
+            }
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                text,
+                Type::Button.font(),
+                Palette::of(ui).text,
+            );
+            let more = !whole && index + 1 < count;
+            if step(ui, "Higher position", Icon::Right, more) {
+                next += 1;
+            }
+            let all = "Whole neck";
+            let button = toolbar::toolbar_button(ui, all, all, None, WHOLE, false, Some(whole));
+            tooltips::show(&button, "Shows every note of the scale on the fretboard");
+            whole ^= button.clicked();
+        });
+        if next != index {
+            self.position = Some(next);
+        }
+        self.whole = whole;
+        if whole {
+            return None;
+        }
+        let ways = [
+            (Way::Up, "Up"),
+            (Way::Down, "Down"),
+            (Way::Both, "Up & back"),
+        ];
+        design::choices(ui, &mut self.way, &ways);
+        Some(run)
+    }
+
     /// Diagrams to choose from. Returns whether one was pressed.
     fn shape_tiles(&mut self, ui: &mut Ui, tuning: &Tuning) -> bool {
-        let chosen = self.shape;
+        let (chosen, left) = (self.shape, self.left);
         let shapes = self.shapes(tuning);
         if shapes.is_empty() {
             ui.label(Type::Secondary.text("This instrument has no playable shape for this chord."));
@@ -254,7 +419,7 @@ impl Library {
                 ui.horizontal(|ui| {
                     for (column, shape) in tiles.iter().enumerate() {
                         let index = row * columns + column;
-                        if diagram(ui, &order, shape, index == chosen, width).clicked() {
+                        if diagram(ui, &order, shape, (index == chosen, left), width).clicked() {
                             picked = Some(index);
                         }
                     }
@@ -280,11 +445,89 @@ fn written(order: &[usize], shape: &[Fingering]) -> String {
     frets.join(" ")
 }
 
+/// A place on a diagram. The lowest string is at the left, or at the right for left-handed players.
+fn mirrored(board: Rect, along: f32, left: bool) -> f32 {
+    if left {
+        board.right() - along
+    } else {
+        board.left() + along
+    }
+}
+
+/// A position drawn like a chord diagram, with the roots filled in.
+fn position_diagram(ui: &mut Ui, tuning: &Tuning, scale: Scale, run: &[Fingering], left: bool) {
+    let mut order = score::string_order(tuning.open_strings());
+    order.reverse();
+    let (low, high) = arrangement::span(run);
+    let first = if high <= FRETS { 1 } else { low.max(1) };
+    let rows = FRETS.max((high + 1).saturating_sub(first));
+    let size = vec2(ui.available_width(), 44.0 + FRET * f32::from(rows));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| {
+        let text = format!("{}, frets {low} to {high}", scale.title());
+        WidgetInfo::labeled(WidgetType::Image, true, text)
+    });
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = Palette::of(ui);
+    let painter = ui.painter();
+    let edge = Stroke::new(1.0_f32, p.border);
+    let radius = spacing::CONTROL_RADIUS;
+    painter.rect(rect, radius, p.canvas, edge, StrokeKind::Inside);
+    let step = (rect.width() - 72.0) / (order.len().max(2) - 1) as f32;
+    let width = step.min(34.0) * (order.len().max(2) - 1) as f32;
+    let board = Rect::from_center_size(rect.center(), vec2(width, FRET * f32::from(rows)))
+        .translate(vec2(4.0, 6.0));
+    frets(painter, p, board, first, rows, 16.0);
+    for (index, string) in order.iter().enumerate() {
+        let x = mirrored(board, index as f32 * step.min(34.0), left);
+        painter.vline(x, board.y_range(), Stroke::new(1.0_f32, p.outline));
+        for at in run.iter().filter(|at| at.string as usize == *string) {
+            let y = match at.fret {
+                0 => board.top() - 9.0,
+                fret => board.top() + (f32::from(fret - first) + 0.5) * FRET,
+            };
+            let root = tuning
+                .pitch_at(*at)
+                .is_ok_and(|pitch| scale.degree(pitch) == Some(0));
+            let fill = if root { p.accent } else { p.canvas };
+            let size = (step * 0.36).min(if at.fret == 0 { 4.0 } else { 7.0 });
+            painter.circle(pos2(x, y), size, fill, Stroke::new(1.6_f32, p.accent));
+        }
+    }
+}
+
+/// The frets of a diagram, with the nut, or the number of the first fret at some distance.
+fn frets(painter: &egui::Painter, p: Palette, board: Rect, first: u16, rows: u16, margin: f32) {
+    let space = board.height() / f32::from(rows);
+    for fret in 0..=rows {
+        let nut = fret == 0 && first == 1;
+        painter.hline(
+            board.x_range(),
+            board.top() + f32::from(fret) * space,
+            Stroke::new(
+                if nut { 3.0 } else { 1.0_f32 },
+                if nut { p.text } else { p.outline },
+            ),
+        );
+    }
+    if first > 1 {
+        painter.text(
+            pos2(board.left() - margin, board.top() + space / 2.0),
+            Align2::RIGHT_CENTER,
+            first,
+            FontId::proportional(11.0),
+            p.text,
+        );
+    }
+}
+
 fn diagram(
     ui: &mut Ui,
     order: &[usize],
     shape: &[Fingering],
-    selected: bool,
+    (selected, left): (bool, bool),
     width: f32,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, TILE), Sense::click());
@@ -322,30 +565,10 @@ fn diagram(
     let board = Rect::from_min_max(rect.min + vec2(24.0, 24.0), rect.max - vec2(11.0, 12.0));
     let step = board.width() / (order.len().max(2) - 1) as f32;
     let space = board.height() / f32::from(rows);
-    let small = FontId::proportional(11.0);
-    for fret in 0..=rows {
-        let nut = fret == 0 && first == 1;
-        painter.hline(
-            board.x_range(),
-            board.top() + f32::from(fret) * space,
-            Stroke::new(
-                if nut { 3.0 } else { 1.0_f32 },
-                if nut { p.text } else { p.outline },
-            ),
-        );
-    }
-    if first > 1 {
-        painter.text(
-            pos2(board.left() - 9.0, board.top() + space / 2.0),
-            Align2::RIGHT_CENTER,
-            first,
-            small.clone(),
-            p.text,
-        );
-    }
+    frets(painter, p, board, first, rows, 9.0);
     let radius = (step * 0.42).min(space * 0.42).min(5.5);
     for (index, string) in order.iter().enumerate() {
-        let x = board.left() + index as f32 * step;
+        let x = mirrored(board, index as f32 * step, left);
         painter.vline(x, board.y_range(), Stroke::new(1.0_f32, p.outline));
         let at = shape.iter().find(|at| at.string as usize == *string);
         let above = pos2(x, board.top() - 8.0);
@@ -373,6 +596,16 @@ fn diagram(
     }
     tooltips::show(&response, name);
     response
+}
+
+impl Composer {
+    /// Where the cursor is on the piano roll, and how long a new note is there.
+    fn roll_cursor(&self, song: &Song) -> (Tick, u32) {
+        let starts = edit::starts(song);
+        let start = starts.get(self.place.measure as usize).copied();
+        let tick = start.unwrap_or(0) + Tick::from(self.place.offset);
+        (tick, self.roll.kept.unwrap_or(self.length.ticks()))
+    }
 }
 
 impl FretForge {
@@ -404,6 +637,7 @@ impl FretForge {
         let hears = self.composing_with_sound() && self.session.playback.state() != State::Playing;
         let on_neck = self.preferences.composer_fretboard;
         let library = &mut self.composer.library;
+        library.left = self.preferences.neck.left_handed;
         let inner = rect.shrink(12.0);
         let foot = Rect::from_min_max(
             pos2(inner.left(), inner.bottom() - spacing::CONTROL),
@@ -422,17 +656,17 @@ impl FretForge {
                 library.contents(ui, tuning, on_neck)
             })
             .inner;
-        let ready = !library.shapes(tuning).is_empty();
-        let insert = library.tab == Tab::Chords;
-        let mut foot = ui.new_child(UiBuilder::new().id_salt("library_foot").max_rect(foot));
-        let width = if insert {
-            design::share(&foot, 2)
+        let chords = library.tab == Tab::Chords;
+        let ready = if chords {
+            !library.shapes(tuning).is_empty()
         } else {
-            foot.available_width()
+            library.run(tuning).is_some()
         };
+        let mut foot = ui.new_child(UiBuilder::new().id_salt("library_foot").max_rect(foot));
+        let width = design::share(&foot, 2);
         foot.horizontal(|ui| {
             let hear = ui
-                .add_enabled_ui(hears && (ready || !insert), |ui| {
+                .add_enabled_ui(hears && (ready || !chords), |ui| {
                     design::wide_button(ui, "Hear", width)
                 })
                 .inner;
@@ -440,20 +674,26 @@ impl FretForge {
             if hear.on_disabled_hover_text(why).clicked() {
                 act = Some(Act::Hear);
             }
-            if insert {
-                let button = ui
-                    .add_enabled_ui(ready, |ui| {
-                        let kind = design::Action::Primary;
-                        design::action_sized(ui, "Insert", kind, width)
-                    })
-                    .inner;
-                tooltips::show(
-                    &button,
-                    "Writes the chord at the cursor, in place of the notes there",
-                );
-                if button.clicked() {
-                    act = Some(Act::Insert);
-                }
+            let button = ui
+                .add_enabled_ui(ready, |ui| {
+                    let kind = design::Action::Primary;
+                    design::action_sized(ui, "Insert", kind, width)
+                })
+                .inner;
+            let what = if chords {
+                "Writes the chord at the cursor, in place of the notes there"
+            } else {
+                "Writes this position from the cursor on, in place of the notes there"
+            };
+            tooltips::show(&button, what);
+            let button = if chords {
+                button
+            } else {
+                button
+                    .on_disabled_hover_text("Turn off Whole neck to insert one position as notes.")
+            };
+            if button.clicked() {
+                act = Some(Act::Insert);
             }
         });
         let ctx = ui.ctx().clone();
@@ -463,7 +703,10 @@ impl FretForge {
         match act {
             Some(Act::Close) => self.composer.library.open = false,
             Some(Act::Hear) => self.hear_library(view),
-            Some(Act::Insert) => self.insert_chord(&ctx, view),
+            Some(Act::Insert) => match self.composer.library.tab {
+                Tab::Chords => self.insert_chord(&ctx, view),
+                Tab::Scales => self.insert_scale(&ctx, view),
+            },
             Some(Act::Fretboard) => self.preferences.composer_fretboard = true,
             None => {}
         }
@@ -489,7 +732,13 @@ impl FretForge {
                 self.hear_pitches(&pitches);
             }
             Tab::Scales => {
-                let run = scale_run(tuning, library.scale());
+                let run = match library.run(tuning) {
+                    Some(run) => {
+                        let run = library.way.along(&run).into_iter();
+                        run.filter_map(|at| tuning.pitch_at(at).ok()).collect()
+                    }
+                    None => scale_run(tuning, library.scale()),
+                };
                 if self.session.playback.state() != State::Playing && self.composing_with_sound() {
                     let settings = &self.preferences.audio;
                     self.composer.sound.play_run(track, run, settings);
@@ -514,12 +763,7 @@ impl FretForge {
         let composer = &self.session.composer;
         let place = composer.place;
         let written = if composer.roll.on {
-            let ticks = composer.roll.kept.unwrap_or(composer.length.ticks());
-            let start = edit::starts(&project.song)
-                .get(place.measure as usize)
-                .copied()
-                .unwrap_or(0);
-            let tick = start + Tick::from(place.offset);
+            let (tick, ticks) = composer.roll_cursor(&project.song);
             let ids = self.edit(ctx, |history, project, view, _| {
                 history.stamp_shape(project, view, tick, ticks, &shape)
             });
@@ -541,6 +785,43 @@ impl FretForge {
         };
         if written {
             self.hear_library(view);
+        }
+    }
+}
+
+impl FretForge {
+    /// Writes the chosen position as single notes from the cursor on.
+    pub(super) fn insert_scale(&mut self, ctx: &egui::Context, view: View) {
+        let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
+            return;
+        };
+        let (Ok(tuning), Ok(track)) = (view.tuning(project), view.track(project)) else {
+            return;
+        };
+        let library = &mut self.composer.library;
+        let Some(run) = library.run(tuning) else {
+            return;
+        };
+        let run = library.way.along(&run);
+        let composer = &self.session.composer;
+        let place = composer.place;
+        if composer.roll.on {
+            let (tick, ticks) = composer.roll_cursor(&project.song);
+            let ids = self.edit(ctx, |history, project, view, _| {
+                history.stamp_run(project, view, tick, ticks, &run)
+            });
+            if let Some(ids) = ids {
+                self.pick_notes(view, ids);
+            }
+        } else {
+            let length = composer.current_length(track);
+            let after = self.edit(ctx, |history, project, view, _| {
+                history.write_run(project, view, place, &run, length)
+            });
+            // Like after pasting, the next notes follow the new ones.
+            if let Some(after) = after {
+                self.move_cursor(after, false);
+            }
         }
     }
 }

@@ -264,6 +264,9 @@ fn bars(starts: &[Tick], (from, to): (Tick, Tick)) -> Vec<(u32, u32, u32)> {
         .collect()
 }
 
+pub(super) const MISFIT: &str = "A note doesn't line up with the measure there. Choose another \
+     grid, or move the notes to the grid first.";
+
 /// A note outside the score, on its way to a new place.
 struct Loose {
     parts: Vec<Note>,
@@ -478,10 +481,7 @@ fn set_down(song: &mut Song, id: Uuid, starts: &[Tick], loose: Loose) -> Result<
         }
     }
     let Some((_, voice, plan)) = best else {
-        return fail(
-            "A note doesn't line up with the measure there. Choose another grid, or move the \
-             notes to the grid first.",
-        );
+        return fail(MISFIT);
     };
     let mut parts = loose.parts;
     let mut leaving: Vec<Articulation> = Vec::new();

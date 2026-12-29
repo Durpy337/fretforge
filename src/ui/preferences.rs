@@ -76,6 +76,9 @@ pub struct Preferences {
     pub tablature: super::tab::Display,
     /// Whether Composer shows its fretboard.
     pub composer_fretboard: bool,
+    /// How every fretboard is turned.
+    pub(super) neck: super::tab::Turn,
+    pub(super) practice_fretboard: super::tab::FretboardOptions,
     pub audio: fretforge::audio::device::Settings,
     pub last_master_volume: Option<u8>,
     pub search: super::search::Preferences,
@@ -122,6 +125,8 @@ impl Default for Preferences {
             song_order: Default::default(),
             tablature: Default::default(),
             composer_fretboard: false,
+            neck: Default::default(),
+            practice_fretboard: Default::default(),
             audio: Default::default(),
             last_master_volume: None,
             search: Default::default(),

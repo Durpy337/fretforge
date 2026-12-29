@@ -39,6 +39,24 @@ pub(in crate::ui) struct Placement {
 }
 
 impl Placement {
+    /// Whether the recording has its own column and leaves `width` for the score.
+    pub(in crate::ui) fn beside(&self, width: f32) -> bool {
+        self.mode == Mode::Right && self.score.width() >= width
+    }
+
+    /// Lets the column of the recording start at `top`, beside the toolbar.
+    pub(in crate::ui) fn raise(&mut self, top: f32) {
+        let up = vec2(0.0, top - self.pane.top());
+        self.pane.min += up;
+        self.picture = self.picture.translate(up);
+        if let Some(divider) = &mut self.divider {
+            divider.min += up;
+        }
+        if let Some(controls) = &mut self.sync_controls {
+            controls.min += up;
+        }
+    }
+
     fn calculate(body: Rect, prefs: &Preferences, css_scale: f32, focus: bool) -> Option<Self> {
         let min_height = MIN_HEIGHT * css_scale;
         let min_width = ASPECT * min_height;

@@ -13,7 +13,19 @@
 - Type a name such as `Am7`, `F# sus4` or `A minor pentatonic`, or pick the root and type from lists.
 - A chord shows its notes and several playable shapes along the neck, for the tuning of your part. **Hear** plays it, and **Insert** writes it at the cursor in place of the notes there. It is one step for undo, and works on the score and the piano roll.
 - A scale shows its notes, plays from its root up, and is marked on the Composer fretboard with the roots filled in.
+- Step through the positions of a scale along the neck, in any tuning, or show the whole neck. **Insert** writes a position as notes going up, down, or up and back, in the current note length. It is one step for undo.
 - Seven more chord types: 6, minor 6, 9, minor 9, major 9, 7sus4 and half-diminished. The Chord tool of the piano roll has them too.
+
+### Fretboard
+
+- The Practice fretboard is at the bottom of the page, like in Composer, with the same **Show Fretboard** label. It replaces the floating window and the toolbar button.
+- It belongs to the tablature. A YouTube recording or the sync tools keep their own area beside or below it.
+- **Options** above the strings turns the fretboard. **Left-handed** puts the nut at the right, and also mirrors the chord and scale diagrams. **Flip strings** puts the lowest string at the top. Practice and Composer share both.
+- The Practice fretboard follows a synced YouTube video, with upcoming notes, repeats and loops. Where the video is not synced, the neck stays empty.
+- Every pick shows a short ring on the Practice fretboard, also when a note repeats, and old notes fade out like the numbers of the tablature. Very short notes and notes held over a barline are no longer missed.
+- The view menu has a sheet music icon. With a YouTube video in a wide window, the toolbar ends beside the video, so its menus open under their buttons.
+- In Practice, Options also has upcoming notes, fret labels, pitch labels and height.
+- All of these choices are remembered.
 
 ### Instrument and tuning
 

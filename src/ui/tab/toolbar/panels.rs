@@ -70,10 +70,6 @@ impl FretForge {
                 });
             }
             ui.collapsing(QUICK_MIXER, |ui| self.quick_mixer(ui));
-            let open = &mut self.session.practice.show_fretboard;
-            if ui.toggle_value(open, "Fretboard").changed() {
-                ui.close();
-            }
             return navigation;
         }
         None

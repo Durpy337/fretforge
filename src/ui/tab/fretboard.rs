@@ -1,449 +1,554 @@
-//! Practice fretboard driven by stored score fingerings.
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
+//! The fretboard of Practice. It shows the notes that sound, with their stored fingerings.
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
+
+use eframe::egui::{Rect, Ui};
 use fretforge::{
-    music::{EventKind, Fingering, Note, Tick, Track},
-    transport::{Position, Timeline},
+    music::{EventKind, Note, Tick, Track},
+    transport::{Position, State, Timeline},
 };
 use uuid::Uuid;
 
-use crate::ui::design::{Palette, Type};
+use super::{
+    FretForge,
+    glow::{Frame, Glow, Spans},
+    neck::{self, Board},
+    score, tuning,
+};
+use crate::ui::design::{self, Palette};
 
+/// What the user chose for the fretboard of Practice.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(in crate::ui) struct Options {
+    pub open: bool,
+    /// Also shows the notes that come next.
+    pub upcoming: bool,
+    /// Numbers every fret.
+    pub labels: bool,
+    /// Names the notes instead of their frets.
+    pub pitches: bool,
+    pub height: f32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            open: false,
+            upcoming: false,
+            labels: true,
+            pitches: false,
+            height: neck::HEIGHT,
+        }
+    }
+}
+
+/// Below this height a neck would cover the tablature.
+const ROOM: f32 = 184.0;
+const HEIGHTS: std::ops::RangeInclusive<f32> = 70.0..=240.0;
+
+/// How long the ring of a new note takes to close, in seconds.
+const ATTACK: f64 = 0.16;
+
+/// Where a recording is in the score.
+pub(super) struct Cue {
+    pub position: Option<Position>,
+    pub expanded: Option<Tick>,
+    pub playing: bool,
+    pub jump: bool,
+}
+
+/// What is remembered of the shown part.
 #[derive(Default)]
 pub(super) struct Fretboard {
     key: Option<(u64, Uuid)>,
     measures: Vec<Vec<usize>>,
-    left: bool,
-    upcoming: bool,
-    labels: bool,
-    pitches: bool,
-    height: Option<f32>,
-    position: u16,
+    /// The same timing as the lit numbers of the tablature.
+    spans: Spans,
+    glow: Glow,
+    /// Event, note and onset. Notes that continue a tie have no onset of their own.
+    notes: HashMap<Uuid, (usize, usize, Option<Tick>)>,
+    start: u16,
 }
 
-fn fret_x(fret: u16, start: u16, end: u16, left: bool) -> f32 {
-    let x = (fret - start) as f32 / (end - start).max(1) as f32;
-    if left { 1.0 - x } else { x }
+/// A note that sounds or fades out.
+struct Lit<'a> {
+    note: &'a Note,
+    /// 1 while it sounds.
+    level: f32,
+    /// 1 when it is picked, then quickly down to 0.
+    attack: f32,
 }
 
-fn string_y(string: usize, count: usize) -> f32 {
-    if count == 1 {
-        0.5
-    } else {
-        1.0 - string as f32 / (count - 1) as f32
+fn chord(track: &Track, event: usize) -> &[Note] {
+    match &track.events[event].kind {
+        EventKind::Chord(notes) => notes,
+        EventKind::Rest => &[],
     }
-}
-
-pub(super) fn inlays(start: u16, end: u16, capo: u16) -> impl Iterator<Item = (u16, bool)> {
-    (start.saturating_add(1)..=end).filter_map(move |fret| match (capo.saturating_add(fret)) % 12 {
-        0 => Some((fret, true)),
-        3 | 5 | 7 | 9 => Some((fret, false)),
-        _ => None,
-    })
 }
 
 impl Fretboard {
-    pub fn window(&self, ui: &Ui, show_board: bool) -> egui::Window<'static> {
-        let caption = ui.fonts_mut(|fonts| fonts.row_height(&Type::Secondary.font()));
-        let spacing = ui.spacing();
-        let height = if show_board {
-            caption + spacing.interact_size.y + 2.0 * spacing.item_spacing.y + self.height()
-        } else {
-            caption
+    fn prepare(&mut self, generation: u64, track: &Track, timeline: &Timeline) {
+        if self.key == Some((generation, track.id)) {
+            return;
+        }
+        *self = Self {
+            key: Some((generation, track.id)),
+            measures: vec![Vec::new(); timeline.starts().len().saturating_sub(1)],
+            ..Self::default()
         };
-        // The window's scroll area needs a viewport large enough for the board on its first frame.
-        // egui keeps the user-resized dimensions for this window ID after that.
-        egui::Window::new(Type::Body.text("Fretboard"))
-            .default_size([560.0, height])
-            .min_height(0.0)
-            .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin::symmetric(8, 4)))
-            .constrain_to(ui.clip_rect().shrink(6.0))
-            .vscroll(true)
+        let all = || (0..track.events.len()).flat_map(|event| chord(track, event));
+        let tied: HashSet<_> = all().filter_map(|note| note.tie_to).collect();
+        let mut spans = Vec::new();
+        for (index, event) in track.events.iter().enumerate() {
+            self.measures[event.measure as usize].push(index);
+            let start = timeline.starts()[event.measure as usize] + Tick::from(event.offset_ticks);
+            for (place, note) in chord(track, index).iter().enumerate() {
+                spans.push((start, start + Tick::from(event.duration_ticks), note.id));
+                let onset = (!tied.contains(&note.id)).then_some(start);
+                self.notes.insert(note.id, (index, place, onset));
+            }
+        }
+        self.spans = Spans::new(spans);
     }
 
-    fn height(&self) -> f32 {
-        self.height.unwrap_or(120.0)
+    /// The notes that sound or fade out. A string shows only its latest note.
+    fn lit<'a>(&mut self, track: &'a Track, frame: Frame) -> Vec<Lit<'a>> {
+        let Some(tick) = frame.tick else {
+            self.glow.clear();
+            return Vec::new();
+        };
+        let second = f64::from(frame.milli_bpm) / 60_000.0 * 480.0;
+        let levels = self.glow.advance(&self.spans, frame);
+        let mut lit: Vec<_> = levels
+            .into_iter()
+            .filter_map(|(id, level)| {
+                let (event, place, onset) = *self.notes.get(&id)?;
+                let since = onset.map_or(f64::MAX, |onset| (tick - onset as f64) / second);
+                let attack = if frame.fade && level == 1.0 {
+                    (1.0 - since / ATTACK).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                let note = &chord(track, event)[place];
+                Some((
+                    event,
+                    Lit {
+                        note,
+                        level,
+                        attack,
+                    },
+                ))
+            })
+            .collect();
+        lit.sort_by(|(a, x), (b, y)| y.level.total_cmp(&x.level).then(b.cmp(a)));
+        let mut strings = HashSet::new();
+        lit.into_iter()
+            .map(|(_, lit)| lit)
+            .filter(|lit| {
+                let string = lit.note.fingering.map(|at| at.string);
+                string.is_none_or(|string| strings.insert(string))
+            })
+            .collect()
     }
 
-    pub fn show(
+    /// The notes that come next, also from the next measure.
+    fn upcoming<'a>(
+        &self,
+        track: &'a Track,
+        timeline: &Timeline,
+        pos: Position,
+        next_measure: Option<usize>,
+    ) -> Vec<&'a Note> {
+        let offset = pos.tick - timeline.starts()[pos.measure] as f64;
+        let first = |measure: usize, after: f64| {
+            let events = self.measures.get(measure)?.iter().copied().filter(|event| {
+                f64::from(track.events[*event].offset_ticks) > after
+                    && !chord(track, *event).is_empty()
+            });
+            let next = events
+                .clone()
+                .map(|event| track.events[event].offset_ticks)
+                .min()?;
+            let notes = events.filter(|event| track.events[*event].offset_ticks == next);
+            Some(notes.flat_map(|event| chord(track, event)).collect())
+        };
+        first(pos.measure, offset)
+            .or_else(|| first(next_measure?, -1.0))
+            .unwrap_or_default()
+    }
+}
+
+impl FretForge {
+    /// Draws the fretboard below the page and returns where the page ends. It follows `recording`,
+    /// or else Synth and Silent.
+    pub(super) fn practice_fretboard(
         &mut self,
         ui: &mut Ui,
-        generation: u64,
-        track: &Track,
-        capo: u16,
-        timeline: &Timeline,
-        (pos, next_measure): (Position, Option<usize>),
-    ) {
-        let Some(tuning) = &track.instrument.tuning else {
-            ui.label("This instrument has no fretted tuning.");
-            return;
+        full: Rect,
+        recording: Option<Cue>,
+        now: Instant,
+    ) -> f32 {
+        let Some(document) = &self.session.document else {
+            return full.bottom();
         };
-        if self.key != Some((generation, track.id)) {
-            self.key = Some((generation, track.id));
-            self.position = 0;
-            self.measures = vec![Vec::new(); timeline.starts().len().saturating_sub(1)];
-            for (index, event) in track.events.iter().enumerate() {
-                self.measures[event.measure as usize].push(index);
+        let viewer = &mut self.session.practice;
+        let Some(track) = document.project.song.tracks.get(viewer.track) else {
+            return full.bottom();
+        };
+        let active = tuning::selected(
+            &document.project.arrangements,
+            &self.session.personal.arrangements,
+            track.id,
+        );
+        let capo = viewer.tuning.visual(track, active).map_or(0, |a| a.capo);
+        let (track, revision) = viewer.tuning.displayed(track, active);
+        let playback = &mut self.session.playback;
+        let (position, next, playing, jump) = match recording {
+            Some(cue) => {
+                let practice = &self.session.video.practice;
+                let order = playback.sync_order().zip(cue.expanded);
+                let next = order.and_then(|(order, tick)| practice.next_measure(order, tick));
+                (cue.position, next, cue.playing, cue.jump)
             }
-        }
-        let mut height = self.height();
-        let capo_label = if capo == 0 {
-            String::new()
-        } else {
-            format!(" · Capo {capo}")
+            None => (
+                playback.position(now),
+                playback.next_written_measure(now),
+                playback.state() == State::Playing,
+                false,
+            ),
         };
-        ui.label(Type::Secondary.text(format!(
-            "{} · {}{capo_label}",
-            crate::ui::design::count(tuning.open_strings().len(), "string"),
-            crate::ui::design::count(tuning.fret_count(), "playable fret")
-        )));
-        ui.horizontal_wrapped(|ui| {
-            crate::ui::design::checkbox(ui, &mut self.left, "Left-handed");
-            crate::ui::design::checkbox(ui, &mut self.upcoming, "Upcoming notes");
-            crate::ui::design::checkbox(ui, &mut self.labels, "Fret labels");
-            crate::ui::design::checkbox(ui, &mut self.pitches, "Pitch labels");
+        let options = &mut self.preferences.practice_fretboard;
+        options.height = if options.height.is_finite() {
+            options.height.clamp(*HEIGHTS.start(), *HEIGHTS.end())
+        } else {
+            neck::HEIGHT
+        };
+        let tuning = track.instrument.tuning.as_ref();
+        let strings = tuning
+            .filter(|_| full.height() >= ROOM)
+            .map(|tuning| score::string_order(tuning.open_strings()))
+            .unwrap_or_default();
+        let dock = neck::dock(
+            ui,
+            "practice_fretboard",
+            full,
+            options.open,
+            strings.len(),
+            options.height,
+        );
+        if dock.pressed {
+            options.open = !options.open;
+        }
+        let Some((mut inside, rect, gap)) = dock.inside else {
+            return dock.edge;
+        };
+        let ui = &mut inside;
+        let upcoming = options.upcoming;
+        let turn = &mut self.preferences.neck;
+        let mut controls = |ui: &mut Ui| {
+            turn.controls(ui);
+            ui.separator();
+            design::checkbox(ui, &mut options.upcoming, "Upcoming notes");
+            design::checkbox(ui, &mut options.labels, "Fret labels");
+            design::checkbox(ui, &mut options.pitches, "Pitch labels");
             ui.add(
-                egui::DragValue::new(&mut height)
-                    .range(70.0..=240.0)
+                eframe::egui::DragValue::new(&mut options.height)
+                    .range(HEIGHTS)
+                    .max_decimals(0)
                     .prefix("Height "),
             );
-        });
-        self.height = Some(height);
-        let Some(events) = self.measures.get(pos.measure) else {
-            return;
         };
-        let offset = pos.tick - timeline.starts()[pos.measure] as f64;
-        let mut next = Tick::MAX;
-        let mut active = Vec::<&Note>::new();
-        for &index in events {
-            let event = &track.events[index];
-            if let EventKind::Chord(notes) = &event.kind {
-                let start = f64::from(event.offset_ticks);
-                if offset >= start && offset < start + f64::from(event.duration_ticks) {
-                    active.extend(notes);
-                } else if offset < start {
-                    next = next.min(Tick::from(event.offset_ticks));
-                }
+        let Some(tuning) = tuning.filter(|_| !strings.is_empty()) else {
+            let why = if tuning.is_none() {
+                "No fretted tuning"
+            } else {
+                "Needs a larger window"
+            };
+            neck::header(ui, rect, why.into(), &[], None);
+            return dock.edge;
+        };
+        // The empty neck stays, so nothing jumps when a video leaves its synced part.
+        let timeline = playback.timeline();
+        let key = self.session.generation.wrapping_add(revision);
+        let fretboard = &mut viewer.fretboard;
+        fretboard.prepare(key, track, timeline);
+        let lit = fretboard.lit(
+            track,
+            Frame {
+                tick: position.map(|position| position.tick),
+                milli_bpm: position.map_or(120_000, |position| position.milli_bpm),
+                jump,
+                now: ui.input(|input| input.time),
+                fade: playing && ui.style().animation_time > 0.0,
+            },
+        );
+        let upcoming = position
+            .filter(|_| upcoming)
+            .map(|position| fretboard.upcoming(track, timeline, position, next))
+            .unwrap_or_default();
+        let held = || {
+            let lit = lit.iter().filter(|lit| lit.level == 1.0);
+            lit.map(|lit| lit.note).chain(upcoming.iter().copied())
+        };
+        let unresolved = held().filter(|note| note.fingering.is_none()).count();
+        let (title, mut facts) = if unresolved > 0 {
+            let notes = design::count(unresolved, "note");
+            let have = if unresolved == 1 { "has" } else { "have" };
+            (format!("{notes} {have} no stored fingering."), Vec::new())
+        } else if position.is_none() {
+            ("Video not synced here".into(), Vec::new())
+        } else {
+            let strings = design::count(strings.len(), "string");
+            let frets = design::count(tuning.fret_count(), "playable fret");
+            (format!("{strings} \u{b7} {frets}"), Vec::new())
+        };
+        if capo > 0 {
+            facts.push(format!("Capo {capo}"));
+        }
+        neck::header(ui, rect, title, &facts, Some(&mut controls));
+        let turn = self.preferences.neck;
+        let options = self.preferences.practice_fretboard;
+        let mut board = Board::new(rect, gap, tuning, &strings, turn);
+        let frets = || {
+            let frets = held().filter_map(|note| note.fingering);
+            frets.map(|at| at.fret).filter(|fret| *fret > 0)
+        };
+        let span = frets().min().zip(frets().max());
+        board.follow(&mut viewer.fretboard.start, span, 2);
+        board.paint(ui, capo, None, options.labels);
+        let p = Palette::of(ui);
+        let text = |note: &Note, fret: u16| {
+            if options.pitches {
+                note.pitch.to_string()
+            } else {
+                fret.to_string()
+            }
+        };
+        // Sounding notes cover the ones that come next.
+        for note in &upcoming {
+            if let Some(at) = note.fingering {
+                board.dot(ui, at, text(note, at.fret), (p.canvas, p.marker, p.text));
             }
         }
-        let next_events = if next == Tick::MAX && self.upcoming {
-            next_measure
-                .and_then(|measure| self.measures.get(measure))
-                .map_or(&[][..], Vec::as_slice)
-        } else {
-            events
-        };
-        if next == Tick::MAX {
-            next = next_events
-                .iter()
-                .filter_map(|&i| {
-                    let event = &track.events[i];
-                    matches!(event.kind, EventKind::Chord(_))
-                        .then_some(Tick::from(event.offset_ticks))
-                })
-                .min()
-                .unwrap_or(Tick::MAX);
+        for lit in lit.iter().rev() {
+            let Some(at) = lit.note.fingering else {
+                continue;
+            };
+            // A note that comes next is clearer than the rest of an old one.
+            if lit.level < 1.0 && upcoming.iter().any(|note| note.fingering == Some(at)) {
+                continue;
+            }
+            if let Some(center) = board.center(at).filter(|_| lit.attack > 0.0) {
+                let reach = 2.0 + 6.0 * lit.attack;
+                let ink = p.playback.gamma_multiply(0.55 * lit.attack);
+                ui.painter()
+                    .circle_filled(center, board.radius() + reach, ink);
+            }
+            let fade = |color: eframe::egui::Color32| color.gamma_multiply(lit.level);
+            let colors = (fade(p.playback), fade(p.playback), fade(p.canvas));
+            board.dot(ui, at, text(lit.note, at.fret), colors);
         }
-        let upcoming = next_events
-            .iter()
-            .filter_map(|&index| {
-                let event = &track.events[index];
-                if self.upcoming
-                    && Tick::from(event.offset_ticks) == next
-                    && let EventKind::Chord(notes) = &event.kind
-                {
-                    Some(notes.as_slice())
-                } else {
-                    None
-                }
-            })
-            .flatten();
-        let marked: Vec<_> = active
-            .iter()
-            .copied()
-            .map(|note| (note, true))
-            .chain(upcoming.map(|note| (note, false)))
-            .collect();
-        let max_fret = tuning.fret_count();
-        let (lo, hi) = marked
-            .iter()
-            .filter_map(|(note, _)| note.fingering.map(|f| f.fret))
-            .fold((u16::MAX, 0), |(lo, hi), f| (lo.min(f), hi.max(f)));
-        let start = if max_fret > 16 && lo <= hi && (lo < self.position || hi > self.position + 12)
-        {
-            lo.saturating_sub(2).min(max_fret.saturating_sub(12))
-        } else {
-            self.position.min(max_fret.saturating_sub(12))
-        };
-        self.position = start;
-        let end = if max_fret <= 16 {
-            max_fret
-        } else {
-            (start + 12).max(hi).min(max_fret)
-        };
-        let strings = tuning.open_strings();
-        let visible_height = height.max(strings.len().saturating_sub(1) as f32 * 14.0 + 34.0);
-        egui::ScrollArea::vertical()
-            .id_salt("practice_fretboard")
-            .auto_shrink([false, true])
-            .max_height(height)
-            .show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(
-                    vec2(ui.available_width().max(120.0), visible_height),
-                    Sense::hover(),
-                );
-                let board = Rect::from_min_max(
-                    rect.left_top() + vec2(36.0, 14.0),
-                    rect.right_bottom() - vec2(36.0, 20.0),
-                );
-                let x = |fret| egui::lerp(board.x_range(), fret_x(fret, start, end, self.left));
-                let fret_center = |fret| (x(fret) + x(fret - 1)) * 0.5;
-                let y =
-                    |string: usize| egui::lerp(board.y_range(), string_y(string, strings.len()));
-                let painter = ui.painter();
-                let palette = Palette::of(ui);
-                let ink = ui.visuals().text_color();
-                let radius = (board.width() / (end - start).max(1) as f32 * 0.16).min(3.0);
-                for (fret, double) in inlays(start, end, capo) {
-                    let middle = Pos2::new(fret_center(fret), board.center().y);
-                    let ink = palette.tertiary.gamma_multiply(0.46);
-                    if double {
-                        let gap = (board.height() * 0.19).min(12.0);
-                        for offset in [-gap, gap] {
-                            painter.circle_filled(middle + vec2(0.0, offset), radius, ink);
-                        }
-                    } else {
-                        painter.circle_filled(middle, radius, ink);
-                    }
-                }
-                let step = ((end - start) / 32).max(1) as usize;
-                for fret in (start..end).step_by(step).chain(std::iter::once(end)) {
-                    if ui.is_rect_visible(Rect::from_min_max(
-                        egui::pos2(x(fret) - 1.0, board.top()),
-                        egui::pos2(x(fret) + 1.0, board.bottom()),
-                    )) {
-                        painter.vline(
-                            x(fret),
-                            board.y_range(),
-                            Stroke::new(
-                                if fret == 0 { 3.0_f32 } else { 1.0_f32 },
-                                ui.visuals().weak_text_color(),
-                            ),
-                        );
-                        if self.labels || fret == start || fret == end {
-                            painter.text(
-                                egui::pos2(x(fret), board.bottom() + 6.0),
-                                Align2::CENTER_TOP,
-                                fret.to_string(),
-                                FontId::proportional(10.0),
-                                ink,
-                            );
-                        }
-                    }
-                }
-                for (string, pitch) in strings.iter().enumerate() {
-                    if y(string) < ui.clip_rect().top() - 12.0
-                        || y(string) > ui.clip_rect().bottom() + 12.0
-                    {
-                        continue;
-                    }
-                    painter.hline(board.x_range(), y(string), Stroke::new(1.0_f32, ink));
-                    let (label_x, align) = if self.left {
-                        (board.right() + 10.0, Align2::LEFT_CENTER)
-                    } else {
-                        (board.left() - 10.0, Align2::RIGHT_CENTER)
-                    };
-                    painter.text(
-                        egui::pos2(label_x, y(string)),
-                        align,
-                        pitch.to_string(),
-                        FontId::proportional(11.0),
-                        ink,
-                    );
-                }
-                for &(note, sounding) in marked.iter().rev() {
-                    if let Some(Fingering { string, fret }) = note.fingering
-                        && (start..=end).contains(&fret)
-                        && (string as usize) < strings.len()
-                    {
-                        let center = Pos2::new(
-                            if fret <= start {
-                                x(fret)
-                            } else {
-                                fret_center(fret)
-                            },
-                            y(string as usize),
-                        );
-                        let color = if sounding {
-                            palette.playback
-                        } else {
-                            palette.marker
-                        };
-                        if fret == 0 {
-                            painter.add(Shape::convex_polygon(
-                                [
-                                    vec2(0.0, -6.0),
-                                    vec2(6.0, 0.0),
-                                    vec2(0.0, 6.0),
-                                    vec2(-6.0, 0.0),
-                                ]
-                                .map(|offset| center + offset)
-                                .to_vec(),
-                                palette.panel,
-                                Stroke::new(1.8_f32, color),
-                            ));
-                        } else if sounding {
-                            painter.circle_filled(center, 6.0, color);
-                        } else {
-                            painter.circle_stroke(center, 6.0, Stroke::new(2.0_f32, color));
-                        }
-                        if self.pitches {
-                            painter.text(
-                                center + vec2(0.0, -7.0),
-                                Align2::CENTER_BOTTOM,
-                                note.pitch.to_string(),
-                                FontId::proportional(10.0),
-                                ink,
-                            );
-                        }
-                    }
-                }
-            });
-        let unresolved = marked
-            .iter()
-            .filter(|(note, _)| note.fingering.is_none())
-            .count();
-        if unresolved > 0 {
-            ui.label(format!(
-                "{unresolved} active or upcoming notes have no stored fingering."
-            ));
-        }
+        dock.edge
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{CentralPanel, Context, Pos2, RawInput, Shape, vec2};
+    use fretforge::project::Project;
 
-    #[test]
-    fn initial_window_fits_the_fretboard_instead_of_clipping_it_or_reserving_extra_space() {
-        use fretforge::project::Project;
+    use crate::ui::{PlaybackSource, projects::Document};
 
-        let project = Project::from_bytes(include_bytes!(
-            "../../../tests/fixtures/switchyard-study.ffsong"
-        ))
-        .unwrap();
-        let timeline = Timeline::new(&project.song);
-        let context = egui::Context::default();
-        crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, true);
-        let mut fretboard = Fretboard::default();
-        for frame in 0..3 {
-            let output = context.run(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
-                    ..egui::RawInput::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let window = fretboard
-                            .window(ui, true)
-                            .show(ui.ctx(), |ui| {
-                                fretboard.show(
-                                    ui,
-                                    0,
-                                    &project.song.tracks[0],
-                                    0,
-                                    &timeline,
-                                    (timeline.position(0.0).unwrap(), None),
-                                );
-                            })
-                            .unwrap();
-                        if frame == 2 {
-                            assert!((120.0..260.0).contains(&window.response.rect.height()));
-                        }
-                    });
-                },
-            );
-            if frame == 2 {
-                for pitch in ["E4", "B1"] {
-                    assert!(output.shapes.iter().any(|shape| {
-                        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == pitch
-                            && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
-                    }), "The initial window clips string {pitch}");
+    /// The texts of the Practice page, with the height of their centers.
+    fn page(app: &mut FretForge, ctx: &Context) -> Vec<(String, f32)> {
+        let mut texts = Vec::new();
+        // The fretboard slides in, so only the last frame counts.
+        for frame in 0..8 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0))),
+                time: Some(f64::from(frame) * 0.1),
+                ..RawInput::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.practice(ui));
+            });
+            let shown = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => {
+                    let rect = text.visual_bounding_rect();
+                    let inside = shape.clip_rect.contains_rect(rect);
+                    inside.then(|| (text.galley.text().to_owned(), rect.center().y))
                 }
+                _ => None,
+            });
+            texts = shown.collect();
+        }
+        texts
+    }
+
+    #[test]
+    fn the_fretboard_is_docked_below_the_score_and_shows_every_string() {
+        let bytes = include_bytes!("../../../tests/fixtures/switchyard-study.ffsong");
+        let project = Project::from_bytes(bytes).unwrap();
+        let mut app = FretForge::default();
+        let song = &project.song;
+        let playback = &mut app.session.playback;
+        playback.set_song(Some(song), app.preferences.audio.clone());
+        playback.use_silent(true, Instant::now());
+        app.session.source = PlaybackSource::Silent;
+        app.session.document = Some(Document {
+            project,
+            path: None,
+            import_source: None,
+            changes: Default::default(),
+            revision: 0,
+        });
+        let ctx = Context::default();
+        design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        let has = |texts: &[(String, f32)], name: &str| texts.iter().any(|(text, _)| text == name);
+
+        let closed = page(&mut app, &ctx);
+        assert!(has(&closed, "Show Fretboard"));
+        assert!(!has(&closed, "Options"));
+
+        app.preferences.practice_fretboard.open = true;
+        let open = page(&mut app, &ctx);
+        let options = open.iter().find(|(text, _)| text == "Options").unwrap().1;
+        for name in ["E4", "B1"] {
+            let below = |(text, y): &(String, f32)| text == name && *y > options;
+            assert!(open.iter().any(below), "string {name} is clipped");
+        }
+
+        // Without a synced position the neck stays, but it is empty.
+        app.session.source = PlaybackSource::YouTube;
+        let recording = page(&mut app, &ctx);
+        assert!(has(&recording, "Hide Fretboard"));
+        assert!(has(&recording, "Options"));
+        assert!(has(&recording, "Video not synced here"));
+
+        // A synced one marks its own notes, wherever Synth is.
+        let playback = &app.session.playback;
+        let song = &app.session.document.as_ref().unwrap().project.song;
+        let event = song.tracks[0]
+            .events
+            .iter()
+            .find_map(|event| match &event.kind {
+                EventKind::Chord(notes) if event.measure > 1 => Some((event, notes)),
+                _ => None,
+            });
+        let (event, notes) = event.unwrap();
+        let start = playback.timeline().starts()[event.measure as usize];
+        let tick = start + Tick::from(event.offset_ticks);
+        let position = playback.timeline().position(tick as f64);
+        let fret = notes[0].fingering.unwrap().fret.to_string();
+        app.preferences.practice_fretboard.labels = false;
+        let mut texts = |cue, height| {
+            let mut texts = Vec::new();
+            for frame in 0..8 {
+                let input = RawInput {
+                    time: Some(10.0 + f64::from(frame) * 0.1),
+                    ..RawInput::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let full = Rect::from_min_size(Pos2::ZERO, vec2(700.0, height));
+                        let (position, expanded) = cue;
+                        let cue = Cue {
+                            position,
+                            expanded,
+                            playing: false,
+                            jump: false,
+                        };
+                        app.practice_fretboard(ui, full, Some(cue), Instant::now());
+                    });
+                });
+                let shapes = output.shapes.iter();
+                texts = shapes
+                    .filter_map(|shape| match &shape.shape {
+                        Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect();
             }
-        }
+            texts
+        };
+        let synced = texts((position, Some(tick)), 500.0);
+        let empty = texts((None, None), 500.0);
+        let count = |texts: &[String]| texts.iter().filter(|text| **text == fret).count();
+        assert!(count(&synced) > count(&empty));
+        let tight = texts((position, Some(tick)), 150.0);
+        assert!(tight.iter().any(|text| text == "Needs a larger window"));
+        app.preferences.practice_fretboard.labels = true;
+
+        // The sync tools keep their own column, and the label is in the middle of the score.
+        app.session.source = PlaybackSource::Silent;
+        let page_rect = Rect::from_min_max(Pos2::ZERO, eframe::egui::pos2(960.0, 540.0));
+        let beside = Rect::from_min_max(page_rect.min, eframe::egui::pos2(600.0, 540.0));
+        let below = Rect::from_min_max(page_rect.min, eframe::egui::pos2(960.0, 260.0));
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                ui.set_clip_rect(page_rect);
+                let place = |score| app.fretboard_place(ui, page_rect, page_rect, score, true);
+                assert_eq!(place(page_rect), page_rect);
+                assert_eq!(place(beside).right(), 604.0);
+                assert_eq!(place(beside).bottom(), 540.0);
+                assert_eq!(place(below).bottom(), 260.0 - neck::NOTCH);
+                assert_eq!(place(below).right(), 960.0);
+            });
+        });
+
+        app.session.practice.focus = true;
+        assert!(!has(&page(&mut app, &ctx), "Hide Fretboard"));
     }
 
     #[test]
-    fn fretboard_inlays_repeat_by_octave_and_stay_at_physical_frets_with_a_capo() {
-        assert_eq!(
-            inlays(0, 27, 0).collect::<Vec<_>>(),
-            [
-                (3, false),
-                (5, false),
-                (7, false),
-                (9, false),
-                (12, true),
-                (15, false),
-                (17, false),
-                (19, false),
-                (21, false),
-                (24, true),
-                (27, false)
-            ]
-        );
-        assert_eq!(
-            inlays(9, 23, 2).collect::<Vec<_>>(),
-            [
-                (10, true),
-                (13, false),
-                (15, false),
-                (17, false),
-                (19, false),
-                (22, true)
-            ]
-        );
-        assert_eq!(inlays(0, 0, 12).count(), 0);
-    }
-
-    #[test]
-    fn left_hand_mirrors_frets_including_open_strings() {
-        for fret in [0, 3, 7, 12] {
-            assert!(
-                (fret_x(fret, 0, 12, false) + fret_x(fret, 0, 12, true) - 1.0).abs() < f32::EPSILON
-            );
-        }
-        assert_eq!(fret_x(12, 12, 24, false), 0.0);
-        assert_eq!(fret_x(24, 12, 24, false), 1.0);
-    }
-
-    #[test]
-    fn stored_string_order_scales_across_custom_and_standard_tunings()
-    -> Result<(), fretforge::music::TuningError> {
-        use fretforge::music::{Pitch, Tuning};
-        for count in [1, 4, 6, 7, 8, 12] {
-            let tuning = Tuning::new(
-                (0..count)
-                    .map(|i| Pitch(if i % 2 == 0 { 60 } else { 40 } + i))
-                    .collect(),
-                29,
-            )?;
-            let strings = tuning.open_strings();
-            for (index, pitch) in strings.iter().enumerate() {
-                assert_eq!(
-                    *pitch,
-                    tuning.pitch_at(Fingering {
-                        string: index as u32,
-                        fret: 0
-                    })?
-                );
-                assert!((0.0..=1.0).contains(&string_y(index, strings.len())));
+    fn notes_light_with_the_tablature_and_every_pick_shows() {
+        use super::super::score::TabScore;
+        let bytes = include_bytes!("../../../tests/fixtures/switchyard-study.ffsong");
+        let project = Project::from_bytes(bytes).unwrap();
+        let (song, track) = (&project.song, &project.song.tracks[0]);
+        let timeline = Timeline::new(song);
+        let score = TabScore::new(song, track, &timeline).unwrap();
+        let (mut board, mut glow) = (Fretboard::default(), Glow::default());
+        board.prepare(1, track, &timeline);
+        let mut picks = HashSet::new();
+        let mut tick = 0.0;
+        while tick < timeline.end() as f64 {
+            let frame = Frame {
+                tick: Some(tick),
+                milli_bpm: 120_000,
+                jump: false,
+                now: tick / 960.0,
+                fade: true,
+            };
+            let numbers = glow.advance(&score.spans, frame);
+            let numbers: HashSet<_> = numbers
+                .into_iter()
+                .filter_map(|(note, level)| (level == 1.0).then_some(note))
+                .collect();
+            let lit = board.lit(track, frame);
+            let held = lit.iter().filter(|lit| lit.level == 1.0);
+            let held: HashSet<_> = held.map(|lit| lit.note.id).collect();
+            assert!(held.is_subset(&numbers));
+            // The tablature also lights the first number of a tie, and older notes on a string.
+            let string = |id: &Uuid| {
+                let (event, place, _) = board.notes[id];
+                chord(track, event)[place].fingering.map(|at| at.string)
+            };
+            for id in numbers.difference(&held) {
+                assert!(held.iter().any(|other| string(other) == string(id)));
             }
-            assert_eq!(
-                string_y(0, strings.len()),
-                if count == 1 { 0.5 } else { 1.0 }
+            picks.extend(
+                lit.iter()
+                    .filter(|lit| lit.attack > 0.5)
+                    .map(|lit| lit.note.id),
             );
+            tick += 16.0;
         }
-        Ok(())
+        let struck = board.notes.values().filter(|(.., onset)| onset.is_some());
+        assert_eq!(picks.len(), struck.count());
     }
 }

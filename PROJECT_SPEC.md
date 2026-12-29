@@ -48,7 +48,7 @@ The audio engine uses separate melodic MIDI channels to keep simultaneous bends 
 
 ## Composition and arrangement
 
-Synchronize tablature, notation, and piano-roll editing. Composer has a panel that finds chords and scales by name, shows playable chord shapes for the current tuning, inserts them, and marks scales on the fretboard. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
+Synchronize tablature, notation, and piano-roll editing. Composer has a panel that finds chords and scales by name, shows playable chord shapes for the current tuning, inserts them, and marks scales on the fretboard. It steps through scale positions and inserts them as notes. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
 
 Provide a dedicated articulation toolbar, context menus, and configurable keyboard shortcuts to add, remove, and customize note markings, links, curves, and spans.
 
@@ -97,7 +97,7 @@ Metronome and count-in settings open from the Practice toolbar. Compound meters 
 
 Practice bookmarks are local and keyed by project UUID. A point bookmark can refer to a selected note UUID or a written tick. A range bookmark captures the active loop. Bookmarks also store a name, notes, speed, and optional track. Note UUIDs follow moved notes and become unavailable when those notes are removed. Numeric positions are validated against score length. Edits that leave a tick in range can change the music at that location. Last track, written position and compatible repeat occurrence, speed, loop, layout, zoom, metronome and count-in settings restore without starting audio. Shared section markers remain directly available from the score.
 
-The optional fretboard uses the displayed instrument's string order, tuning, and fret count. It draws open strings, chord fingerings, optional upcoming notes, and unresolved-note feedback. It can mirror frets for left-handed practice, show pitch and fret labels, and adjust its visible fret range. Focus view hides navigation and advanced controls while retaining the transport and tablature.
+The optional fretboard at the bottom of Practice and Composer uses the displayed instrument's string order, tuning, and fret count. It draws open strings, chord fingerings, optional upcoming notes, and unresolved-note feedback. It can mirror frets for left-handed players, put the lowest string at the top, and show pitch and fret labels. A narrow fretboard follows the notes. In Practice it follows Synth, Silent or a synced recording. Focus view hides navigation and advanced controls while retaining the transport and tablature.
 
 | Shortcut | Practice action |
 | --- | --- |

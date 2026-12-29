@@ -758,3 +758,9 @@ Moved from the handoff on 2026-12-29 (010-E step 1):
 - **Tablature marks like Songsterr:** rules in [UI_DESIGN.md](UI_DESIGN.md). Unlike Songsterr, hammer-on and pull-off arcs keep their H and P, because the user finds them useful.
 - **Window buttons** fill the window corner, also in Focus view.
 - All checks passed (464 and 450 tests). Tried live in both themes: staff writing, every mark in a generated study, the demo, Focus view, and a click in the corner of the maximized window. Not tried live: `Ctrl+Up/Down` on the score, and the marks on a real imported song.
+
+Moved from the handoff on 2026-12-29 (010-E step 2):
+
+**Finished and pushed (2026-12-29):** 010-E step 1 of 4, the **Chords & scales** panel in Composer (layout A). Code: `src/ui/tab/composer/library.rs`, `src/music/names.rs`, `shapes` in `src/arrangement/shapes.rs`, `write_chord` and `stamp_shape` in `src/edit`. Rules are in [COMPOSER.md](COMPOSER.md). The toolbar also spells out "6 strings". All checks passed (477 and 463 tests). Tried live in both themes and at the smallest window size. Not heard by ear: Hear for chords and scales.
+
+Also pushed: the **Instrument and tuning** window (layout A, `src/ui/tab/tuning.rs`). Results are worked out in the background after every change. The score shows them once a setting changes. Window button highlights stop above the header line (`src/ui/window_chrome.rs`, covered by a test because a hover cannot be simulated). The Arrange page is removed at the user's request, because the tuning window does its job.

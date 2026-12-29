@@ -101,6 +101,87 @@ fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     points
 }
 
+/// Lights a control from below, where the pointer is. The light fades in, follows the pointer and
+/// fades out where it left.
+pub(super) fn paint_glow(ui: &Ui, response: &Response, radius: f32) {
+    let on = response.hovered() || response.is_pointer_button_down_on();
+    let time = match (ui.style().animation_time > 0.0, on) {
+        (false, _) => 0.0,
+        (true, true) => motion::GLOW_IN,
+        (true, false) => motion::GLOW_OUT,
+    };
+    let ctx = ui.ctx();
+    let id = response.id.with("glow");
+    let level = ctx.animate_bool_with_time(id, on, time);
+    let at = id.with("at");
+    if let Some(pointer) = response.hover_pos() {
+        ctx.data_mut(|data| data.insert_temp(at, pointer.x));
+    }
+    if level <= 0.0 {
+        return;
+    }
+    let rect = response.rect;
+    let x = ctx
+        .data(|data| data.get_temp(at))
+        .unwrap_or(rect.center().x);
+    // Past the rounded corners the light would lie outside the shape.
+    let x = x.clamp(rect.left() + radius, rect.right() - radius);
+    let pressed = response.is_pointer_button_down_on();
+    let strength = level * if pressed { 1.0 } else { 0.9 };
+    let hues = Palette::of(ui).hues;
+    let light = pos2(x, rect.bottom() - 1.0);
+    ui.painter().add(glow(rect, radius, light, hues, strength));
+}
+
+/// The color of the light at a distance from its source, from 0 to 1.
+fn light_color([near, far]: [Color32; 2], distance: f32, strength: f32) -> Color32 {
+    let distance = distance.clamp(0.0, 1.0);
+    // A little color stays everywhere, so the whole shape can be seen.
+    let alpha = 0.17 + 0.51 * (1.0 - distance).powi(2);
+    near.lerp_to_gamma(far, distance)
+        .gamma_multiply(alpha * strength)
+}
+
+/// A rounded shape lit from `light`, which has to be inside. Rings around the light carry the
+/// color, so it needs no texture.
+fn glow(rect: Rect, radius: f32, light: Pos2, hues: [Color32; 2], strength: f32) -> Shape {
+    const RINGS: u32 = 8;
+    let corners = outline(rect.shrink(0.4), radius);
+    // Long edges need more points, or the light would stretch along them.
+    let mut edge = Vec::new();
+    for (index, &from) in corners.iter().enumerate() {
+        let to = corners[(index + 1) % corners.len()];
+        let steps = ((to - from).length() / 6.0).ceil().max(1.0);
+        for step in 0..steps as u32 {
+            edge.push(from + (to - from) * (step as f32 / steps));
+        }
+    }
+    let reach = rect.width() * 0.62;
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(light, light_color(hues, 0.0, strength));
+    for point in &edge {
+        for ring in 1..=RINGS {
+            let at = light + (*point - light) * (ring as f32 / RINGS as f32);
+            let color = light_color(hues, (at - light).length() / reach, strength);
+            mesh.colored_vertex(at, color);
+        }
+        // Fading over the last pixel keeps the edge smooth.
+        let out = (*point - rect.center()).normalized() * 0.8;
+        mesh.colored_vertex(*point + out, Color32::TRANSPARENT);
+    }
+    let count = edge.len() as u32;
+    let vertex = |spoke: u32, ring: u32| (spoke % count) * (RINGS + 1) + ring;
+    for spoke in 0..count {
+        mesh.add_triangle(0, vertex(spoke, 1), vertex(spoke + 1, 1));
+        for ring in 1..=RINGS {
+            let (a, b) = (vertex(spoke, ring), vertex(spoke + 1, ring));
+            mesh.add_triangle(a, a + 1, b + 1);
+            mesh.add_triangle(a, b + 1, b);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
 /// How a control's edge is shaped, for controls that are not a standard button.
 #[derive(Clone, Copy)]
 enum Edge {
@@ -451,5 +532,46 @@ mod tests {
             // The window control draws its own icon as one mesh.
             assert_eq!(glints(flat), usize::from(flat == 5), "control {flat}");
         }
+    }
+
+    #[test]
+    fn the_logo_light_is_strongest_at_the_pointer_and_uses_the_look() {
+        use crate::ui::{
+            design::look::{Look, Preset},
+            preferences::Theme,
+        };
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(160.0, 32.0));
+        for preset in Preset::ALL {
+            for theme in [Theme::Dark, Theme::Light] {
+                let look = Look {
+                    preset,
+                    ..Look::default()
+                };
+                let p = look.palette(theme);
+                assert_eq!(p.hues, preset.colors());
+                // The name stays readable where the light behind it is strongest.
+                for step in 0..=20 {
+                    let distance = 9.0 / (rect.width() * 0.62) + step as f32 / 20.0;
+                    let light = light_color(p.hues, distance, 1.0);
+                    for ground in [p.panel, p.bar_glow] {
+                        let contrast = super::super::look::contrast(p.text, ground.blend(light));
+                        assert!(contrast > 3.0, "{preset:?} {contrast}");
+                    }
+                }
+            }
+        }
+        let light = pos2(40.0, 31.0);
+        let hues = Preset::Sunset.colors();
+        let Shape::Mesh(mesh) = glow(rect, 8.0, light, hues, 1.0) else {
+            panic!("not a mesh");
+        };
+        assert!(mesh.is_valid());
+        let brightest = mesh.vertices.iter().max_by_key(|vertex| vertex.color.a());
+        assert!(brightest.unwrap().pos.distance(light) < 2.0);
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| rect.expand(1.0).contains(v.pos))
+        );
     }
 }

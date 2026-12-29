@@ -30,12 +30,12 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Note lengths from whole to 32nd, dotted notes, triplets, rests and ties. Measures always stay full.
 - Cut, copy and paste, and add or delete measures.
 - Type a note name to get suggested positions, type a fret and string such as `4 A`, or move a note to another string at the same pitch.
-- A fretboard you can show or hide, for writing and moving notes.
+- A fretboard you can show or hide, for writing and moving notes, with left-handed and flipped views.
 - Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
 - Click a tempo, time signature or key signature on the score to change it. `J` switches a note between its sharp and flat name.
 - **Write on the staff:** click a line or space to add a note, and drag it up or down to change its pitch. The app picks the string and fret.
 - **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
-- **Chords and scales:** look up a chord or scale by name, see playable chord shapes for your tuning, hear them and insert them. Scales are marked on the fretboard.
+- **Chords and scales:** look up a chord or scale by name, see playable chord shapes for your tuning, hear them and insert them. Scales are marked on the fretboard, one position at a time or on the whole neck, and a position can be inserted as notes.
 
 ### Practice
 
@@ -44,7 +44,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - A speed trainer that raises the tempo as you repeat a loop.
 - Metronome with subdivisions, and count-in.
 - Song sections and personal bookmarks.
-- A resizable fretboard window with left-handed view, upcoming notes and fret labels.
+- A fretboard below the score that also follows synced YouTube videos, with left-handed and flipped views, upcoming notes, fret labels and pitch labels.
 - **Instrument volumes** in the toolbar, linked to the full Mixer.
 - Focus view, which hides everything except the score.
 - Tuning and capo changes that keep the pitches, or a separate retuned copy when you want different pitches.
@@ -128,7 +128,6 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 **Composer tools**
 
 - Music theory help for keys, intervals and harmony.
-- Scale positions you can insert as notes.
 - Drag chords, scales and phrases into a song.
 
 **Later ideas**
@@ -139,7 +138,6 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 - Playback of local audio recordings, and automatic alignment with a score.
 - More instrument recordings, amplifier effects and audio plugins.
 - Improv Mode: highlight fretboard notes that fit the chords of a YouTube video while you play along.
-- An optional docked fretboard.
 - Download counts in online search.
 - An optional retro FM sound collection.
 - A lighter Android version, after the main milestones.

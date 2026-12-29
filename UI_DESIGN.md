@@ -86,7 +86,7 @@ The FretForge menu opens at natural height when it fits. It recalculates from th
 
 Practice uses a single 54-point row in the standard layout and a 44-point row in the compact layout. The project tab provides the title and artist. The toolbar keeps the authored track name, compact tuning label and authored Mute and Solo toggles together. Recognized tuning names match the complete effective open-pitch sequence, including octave and string count. Hover for the pitches, physical fret count, capo, active arrangement and any available unresolved-fingering count. The tuning menu restores the original fingering, selects saved alternatives and opens the unchanged preview and conversion dialog. Melodic non-fretted tracks use Pitch view and can convert to guitar tablature. Percussion omits the tuning selector.
 
-The Loop, Metronome and Sections icons open scrollable controls anchored to the toolbar. The Fretboard icon opens a resizable in-app window with handedness, upcoming notes, fret and pitch labels, and height controls. Sync provides explicit player loading and restoration, Quick, Assisted and Advanced Sync, recording associations and Reference Synth. These popovers use the space above the native video surface. Assisted alignment displays its instructions while selection is active.
+The Loop, Metronome and Sections icons open scrollable controls anchored to the toolbar. The label on the bottom divider shows or hides the fretboard. The fretboard takes only the tablature column, and the recording or sync tools keep theirs. Sync provides explicit player loading and restoration, Quick, Assisted and Advanced Sync, recording associations and Reference Synth. These popovers use the space above the native video surface. Assisted alignment displays its instructions while selection is active.
 
 Layout switches between Wrapped and Horizontal. The zoom control retains the 60–200% range, precise entry, Ctrl+wheel and reset to 100%. Focus view can still be closed with Escape. Resume Following appears when manual scrolling has suspended follow. Practice Options contains Display settings, Notation Guide and the tempo editor. The transport's musical-position menu can also open the tempo editor. At narrow widths the track label truncates and Sync uses its icon. Metronome, Sections and Fretboard move into Practice Options when space requires it. Opening a popover or the fretboard window keeps the score viewport in place.
 
@@ -106,7 +106,7 @@ The native review package at `C:/RustProjects/FretForge_UI_Design/Progress/008-D
 
 The trainer uses the bundled `→` glyph between completed repetitions and target speed. The tooltip expands the repetition count and target, and the current speed remains in the transport. The tuning selector measures its effective label before truncating the track name. It shows standard tuning names and the effective string count, with the arrangement, open pitches, frets and capo in its details. Authored track names retain their original wording.
 
-The floating fretboard starts at its content height and remains resizable within the available workspace. Position dots follow the physical fret numbers after applying the capo offset and mirror with the board. Octaves have double dots and open notes use an outlined diamond. An optional docked fretboard is future work.
+Practice and Composer draw the same fretboard (`src/ui/tab/neck.rs`). Position dots follow the physical fret numbers after applying the capo offset and mirror with the board. Octaves have double dots. In Practice, filled playback-colored dots sound now and outlined ones come next. **Options** at the right opens above the fretboard. The Options menu only opens upward, because a native video below would cover it. With a recording, the dots follow the synced position. The dots use the timing of the lit numbers (`Spans` and `Glow`). A ring closes around a picked note in 0.16 s. While the tablature column has room for the full toolbar (680 px), the toolbar stays in it and the recording column starts at the top, because the native video covers menus. `Icon::Score` marks the view menu. The neck stays empty where there is none. If the tablature area is too low for a neck, a line of text says so.
 
 Lavender handles and shading mark the loop. An enabled range uses stronger shading and filled handle labels. The suspended range retains an amber baseline. The green measure highlight and cursor identify playback. The cursor paints below the fret-number masks and text so open notes, chord numbers and ornament glyphs remain legible. Each sounding note gets a green outline and soft halo that fade over 100 ms after release. The halo paints below every fret number. Reduced motion removes the fade.
 
@@ -195,18 +195,19 @@ The window buttons are as tall as the header, 46 px wide and touch the top and r
 - Scrolling content stops short of its scroll bar. Only the score, the sidebar and the search table let the bar float over them (`design::overlay_scroll`).
 - Tips for controls stacked in a column open to the right (`tooltips::show_beside`).
 - Esc closes the frontmost list or menu first, then the window behind it.
-- **Instrument volumes** sits after Fretboard in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.
+- **Instrument volumes** sits after Sections in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.
 
 ## 010-A Composer
 
 - One toolbar row, built like Practice. Narrow windows move lengths, marks and word buttons into menus. The options menu always lists every command with its key.
 - The cursor is a 2 px accent box on one string, with a faint column behind the beat. A selection is a stronger accent band.
+- The **logo** has its own hover (`Chrome::Glow`): a light at the bottom edge under the pointer, from the main to the second color of the look (`Palette::hues`). It fades in over 0.25 s and out over 0.5 s, and appears at once with reduced motion. Only the logo has it.
 - **Show Fretboard** is a beveled, fully rounded label centered on the divider. The divider curves around it and is the top edge of the player bar while the fretboard is hidden. Neutral outline at rest, accent on hover. It slides for 0.22 s, or not at all with reduced motion.
 - On the fretboard, a filled dot is the selected note, an accent outline is another place to play it, and a gray dot is a string in use.
 - Edits that cannot be made show a short message at the bottom left of the score for five seconds.
 
-- The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. A chosen shape has an accent edge.
-- On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them.
+- The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. A chosen shape has an accent edge. On the Scales page the arrows and the direction come right after the lists, so they stay in sight above an open fretboard.
+- On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them. **Options** at the right above the strings has **Left-handed**, which puts the nut at the right and the lowest string of a diagram too, and **Flip strings**, which puts the lowest string at the top.
 
 ## 010-B Techniques, tempo and time signature
 

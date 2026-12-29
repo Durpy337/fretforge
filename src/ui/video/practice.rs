@@ -284,6 +284,21 @@ impl Panel {
         }
     }
 
+    /// The written measure that plays after the one at `expanded`, with repeats and the loop.
+    pub(in crate::ui) fn next_measure(&self, order: &PlaybackMap, expanded: Tick) -> Option<usize> {
+        let bars = order.occurrences();
+        let after = |tick| bars.partition_point(|occ| occ.expanded_start <= tick);
+        let next = after(expanded);
+        if self.active()
+            && let (Some(a), Some(b)) = self.checked_bounds(order)
+            && expanded < b
+            && bars.get(next).is_none_or(|occ| occ.expanded_start >= b)
+        {
+            return bars.get(after(a).checked_sub(1)?).map(|occ| occ.measure);
+        }
+        bars.get(next).map(|occ| occ.measure)
+    }
+
     pub fn loop_view(&self, order: &PlaybackMap, expanded: Option<Tick>) -> Option<LoopView> {
         let edges = self.checked_bounds(order);
         let appearance = self.appearance();
@@ -860,6 +875,25 @@ mod tests {
         assert_eq!(video.practice.checked_bounds(&order), bounds);
         let next_project = super::super::Panel::default();
         assert_eq!(next_project.practice.checked_bounds(&order), (None, None));
+    }
+
+    #[test]
+    fn the_next_measure_follows_the_song_and_an_active_loop() {
+        let mut song = Song::blank();
+        song.measures = vec![song.measures[0].clone(); 4];
+        let order = PlaybackMap::expanded(&song, &Timeline::new(&song)).unwrap();
+        let start = |index: usize| order.occurrences()[index].expanded_start;
+        let mut practice = Panel::default();
+        assert_eq!(practice.next_measure(&order, start(0)), Some(1));
+        assert_eq!(practice.next_measure(&order, start(2) + 1), Some(3));
+        assert_eq!(practice.next_measure(&order, start(3)), None);
+
+        practice.set_bounds(&order, (Some(start(1)), Some(start(3))));
+        assert_eq!(practice.next_measure(&order, start(2)), Some(3), "loop off");
+        practice.run = Some(Run::new(MediaLoop { a: 1000, b: 3500 }, 0.0));
+        assert_eq!(practice.next_measure(&order, start(1)), Some(2));
+        assert_eq!(practice.next_measure(&order, start(2)), Some(1));
+        assert_eq!(practice.next_measure(&order, start(3)), None);
     }
 
     #[cfg(all(windows, feature = "webview2"))]

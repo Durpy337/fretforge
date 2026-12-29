@@ -40,6 +40,8 @@ pub(crate) struct Palette {
     pub canvas_glow: Color32,
     pub canvas_low: Color32,
     pub card_glow: Color32,
+    /// The two colors of the look, for light on dark or bright surfaces and never for text.
+    pub hues: [Color32; 2],
 }
 
 const fn rgb(value: u32) -> Color32 {
@@ -83,6 +85,10 @@ impl Palette {
                 canvas_glow: rgb(0x151821),
                 canvas_low: rgb(0x151821),
                 card_glow: rgb(0x202533),
+                hues: [
+                    Color32::from_rgb(0xAF, 0x8A, 0xFF),
+                    Color32::from_rgb(0x6F, 0x7D, 0xFF),
+                ],
             },
             Theme::Light => Self {
                 canvas: rgb(0xFAFBFE),
@@ -117,6 +123,10 @@ impl Palette {
                 canvas_glow: rgb(0xFAFBFE),
                 canvas_low: rgb(0xFAFBFE),
                 card_glow: rgb(0xF2F3F8),
+                hues: [
+                    Color32::from_rgb(0xAF, 0x8A, 0xFF),
+                    Color32::from_rgb(0x6F, 0x7D, 0xFF),
+                ],
             },
         }
     }

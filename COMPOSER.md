@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is built. 010-E is under way: step 1 of 4 is built. Each step needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is built. 010-E is under way: steps 1 and 2 of 4 are built. Each step needs its own approval.
 
 ## Stages
 
@@ -9,7 +9,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
 - **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff (built).
-- **010-E:** chord and scale libraries, and theory tools. Layout A (side panel, with scales on the fretboard), approved 2026-12-29. Step 1: chord and scale panel (built). Step 2: scale positions, inserted as notes. Step 3: chords in the key, naming selected notes, and intervals. Step 4: drag and drop onto the score. Dragging saved phrases waits, because it needs a place to store them.
+- **010-E:** chord and scale libraries, and theory tools. Layout A (side panel, with scales on the fretboard), approved 2026-12-29. Step 1: chord and scale panel (built). Step 2: scale positions, inserted as notes (built). Step 3: chords in the key, naming selected notes, and intervals. Step 4: drag and drop onto the score. Dragging saved phrases waits, because it needs a place to store them.
 
 Each stage needs its own approval.
 
@@ -49,8 +49,11 @@ Practice stays read-only. Saving keeps using the existing save commands, and imp
 - **Note names:** each note of a chord or scale gets its own letter. A black key as root gets the name that needs fewer sharps and flats, so B♭ major but F♯ minor.
 - **Shapes:** `shapes` in `src/arrangement/shapes.rs` lists, for each place of the root up to fret 14, the easiest shape with open strings and the easiest one that can be moved. The root is always the lowest note.
 - **Insert:** replaces the notes that start at the cursor, with the length of the notes there or the chosen length. On the piano roll, notes that sound from before keep their strings, and a shape that needs one of them is refused.
+- **Scale positions:** `scale_positions` in `src/arrangement/scales.rs` finds them for any tuning. There is one for each scale note on the lowest string. Of two notes a semitone apart only the lower one counts, because the other gives nearly the same pattern. In standard tuning this gives the five known patterns for major, minor and pentatonic scales. Each position rises without leaving a note out, and the one that starts on the root is chosen first.
+- **Inserting a position:** writes single notes from the cursor on, up, down, or up and back with the top note once, in the length the toolbar shows. It replaces the notes that start in that stretch and is one step for undo. Notes that cross a barline are tied, and triplets are written as groups where they fit. If the song is too short, nothing is written and a message says how many measures are missing. In the tab the cursor moves behind the new notes. On the piano roll they are selected.
 - **Hear:** needs the Synth and stopped playback, like every note preview.
-- **Fretboard:** a scale is marked while its page of the panel is open. Notes of the song are drawn over it. Clicking a fret writes a note as before.
+- **Fretboard:** a scale is marked while its page of the panel is open, one position at a time or on the whole neck. A narrow fretboard scrolls to the position. While the fretboard is hidden, the panel shows a diagram.
+- **Turning the neck (requested 2026-12-29):** `Preferences::neck` holds **Left-handed** and **Flip strings** for the Composer and Practice fretboards. Diagrams follow Left-handed. Every new neck drawing has to follow it. Notes of the song are drawn over it. Clicking a fret writes a note as before.
 
 ## 010-B behavior
 
@@ -121,7 +124,7 @@ Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals
 - `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `reshape.rs` paints, cuts, joins and connects them, `measures.rs` changes time signatures and moves connected data, `keys.rs` changes keys and spellings, and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.
 - `Track::spare` holds the notes past the end, counted from the end of the song, so measures added or deleted earlier keep them in place. Files without such notes are the same as before. Older versions open files with them, but drop them when saving. There are no new dependencies.
-- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo, time signature and key boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
+- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` editing on the fretboard (its drawing, label and options are in `src/ui/tab/neck.rs`, shared with Practice), `techniques.rs` the techniques row and menus, `marks.rs` the tempo, time signature and key boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
 - The page uses the Practice score view through `Viewport::edit`. Practice never sets it, so it stays read-only.
 - `Audition::retime_later` follows an edit at once and prepares its sound 0.45 s after the last edit, or when playback starts.
 - `Places` in `practice_controls.rs` holds the loop, bookmarks and recording loop that move with the measures.

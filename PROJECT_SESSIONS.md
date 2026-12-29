@@ -34,7 +34,7 @@ An existing native file starts clean. New, imported and derived projects start u
 | Native project | Song title and artist, track names and instrument definitions, explicit presets and track library routing, track volume, pan, mute and solo, tuning and capo, saved alternate arrangements, tempo, meter, notes and articulations, recording associations, Quick Sync offsets and corrections, Advanced Sync markers and applied Assisted Sync edits. Pitch-changing retuning and transposition create a separate unsaved score. |
 | Per-project local preferences | Viewed track, selection of an existing alternate, speed, A–B boundaries, loop and trainer settings, metronome and count-in, bookmarks, layout, zoom and last score position. These are captured separately from the archive. |
 | Application preferences | Master volume, audio device, default SoundFont and guitar program, theme, sidebar, window and video dock sizes, display defaults, preferred tuning setup and Reference Synth settings. |
-| Temporary session state | Playback source, running loop and trainer, instrument audition, scroll, focus, fretboard visibility and handedness, editor drafts, and parked video cue, rate, volume and mute. |
+| Temporary session state | Playback source, running loop and trainer, instrument audition, scroll, focus, editor drafts, and parked video cue, rate, volume and mute. |
 
 Track selection and toggling an existing alternate are local view choices. Saving an alternate and setting a Mixer preset are authored edits. Choosing an explicit preset stores it even when its sound matches the inferred default. The Settings audition changes only its preview. Mute and solo in Practice edit the same authored mix as Mixer.
 

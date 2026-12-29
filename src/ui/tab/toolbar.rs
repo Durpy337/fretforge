@@ -21,6 +21,8 @@ use crate::ui::{
 pub(super) const HIT: f32 = 32.0;
 pub(super) const GAP: f32 = 4.0;
 const LAYOUT_WIDTH: f32 = 40.0;
+/// The narrowest toolbar with every button.
+pub(super) const FULL: f32 = 680.0;
 const QUICK_MIXER: &str = "Instrument volumes";
 
 pub(super) fn height(ctx: &egui::Context) -> f32 {
@@ -69,7 +71,7 @@ impl FretForge {
         let height = height(ui.ctx());
         let bounds = popup_bounds;
         let width = ui.available_width();
-        let overflow = width < 680.0;
+        let overflow = width < FULL;
         let sync_label = width >= 755.0;
         let sync_width = if sync_label { 72.0 } else { HIT };
         let tuning_width = self.practice_tuning_width(ui);
@@ -84,7 +86,7 @@ impl FretForge {
             + if resume_inline { HIT + GAP } else { 0.0 };
         // Reserve the controls on either side before truncating the track name.
         let left_width =
-            3.0 * HIT + 7.0 + 6.0 * GAP + if overflow { 0.0 } else { 4.0 * (HIT + GAP) };
+            3.0 * HIT + 7.0 + 6.0 * GAP + if overflow { 0.0 } else { 3.0 * (HIT + GAP) };
         let instrument_width = width - left_width - right_width;
         let tuning_width = tuning_width.min((instrument_width - 96.0).max(76.0));
         let track_width =
@@ -175,7 +177,6 @@ impl FretForge {
                     }
                 }
                 if !overflow {
-                    self.practice_fretboard_button(ui);
                     let mixer = icon_control(ui, QUICK_MIXER, Icon::Mixer, None);
                     popup(&mixer, bounds, 320.0, QUICK_MIXER, |ui| {
                         self.quick_mixer(ui)
@@ -429,13 +430,6 @@ impl FretForge {
         }
     }
 
-    fn practice_fretboard_button(&mut self, ui: &mut Ui) {
-        let open = &mut self.session.practice.show_fretboard;
-        if icon_control(ui, "Fretboard", Icon::Fretboard, Some(*open)).clicked() {
-            *open = !*open;
-        }
-    }
-
     fn resume_practice_following(&mut self) {
         self.session.practice.viewport.suspended = false;
         self.session.practice.viewport.reveal = true;
@@ -467,7 +461,7 @@ impl FretForge {
                 ui,
                 "Score view",
                 "",
-                Some(Icon::Panel),
+                Some(Icon::Score),
                 LAYOUT_WIDTH,
                 true,
                 None,

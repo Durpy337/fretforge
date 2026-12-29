@@ -130,6 +130,7 @@ impl Look {
             }
             blend(base, hue, share)
         };
+        p.hues = [main, if strength > 0.0 { second } else { main }];
         p.bar_glow = tint(p.panel, main, 0.17);
         p.dock_glow = tint(p.panel, second, 0.15);
         p.canvas_glow = tint(p.canvas, main, 0.11);

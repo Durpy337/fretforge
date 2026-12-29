@@ -131,7 +131,7 @@ impl FretForge {
                             "FretForge application menu",
                             vec2(BRAND, BUTTON),
                             None,
-                            design::Chrome::Text,
+                            design::Chrome::Glow,
                             |r, _| {
                                 let mid = r.rect.left_center();
                                 design::brand(

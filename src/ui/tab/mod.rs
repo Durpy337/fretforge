@@ -5,6 +5,7 @@ mod fretboard;
 mod glow;
 mod layout;
 pub(super) mod loop_view;
+mod neck;
 mod paint;
 pub(super) mod practice_controls;
 pub(super) mod practice_ui;
@@ -118,9 +119,11 @@ pub(super) struct Practice {
     focus: bool,
     selecting_loop: bool,
     fretboard: fretboard::Fretboard,
-    show_fretboard: bool,
     tuning: tuning::Panel,
 }
+
+pub(super) use fretboard::Options as FretboardOptions;
+pub(super) use neck::Turn;
 
 impl FretForge {
     pub(super) fn practice(&mut self, ui: &mut Ui) {
@@ -150,7 +153,7 @@ impl FretForge {
         if show_toolbar {
             body.min.y += toolbar::height(ui.ctx()) + ui.spacing().item_spacing.y;
         }
-        let dock = show_dock
+        let mut dock = show_dock
             .then(|| {
                 self.session
                     .video
@@ -175,12 +178,27 @@ impl FretForge {
         let bounds = dock
             .filter(|dock| dock.score.is_positive())
             .map(|dock| dock.score)
-            .or(tools_score)
             .map_or(workspace, |score| {
                 Rect::from_min_max(pos2(score.left(), workspace.top()), score.max)
             });
+        let wide = show_toolbar && !self.session.practice.focus;
+        let raised = dock.is_some_and(|dock| dock.beside(toolbar::FULL)) && wide;
+        if raised && let Some(dock) = &mut dock {
+            dock.raise(workspace.top());
+        }
         let navigation = show_toolbar
-            .then(|| self.practice_toolbar(ui, recording.as_ref(), now, bounds, dock.is_some()))
+            .then(|| {
+                // The video covers every menu that opens over it, so the toolbar ends beside it.
+                let mut place = workspace.with_max_y(body.top());
+                if raised {
+                    place.max.x = bounds.right();
+                }
+                let place = UiBuilder::new().max_rect(place);
+                ui.scope_builder(place, |ui| {
+                    self.practice_toolbar(ui, recording.as_ref(), now, bounds, dock.is_some())
+                })
+                .inner
+            })
             .flatten();
         if show_dock {
             self.session
@@ -193,10 +211,20 @@ impl FretForge {
             self.session.video.assisted.cancel();
             self.session.video.stop_marker_editing();
         }
-        let score_rect = dock
+        let mut score_rect = dock
             .map(|dock| dock.score)
             .or(tools_score)
             .unwrap_or_else(|| ui.available_rect_before_wrap());
+        if score_rect.is_positive() && !self.session.practice.focus {
+            let cue = recording.as_ref().map(|cue| fretboard::Cue {
+                position: cue.position,
+                expanded: cue.expanded,
+                playing: cue.playing,
+                jump: cue.jump,
+            });
+            let full = self.fretboard_place(ui, workspace, body, score_rect, dock.is_some());
+            score_rect.max.y = self.practice_fretboard(ui, full, cue, now);
+        }
         if score_rect.is_positive() {
             let mut score = ui.new_child(
                 UiBuilder::new()
@@ -210,7 +238,34 @@ impl FretForge {
             }
             self.show_tempo_editor(&score);
         }
-        ui.advance_cursor_after_rect(body);
+        ui.advance_cursor_after_rect(workspace);
+    }
+
+    /// The part of the page that the fretboard may use. It belongs to the tablature, so a recording
+    /// or the sync tools keep their own area beside or below it.
+    fn fretboard_place(
+        &self,
+        ui: &Ui,
+        workspace: Rect,
+        body: Rect,
+        score: Rect,
+        video: bool,
+    ) -> Rect {
+        // The divider sits on the edge of the player bar, below the page margin.
+        let page = ui.clip_rect();
+        let mut full = Rect::from_x_y_ranges(page.x_range(), workspace.top()..=page.bottom());
+        if score.bottom() < body.bottom() - 1.0 {
+            full.min.y = score.top();
+            full.max.y = score.bottom() - neck::NOTCH;
+        } else if score.right() < body.right() - 1.0 {
+            full.max.x = score.right() + 4.0;
+            // The recording draws the upper part itself, because it can be resized there.
+            let top = if video { body.bottom() } else { body.top() };
+            let ink = super::design::Palette::of(ui).divider;
+            ui.painter()
+                .vline(full.right(), top..=page.bottom(), (1.0, ink));
+        }
+        full
     }
 
     /// The window for the instrument and tuning of the shown track, in Practice and Composer.
@@ -342,32 +397,7 @@ impl FretForge {
                 &personal.arrangements,
                 track.id,
             );
-            let capo = viewer.tuning.visual(track, active).map_or(0, |a| a.capo);
             let (track, revision) = viewer.tuning.displayed(track, active);
-            if viewer.show_fretboard && !viewer.focus {
-                viewer
-                    .fretboard
-                    .window(
-                        ui,
-                        cursor.is_some() && !recording_active && track.instrument.tuning.is_some(),
-                    )
-                    .id(ui.make_persistent_id("practice_fretboard"))
-                    .open(&mut viewer.show_fretboard)
-                    .show(ui.ctx(), |ui| {
-                        if let Some(position) = cursor.filter(|_| !recording_active) {
-                            viewer.fretboard.show(
-                                ui,
-                                self.session.generation.wrapping_add(revision),
-                                track,
-                                capo,
-                                playback.timeline(),
-                                (position, playback.next_written_measure(now)),
-                            );
-                        } else {
-                            ui.label("The fretboard follows Synth or Silent playback.");
-                        }
-                    });
-            }
             if revision != old_revision && display.auto_follow {
                 viewer.viewport.reveal = true;
             }

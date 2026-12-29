@@ -939,6 +939,8 @@ pub(crate) enum Chrome {
     Row,
     /// Text or a logo without a background, or a window control. No outline and no glint.
     Text,
+    /// The logo. It lights up in the colors of the look, like a button of the Windows 7 taskbar.
+    Glow,
 }
 
 /// The outline of a button with a background: neutral at rest and accented under the pointer.
@@ -988,7 +990,7 @@ pub(crate) fn chrome(
     } else {
         (spacing::NAV_RADIUS, 0.0)
     };
-    if kind == Chrome::Text {
+    if matches!(kind, Chrome::Text | Chrome::Glow) {
         super::no_sweep(&response);
     } else {
         super::sweep_inset(&response, f32::from(radius), inset);
@@ -1003,13 +1005,17 @@ pub(crate) fn chrome(
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect.shrink(inset), radius, fill);
+        if kind == Chrome::Glow {
+            super::surface::paint_glow(ui, &response, f32::from(radius));
+        } else {
+            ui.painter().rect_filled(rect.shrink(inset), radius, fill);
+        }
         // The foreground may paint its own background, so the outline goes over it afterwards.
         let hovered = response.hovered() || response.is_pointer_button_down_on();
         let outlined = match kind {
             Chrome::Icon => active || hovered,
             Chrome::Filled => true,
-            Chrome::Row | Chrome::Text => false,
+            Chrome::Row | Chrome::Text | Chrome::Glow => false,
         };
         paint(
             &response,

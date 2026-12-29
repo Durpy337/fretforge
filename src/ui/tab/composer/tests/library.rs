@@ -1,7 +1,10 @@
 //! The panel with chords and scales.
-use fretforge::music::{Chord, ChordKind, ScaleKind};
+use fretforge::music::{Chord, ChordKind, Fingering, ScaleKind};
 
-use super::{super::library::Tab, *};
+use super::{
+    super::library::{Tab, Way},
+    *,
+};
 
 impl Page {
     fn library() -> Self {
@@ -25,6 +28,12 @@ impl Page {
     fn insert(&mut self) {
         let (ctx, view) = (self.ctx.clone(), self.app.view().unwrap());
         self.app.insert_chord(&ctx, view);
+        self.frame(vec![]);
+    }
+
+    fn insert_scale(&mut self) {
+        let (ctx, view) = (self.ctx.clone(), self.app.view().unwrap());
+        self.app.insert_scale(&ctx, view);
         self.frame(vec![]);
     }
 
@@ -76,7 +85,8 @@ fn searching_opens_the_right_page_and_scales_mark_the_fretboard() {
     page.app.preferences.composer_fretboard = true;
     let library = |page: &Page| {
         let library = &page.app.composer.library;
-        (library.tab, library.root, library.on_neck())
+        let marked = library.open && library.tab == Tab::Scales;
+        (library.tab, library.root, marked.then(|| library.scale()))
     };
     assert!(page.search("F#m7b5"));
     assert_eq!(library(&page), (Tab::Chords, 6, None));
@@ -130,4 +140,91 @@ fn letters_typed_into_the_search_do_not_edit_the_song() {
     assert_eq!(library.search, "G7");
     assert_eq!((library.root, library.chord), (7, ChordKind::Seventh));
     assert_eq!(page.app.session.document.as_ref().unwrap().project, before);
+}
+
+/// The frets of a scale position from the lowest string up, and the notes the song has now.
+fn chosen(page: &mut Page) -> Vec<Fingering> {
+    let view = page.app.view().unwrap();
+    let project = &page.app.session.document.as_ref().unwrap().project;
+    let tuning = view.tuning(project).unwrap();
+    page.app.composer.library.run(tuning).unwrap()
+}
+
+fn played(page: &Page) -> Vec<Fingering> {
+    let view = page.app.view().unwrap();
+    let project = &page.app.session.document.as_ref().unwrap().project;
+    let blocks = fretforge::edit::blocks(project, view);
+    blocks.iter().filter_map(|block| block.position).collect()
+}
+
+#[test]
+fn a_scale_position_is_written_in_the_chosen_direction() {
+    let mut page = Page::library();
+    page.app.session.composer.length.value = 3;
+    assert!(page.search("A minor pentatonic"));
+    // The pattern that starts on the root comes first.
+    let up = chosen(&mut page);
+    assert_eq!((up[0].fret, up[1].fret), (5, 8));
+    let mut back = up.clone();
+    back.reverse();
+    let both: Vec<_> = up.iter().chain(&back[1..]).copied().collect();
+    for (way, expected) in [(Way::Up, &up), (Way::Down, &back), (Way::Both, &both)] {
+        page.app.composer.library.way = way;
+        page.insert_scale();
+        assert_eq!(&played(&page), expected, "{way:?}");
+        let ticks = expected.len() as u32 * 240;
+        let after = Place::new(ticks / 1920, ticks % 1920);
+        assert_eq!(page.app.session.composer.place, after);
+        page.press(Key::Z, Modifiers::CTRL);
+        assert_eq!(played(&page), []);
+        page.app.move_cursor(Place::new(0, 0), false);
+    }
+}
+
+#[test]
+fn the_piano_roll_gets_the_same_position_and_selects_it() {
+    let mut page = Page::library();
+    page.app.toggle_roll();
+    page.frame(vec![]);
+    page.app.session.composer.length.value = 4;
+    assert!(page.search("C major"));
+    page.app.composer.library.tab = Tab::Scales;
+    page.app.composer.library.scale = Some(ScaleKind::Major);
+    page.frame(vec![]);
+    let run = chosen(&mut page);
+    page.insert_scale();
+    assert_eq!(played(&page), run);
+    assert_eq!(page.app.session.composer.roll.picked.len(), run.len());
+}
+
+#[test]
+fn the_fretboard_marks_one_position_or_the_whole_neck() {
+    let mut page = Page::library();
+    page.app.preferences.composer_fretboard = true;
+    assert!(page.search("A minor pentatonic"));
+    let marked = |page: &mut Page| {
+        let view = page.app.view().unwrap();
+        let project = &page.app.session.document.as_ref().unwrap().project;
+        let tuning = view.tuning(project).unwrap();
+        page.app.composer.library.on_neck(tuning).unwrap().only
+    };
+    let first = marked(&mut page).unwrap();
+    page.app.composer.library.position = Some(3);
+    page.frame(vec![]);
+    let second = marked(&mut page).unwrap();
+    assert_eq!(second[0].fret, 8);
+    assert_ne!(first, second);
+    // A position far up the neck is brought into view.
+    page.app.composer.library.position = Some(99);
+    page.frame(vec![]);
+    let last = marked(&mut page).unwrap();
+    assert!(last.iter().all(|at| at.fret <= 24));
+    // Another scale starts on its own root again.
+    assert!(page.search("G minor pentatonic"));
+    assert_eq!(marked(&mut page).unwrap()[0].fret, 3);
+    page.app.composer.library.whole = true;
+    page.frame(vec![]);
+    assert_eq!(marked(&mut page), None);
+    page.insert_scale();
+    assert_eq!(played(&page), []);
 }

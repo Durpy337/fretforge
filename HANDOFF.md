@@ -5,7 +5,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 ## Current state
 
 - Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one. Commit history up to `c227ed1` is described in the archive.
-- `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
+- `README.md` is the GitHub page. Its screenshots are in `docs/images` and show only the demo song and original studies. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
@@ -26,6 +26,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 **010-E is complete and pushed (2026-12-29):** chord and scale panel, scale positions, chords in the key and names, drag and drop. Practice's fretboard is docked like Composer's (`src/ui/tab/neck.rs`), and `Preferences::neck` has Left-handed and Flip strings. Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
+
+**0.1.0 release notes** are drafted in `target/release-0.1.0/notes.md` and wait for the user's approval.
 
 **Release setup (approved 2026-12-29):** steps 1 and 2 are built: branches, the .exe icon and version details (`build.rs`, `assets/icon`), and nightly builds ([nightly.yml](.github/workflows/nightly.yml)). The build puts one zip on the `nightly` release and moves the `nightly` tag. A nightly build shows its date and commit in About. **Next:** step 3, release 0.1.0 on `main`, needs the user's go-ahead. The plan is in [ROADMAP.md](ROADMAP.md).
 

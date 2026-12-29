@@ -2,6 +2,8 @@
 
 FretForge is a desktop app for reading, playing and practicing guitar and bass tablature. It is written in Rust and works offline, with no account, subscription or telemetry.
 
+![Practice page with standard notation, tablature and a fretboard showing the current chord](docs/images/practice.png)
+
 **Status:** version 0.1.0, in development. There is no public release yet. FretForge is developed and tested on Windows 10. Windows 11 is a target but has not been verified.
 
 - [Features](#features)
@@ -26,6 +28,8 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 
 ### Composer
 
+![Composer with the Chords and scales panel open beside the tablature](docs/images/chords.png)
+
 - Write and edit tablature with the keyboard or mouse, with undo and redo.
 - Note lengths from whole to 32nd, dotted notes, triplets, rests and ties. Measures always stay full.
 - Cut, copy and paste, and add or delete measures.
@@ -37,7 +41,13 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
 - **Chords and scales:** look up a chord or scale by name, see playable chord shapes for your tuning, hear them and insert them. The panel lists the chords of your key, and names the chord or interval of the notes you select. Drag a chord or scale position onto the score or piano roll to write it there. Scales are marked on the fretboard, one position at a time or on the whole neck, and a position can be inserted as notes.
 
+![Piano roll showing chords, with fret numbers on the notes](docs/images/piano-roll.png)
+
+![A minor pentatonic marked on the fretboard below the score](docs/images/scales.png)
+
 ### Practice
+
+![One measure set to repeat, with the loop and training menu open](docs/images/loop.png)
 
 - Playback speed from 25% to 200%.
 - A–B loops with draggable ends, a count-in before each repeat and an optional rest.
@@ -88,6 +98,8 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 
 ### Projects
 
+![Home page with the last song, ways to start a song, and recent songs](docs/images/home.png)
+
 - Several songs open at once in tabs. Each keeps its own position, track, tuning, mixer and unsaved changes, and only one plays at a time.
 - New Song setup with instrument, tuning, tempo and time signature.
 - A tempo editor.
@@ -96,6 +108,8 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 - A demo song, *Copper Switchyard*, with the open C, A, G, E and D chords and the A minor pentatonic scale.
 
 ### Appearance and accessibility
+
+![The Practice page in the Ocean, Emerald, Sunset and Rose themes, dark and light](docs/images/themes.png)
 
 - Dark and light modes, five color themes, a custom main color and adjustable gradients.
 - Keyboard access to the main controls with a visible focus outline, and names for screen readers. Screen readers have not been tested yet.

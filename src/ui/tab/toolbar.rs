@@ -100,8 +100,12 @@ impl FretForge {
                     let width =
                         self.window.width() + HIT + GAP + if following { HIT + GAP } else { 0.0 };
                     ui.add_space((ui.available_width() - width).max(0.0));
-                    let drag =
-                        Rect::from_min_max(start, pos2(ui.cursor().left(), start.y + height));
+                    // The page has a margin, but the window buttons belong in the corner.
+                    let window = ui.ctx().content_rect();
+                    let drag = Rect::from_min_max(
+                        pos2(start.x, window.top()),
+                        pos2(ui.cursor().left(), start.y + height),
+                    );
                     if following
                         && icon_control(ui, "Resume Following", Icon::Restore, Some(true)).clicked()
                     {
@@ -109,8 +113,20 @@ impl FretForge {
                     }
                     self.practice_focus(ui);
                     let available = self.project_commands_available();
+                    let size = vec2(self.window.width(), if compact { 43.0 } else { 50.0 });
+                    let corner =
+                        Rect::from_min_size(pos2(window.right() - size.x, window.top()), size);
+                    let place = egui::UiBuilder::new()
+                        .max_rect(corner)
+                        .layout(Layout::left_to_right(Align::Center));
                     let close = ui
-                        .add_enabled_ui(available, |ui| self.window.show(ui, drag, available))
+                        .scope_builder(place, |ui| {
+                            ui.set_clip_rect(window);
+                            ui.add_enabled_ui(available, |ui| {
+                                self.window.show(ui, size.y, drag, available)
+                            })
+                            .inner
+                        })
                         .inner;
                     if close {
                         self.request_transition(Transition::CloseWindow, ui.ctx());

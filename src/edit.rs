@@ -11,6 +11,7 @@ mod notes;
 mod reshape;
 mod rhythm;
 mod roll;
+mod staff;
 mod technique;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub use notes::{Choice, choices, free_choices, suggest};
 pub use reshape::{chord_shape, chord_strings, row};
 pub use rhythm::{Length, in_tuplet, next_place, previous_place};
 pub use roll::{Block, NoteClip, blocks, grown, place_at, snap};
+pub use staff::{moved_position, staff_pitch, staff_position};
 pub use technique::{Bend, BendShape, Pick, Technique, bend, has};
 
 use std::fmt;

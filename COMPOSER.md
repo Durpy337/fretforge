@@ -8,7 +8,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-B:** techniques, tempo and time signature editing in the same undo history.
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
-- **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff.
+- **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff (built).
 - **010-E:** chord and scale libraries, and theory tools.
 
 Each stage needs its own approval.
@@ -98,7 +98,9 @@ Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals
 - **Single notes:** `J` switches between sharp and flat (`Note::spelling`). Tied notes switch together. Moving a note to another pitch lets the key decide again. Notes such as D have one name, and a message says so.
 - **Voices:** with two voices the first has its stems up and the others down.
 - **Lengths:** recorded MIDI is shown in rounded lengths (`src/engraving/rounded.rs`), in one voice. Playback and the saved song keep the exact one.
-- **Editing:** clicking a note on the staff selects it, and frets can be typed as usual. In notation only, an empty spot selects a beat but no string. Writing by clicking on the staff is step 3.
+- **Editing:** clicking a note on the staff selects it, and frets can be typed as usual. In notation only, an empty spot selects a beat but no string.
+- **Writing on the staff:** pointing at a line or space shows the note, its string and its fret. A click writes it with the current length and selects it. It joins a chord that starts there. A new note follows the key, or an accidental before it in the measure.
+- **Changing the pitch:** drag a note head up or down, or press `Ctrl+Up/Down` for a semitone and `Ctrl+Shift+Up/Down` for an octave. Dragging sideways still selects. A pitch without a free string is refused with a message, and so are recorded parts. Code: `src/edit/staff.rs`, `src/ui/tab/composer/staff.rs`.
 - **Horizontal layout:** the clef is at the start of the song and scrolls away with it.
 - **Left out:** printing, MusicXML, piano and drum staffs, lyrics.
 

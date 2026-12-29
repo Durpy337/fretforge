@@ -956,7 +956,7 @@ mod tests {
 
     fn repeat_audition() -> Audition {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../assets/copper-switchyard.ffsong"
+            "../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         Audition {

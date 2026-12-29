@@ -29,7 +29,9 @@ fn named(title: &str, artist: &str) -> Project {
 fn songs_are_read_searched_sorted_and_read_again_after_a_change() -> TestResult {
     let folder = tempfile::tempdir()?;
     let file = |name: &str| folder.path().join(name);
-    let demo = Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))?;
+    let demo = Project::from_bytes(include_bytes!(
+        "../../../tests/fixtures/switchyard-study.ffsong"
+    ))?;
     demo.save(&file("a.ffsong"))?;
     named("Lantern Circuit", "Zed").save(&file("b.ffsong"))?;
     named("Amber", "Cedar").save(&file("c.ffsong"))?;

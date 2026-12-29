@@ -42,7 +42,7 @@ Both playback modes follow the tempo map and expanded repeat order, preserving t
 
 The format uses 480 ticks per quarter note. Importers accumulate exact rational written rhythms per voice and bar, then round cumulative boundaries to the playback grid. Explicit tuplet groups store their ratio, voice, written values and event references. Practice draws brackets and rhythmic symbols from those fields. Unsupported grouping retains timing and appears in import diagnostics. Full standard notation remains future work.
 
-The original CC0 demo Copper Switchyard is packaged as a format 2 project and opens from Home through the normal unsaved-project guard.
+The original CC0 demo Copper Switchyard (the open CAGED chords and an A minor pentatonic scale) is packaged as a format 2 project and opens from Home through the normal unsaved-project guard.
 
 The audio engine uses separate melodic MIDI channels to keep simultaneous bends independent. It sequences supported techniques and approximates others with gate, velocity, and control changes. SoundFonts vary by bank and the bundled bank lacks technique-specific recordings. Plan articulation-aware samples, richer effects, and plugins. [Audio engine architecture and limits](AUDIO_ENGINE.md)
 
@@ -117,7 +117,7 @@ Import Song accepts local GP3, GP4, GP5, GP6 GPX, and supported GP7 and GP8 ZIP 
 
 ## Note-anchored engraving and horizontal following
 
-Tablature resolves linked note UUIDs to measured fret rectangles. Slides draw between fret edges, with a slur marking legato slides. Hammer-ons and pull-offs draw labeled arcs, and ties curve below the frets. Wrapped systems carry continuations on the corresponding strings. Bend arrows, vibrato, and slide-in and slide-out marks sit next to the fret. Bend labels express whole-tone amounts, and tooltips show cents. Unresolved fingerings can use an auxiliary lane.
+Tablature resolves linked note UUIDs to measured fret rectangles. Slides draw between fret edges, with a slur marking legato slides. Hammer-ons and pull-offs draw labeled arcs. Ties curve above the upper strings and below the lower ones. Wrapped systems carry continuations on the corresponding strings. Bend arrows rise from the fret to above the strings, and slide-in and slide-out marks sit next to it. Marks that last, such as vibrato, whammy bar and palm mute, are drawn once above the music. Bend labels express whole-tone amounts, and tooltips show cents. Unresolved fingerings can use an auxiliary lane.
 
 Horizontal following projects the current fractional playback tick through cached notation geometry. The default anchor is 25% of the score viewport after fixed string labels. Scrolling clamps at the score edges and jumps to the destination after seeks, repeat jumps, and loop boundaries. Default horizontal following adds no time easing or new clock. Continuous following and its anchor are local display preferences. Manual browsing suspends following, and Resume Following and Practice reentry during playback restore it when enabled. Wrapped following keeps its existing behavior.
 

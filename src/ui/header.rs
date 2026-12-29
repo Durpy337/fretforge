@@ -111,7 +111,11 @@ impl FretForge {
             .frame(
                 Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: if self.window.active() { 0 } else { 8 },
+                        ..egui::Margin::ZERO
+                    }),
             )
             .show(ctx, |ui| {
                 design::paint_header(ui, ui.clip_rect());
@@ -226,8 +230,8 @@ impl FretForge {
                     });
                     let close = ui
                         .add_enabled_ui(available, |ui| {
-                            self.window
-                                .show(ui, drag_space, available && !self.header.owns_keys())
+                            let enabled = available && !self.header.owns_keys();
+                            self.window.show(ui, height, drag_space, enabled)
                         })
                         .inner;
                     if close {

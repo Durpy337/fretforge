@@ -503,7 +503,7 @@ fn upstream_clean_soundfont_import() -> TestResult {
 #[test]
 #[ignore = "run optimized to compare library setup and callback processing"]
 fn compare_bank_cost() -> TestResult {
-    let project = Project::from_bytes(include_bytes!("../assets/copper-switchyard.ffsong"))?;
+    let project = Project::from_bytes(include_bytes!("fixtures/switchyard-study.ffsong"))?;
     let seq = Arc::new(Sequence::new(&project.song)?);
     let mix = tracks(&project.song);
     for library in [Library::Compact, Library::Recorded] {

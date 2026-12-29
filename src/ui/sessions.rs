@@ -288,8 +288,10 @@ mod tests {
 
     #[test]
     fn measure_paused_session_activation_with_demo_rosters() {
-        let demo =
-            Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong")).unwrap();
+        let demo = Project::from_bytes(include_bytes!(
+            "../../tests/fixtures/switchyard-study.ffsong"
+        ))
+        .unwrap();
         for count in [1, 5, 10] {
             let mut app = FretForge::default();
             let ids = (0..count)

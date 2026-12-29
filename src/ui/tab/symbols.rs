@@ -1,7 +1,7 @@
 //! A shared symbol vocabulary for engraving, tooltips, and the offline guide.
 use std::borrow::Cow;
 
-use eframe::egui::{Align2, Color32, FontId, Painter, Rect, Shape, Stroke, pos2};
+use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use fretforge::music::{
     Articulation, BarKind, BendKind, Direction, HarmonicKind, PitchCurve, SpanTechnique,
     TransitionTechnique, VibratoWidth,
@@ -35,12 +35,12 @@ techniques! {
     Release => ("R", "Bend release", "Relax a bent string to lower its pitch."),
     Vibrato => ("~", "Narrow vibrato", "Use small, repeated pitch changes on a held note."),
     WideVibrato => ("~~", "Wide vibrato", "Use wider repeated pitch changes on a held note."),
-    TremoloPick => ("///", "Tremolo picking", "Pick the note repeatedly at the indicated tick subdivision."),
+    TremoloPick => ("///", "Tremolo picking", "Pick the note repeatedly. One stroke means eighth notes, two sixteenths and three thirty-seconds."),
     Whammy => ("Bar", "Whammy bar", "Move the bridge bar to change string pitch."),
     Dive => ("Dive", "Dive bomb", "Push the bridge bar to drop the pitch sharply."),
     Amplitude => ("Amp.", "Amplitude tremolo", "Vary loudness periodically while the note sounds."),
     PalmMute => ("P.M.", "Palm mute", "Rest the edge of your picking hand near the bridge to damp the string."),
-    Natural => ("N.H.", "Natural harmonic", "Lightly touch an open string at a harmonic node."),
+    Natural => ("Harm.", "Natural harmonic", "Lightly touch an open string at a harmonic node."),
     Artificial => ("A.H.", "Artificial harmonic", "Fret a note and touch a node farther up the string."),
     Pinch => ("P.H.", "Pinch harmonic", "Brush the string with the thumb immediately after picking."),
     Tapped => ("T.H.", "Tapped harmonic", "Tap a harmonic node above a fretted note."),
@@ -56,9 +56,9 @@ techniques! {
     Downstroke => ("Π", "Downstroke", "Pick toward the higher-pitched strings."),
     SweepUp => ("SW↑", "Sweep up", "Use one continuous upstroke across successive strings."),
     SweepDown => ("SW↓", "Sweep down", "Use one continuous downstroke across successive strings."),
-    ScrapeUp => ("PS↑", "Pick scrape up", "Scrape the pick along a wound string toward the bridge for a rising effect."),
-    ScrapeDown => ("PS↓", "Pick scrape down", "Scrape the pick along a wound string for a falling effect."),
-    Rasgueado => ("rasg.", "Rasgueado", "Fan the fingers outward in a flamenco-style strum."),
+    ScrapeUp => ("P.S.", "Pick scrape up", "Scrape the pick along a wound string toward the bridge for a rising effect."),
+    ScrapeDown => ("P.S.", "Pick scrape down", "Scrape the pick along a wound string for a falling effect."),
+    Rasgueado => ("Rasg.", "Rasgueado", "Fan the fingers outward in a flamenco-style strum."),
     Slap => ("S", "Bass slap", "Strike the bass string with the thumb."),
     Pop => ("P", "Bass pop", "Pull and release the bass string so it snaps back."),
     Imported => ("FX", "Unmapped source effect", "The source effect is preserved for inspection."),
@@ -70,6 +70,7 @@ impl Symbol {
         matches!(self, Self::Bend | Self::PreBend | Self::Release)
     }
 
+    /// Marks beside the fret number. A trill has its second fret there.
     pub fn anchored(self) -> bool {
         self.is_bend()
             || matches!(
@@ -78,10 +79,38 @@ impl Symbol {
                     | Self::SlideInDown
                     | Self::SlideOutUp
                     | Self::SlideOutDown
-                    | Self::Vibrato
-                    | Self::WideVibrato
+                    | Self::Trill
             )
     }
+
+    pub fn is_scrape(self) -> bool {
+        matches!(self, Self::ScrapeUp | Self::ScrapeDown)
+    }
+
+    /// How a mark that lasts is drawn above the music, once for all notes that share it.
+    pub fn line(self) -> Option<Line> {
+        Some(match self {
+            Self::Vibrato | Self::WideVibrato | Self::Trill => Line::Wave,
+            Self::Whammy | Self::Dive => Line::Curve,
+            Self::PalmMute
+            | Self::LetRing
+            | Self::Natural
+            | Self::Artificial
+            | Self::Pinch
+            | Self::Tapped
+            | Self::Rasgueado => Line::Dashes,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Line {
+    /// A label with dashes up to a closing bar.
+    Dashes,
+    Wave,
+    /// The movement of the whammy bar.
+    Curve,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +118,10 @@ pub(super) struct Mark {
     pub symbol: Symbol,
     pub suffix: String,
     pub detail: String,
+    /// The pitch of a bend or of the whammy bar, in ticks from its start and cents.
+    pub curve: Vec<(u64, i16)>,
+    /// Strokes through the stem for tremolo picking.
+    pub strokes: u8,
 }
 
 impl Mark {
@@ -97,8 +130,21 @@ impl Mark {
             symbol,
             suffix: String::new(),
             detail: String::new(),
+            curve: Vec::new(),
+            strokes: 0,
         }
     }
+
+    /// The change of pitch that is farthest from the fretted note, and the last one.
+    pub fn peak_and_end(&self) -> (i16, i16) {
+        let mut cents = self.curve.iter().map(|&(_, cents)| cents);
+        let peak = cents.clone().max_by_key(|cents| cents.unsigned_abs());
+        (
+            peak.unwrap_or_default(),
+            cents.next_back().unwrap_or_default(),
+        )
+    }
+
     pub fn text(&self) -> Cow<'_, str> {
         let glyph = self.symbol.info().0;
         if self.suffix.is_empty() {
@@ -160,6 +206,12 @@ fn curve_mark(symbol: Symbol, curve: &PitchCurve) -> Mark {
             "\n{} pitch control points · start {first:+}, end {last:+}, peak {cents:+} cents",
             curve.0.len()
         ),
+        curve: curve
+            .0
+            .iter()
+            .map(|point| (point.offset_ticks, point.cents))
+            .collect(),
+        strokes: 0,
     }
 }
 
@@ -184,6 +236,8 @@ pub(super) fn note_mark(technique: &Articulation) -> Mark {
                 symbol: S::Bend,
                 suffix: amount(*cents),
                 detail: format!("\n{cents:+} cents"),
+                curve: vec![(0, 0), (1, *cents)],
+                strokes: 0,
             };
         }
         A::StringBend { kind, curve } => {
@@ -209,13 +263,19 @@ pub(super) fn note_mark(technique: &Articulation) -> Mark {
                     "\n{} cents, period {} ticks",
                     spec.depth_cents, spec.period_ticks
                 ),
+                ..Mark::new(S::Vibrato)
             };
         }
         A::TremoloPicking { subdivision_ticks } => {
             return Mark {
                 symbol: S::TremoloPick,
-                suffix: subdivision_ticks.to_string(),
                 detail: format!("\nAttack every {subdivision_ticks} ticks"),
+                strokes: match subdivision_ticks {
+                    160.. => 1,
+                    80.. => 2,
+                    _ => 3,
+                },
+                ..Mark::new(S::TremoloPick)
             };
         }
         A::TremoloBar { kind, curve } => {
@@ -236,6 +296,7 @@ pub(super) fn note_mark(technique: &Articulation) -> Mark {
                 symbol: S::Amplitude,
                 suffix: String::new(),
                 detail: format!("\n{depth_percent}% depth, period {period_ticks} ticks"),
+                ..Mark::new(S::Amplitude)
             };
         }
         A::PalmMute => S::PalmMute,
@@ -254,8 +315,10 @@ pub(super) fn note_mark(technique: &Articulation) -> Mark {
                     HarmonicKind::Pinch => S::Pinch,
                     HarmonicKind::Tapped => S::Tapped,
                 },
-                suffix: touch_fret.map_or_else(String::new, |fret| fret.to_string()),
-                detail: String::new(),
+                detail: touch_fret.map_or_else(String::new, |fret| {
+                    format!("\nTouch the string at fret {fret}")
+                }),
+                ..Mark::new(S::Natural)
             };
         }
         A::Tapping => S::Tap,
@@ -269,6 +332,7 @@ pub(super) fn note_mark(technique: &Articulation) -> Mark {
                 detail: format!(
                     "\n{interval_semitones:+} semitones, every {subdivision_ticks} ticks"
                 ),
+                ..Mark::new(S::Trill)
             };
         }
         A::DeadNote => S::Dead,
@@ -340,6 +404,7 @@ fn imported_mark(data: &fretforge::music::ImportedArticulation) -> Mark {
             reason,
             source.chars().take(420).collect::<String>()
         ),
+        ..Mark::new(S::Imported)
     }
 }
 
@@ -410,6 +475,15 @@ pub(super) fn paint_mark(
                 .collect();
             painter.add(Shape::line(points, stroke));
         }
+        S::TremoloPick => paint_strokes(painter, center, mark.strokes, unit, color),
+        S::Whammy | S::Dive => {
+            let dip = if mark.symbol == S::Dive { 14.0 } else { 0.0 };
+            let points = [(-14.0, -4.0), (dip, 5.0), (14.0, -4.0)];
+            let shown = if mark.symbol == S::Dive { 2 } else { 3 };
+            let points = points.into_iter().take(shown);
+            let points = points.map(|(x, y)| pos2(center.x + x * unit, center.y + y * unit));
+            painter.add(Shape::line(points.collect(), stroke));
+        }
         S::Downstroke => {
             let points = [(-4.0, 4.0), (-4.0, -4.0), (4.0, -4.0), (4.0, 4.0)]
                 .into_iter()
@@ -426,5 +500,16 @@ pub(super) fn paint_mark(
                 color,
             );
         }
+    }
+}
+
+/// The strokes of tremolo picking. Without a number of its own the mark shows three.
+fn paint_strokes(painter: &Painter, center: Pos2, strokes: u8, unit: f32, color: Color32) {
+    let strokes = if strokes == 0 { 3 } else { strokes };
+    let line = Stroke::new(1.5 * unit, color);
+    for stroke in 0..strokes {
+        let y = (f32::from(stroke) - f32::from(strokes - 1) / 2.0) * 3.2;
+        let point = |x: f32, y: f32| center + vec2(x, y) * unit;
+        painter.line_segment([point(-4.0, y + 1.5), point(4.0, y - 1.5)], line);
     }
 }

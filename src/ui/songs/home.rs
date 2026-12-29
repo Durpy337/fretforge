@@ -111,7 +111,7 @@ impl FretForge {
 
         ui.add_space(spacing::LARGE);
         ui.label(Type::Section.text("Practice piece"));
-        let detail = "Original demo for seven-string guitar, six-string rhythm guitar and bass";
+        let detail = "The C, A, G, E and D chords, then the A minor pentatonic scale";
         let name = "Open Original Demo, Copper Switchyard";
         let demo = design::rich_row(ui, false, name, |ui, rect| {
             let mut text = rect.shrink2(vec2(spacing::MEDIUM, 0.0));

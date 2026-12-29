@@ -742,3 +742,9 @@ All checks passed (476 and 462 tests). Tried live: the key box, clicking the key
 **MIDI import with frets** and **rounded rhythm** are pushed (`0a5fd03`). Details: archive.
 
 **010-C2** is finished and pushed (`d970f0a`). Its notes are in the archive.
+
+Moved from the handoff on 2026-12-29 (010-D step 3 and tablature marks):
+
+**010-D (standard notation):** layout A, approved 2026-12-28 in three steps with a test app after each. Step 1 (reading) is pushed. Step 2 (key signatures) is pushed. Code: `src/music/key.rs`, `src/edit/keys.rs`, `src/notation.rs`, `src/ui/tab/composer/marks.rs`. A key is stored on every measure (`Measure::key`), and a chosen spelling on the note (`Note::spelling`). Guitar Pro and MIDI import read keys, and MIDI export writes them. Step 3 (writing on the staff) waits for the user's go-ahead.
+
+**Find Songs and Import Song redesign** (layout A, approved 2026-12-29) is pushed. Code: `src/ui/search`, `src/ui/import_dialog.rs`. All checks passed (457 and 443 tests). Tried live in a small light window and a large dark one, with a real search and a local file. No online download was tried. **Tablature marks** (requested 2026-12-29) are pushed too: ties without repeated numbers (`NoteData::continued`), wide hammer-on and pull-off arcs (`LinkGeometry::clear`), and the time signature on the strings (`Measure::tab_meter`). **Home and Library** (layout A, approved 2026-12-29) are pushed. Code: `src/ui/songs` (`Songs` reads files on a thread, `Facts` is what the pages show), `src/ui/design/rows.rs`. Library search typing, double click and Show in folder were not tried live. **Mutopia Project** as a second website is a separate step that needs a go-ahead ([findings](ONLINE_IMPORT.md#other-websites-checked)). RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.

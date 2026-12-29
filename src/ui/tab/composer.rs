@@ -5,6 +5,7 @@ mod marks;
 mod neck;
 mod roll;
 mod sound;
+mod staff;
 mod techniques;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,7 @@ pub(in crate::ui) struct Composer {
     size: egui::Vec2,
     /// The edited view of the track, with rests drawn in empty measures.
     shown: Option<(u64, View, Track)>,
+    staff: staff::StaffNote,
     roll: roll::Roll,
 }
 
@@ -196,6 +198,15 @@ impl Composer {
             })
             .unwrap_or(self.length)
     }
+}
+
+/// Typing continues on the score after a click.
+fn drop_focus(ctx: &egui::Context) {
+    ctx.memory_mut(|memory| {
+        if let Some(id) = memory.focused() {
+            memory.surrender_focus(id);
+        }
+    });
 }
 
 fn notes(event: &ScoreEvent) -> &[Note] {
@@ -459,6 +470,11 @@ impl FretForge {
         if playing {
             ui.ctx().request_repaint();
         }
+        if let Some(point) = self.session.composer.viewport.staff {
+            self.staff_point(ui, view, strings, point);
+        } else {
+            self.session.composer.staff.clear();
+        }
         match action {
             Some(viewport::Interaction::Edit(point)) => {
                 self.composer_click(ui.ctx(), view, strings, point);
@@ -481,12 +497,7 @@ impl FretForge {
         strings: &[usize],
         point: viewport::EditPoint,
     ) {
-        // Typing continues on the score after a click.
-        ctx.memory_mut(|memory| {
-            if let Some(id) = memory.focused() {
-                memory.surrender_focus(id);
-            }
-        });
+        drop_focus(ctx);
         let Some(document) = &self.session.document else {
             return;
         };
@@ -1239,7 +1250,8 @@ impl FretForge {
                 };
                 self.composer_command(ctx, Command::Length(length));
             }
-            Input::Held | Input::Pitch(_) | Input::Step { .. } | Input::Write | Input::Tidy => {}
+            Input::Pitch(semitones) => self.shift_pitch(ctx, view, semitones),
+            Input::Held | Input::Step { .. } | Input::Write | Input::Tidy => {}
             Input::Play => {
                 let now = Instant::now();
                 if self.session.source == PlaybackSource::YouTube {
@@ -1323,7 +1335,7 @@ enum Input {
     Escape,
     /// A held key that acts only once.
     Held,
-    /// Moves notes on the piano roll by semitones.
+    /// Moves notes by semitones.
     Pitch(i16),
     /// Moves notes on the piano roll by one grid step.
     Step {
@@ -1344,10 +1356,6 @@ fn roll_input_for(key: Key, modifiers: Modifiers, on_button: bool) -> Option<Inp
         Key::Q if plain => Input::Tidy,
         Key::B if ctrl && !modifiers.shift => Input::Do(Command::Duplicate),
         Key::Enter if plain && !on_button => Input::Write,
-        Key::ArrowUp | Key::ArrowDown if ctrl && !on_button => {
-            let step = if modifiers.shift { 12 } else { 1 };
-            Input::Pitch(if key == Key::ArrowUp { step } else { -step })
-        }
         Key::ArrowLeft | Key::ArrowRight if alt && !on_button => Input::Step {
             forward: key == Key::ArrowRight,
         },
@@ -1403,6 +1411,10 @@ fn input_for(key: Key, modifiers: Modifiers, repeat: bool, on_button: bool) -> O
         },
         Key::ArrowLeft | Key::ArrowRight if ctrl => Input::Measure { forward },
         Key::ArrowUp | Key::ArrowDown if modifiers.alt && !modifiers.ctrl => Input::Shift { up },
+        Key::ArrowUp | Key::ArrowDown if ctrl => {
+            let step = if modifiers.shift { 12 } else { 1 };
+            Input::Pitch(if up { step } else { -step })
+        }
         Key::ArrowUp | Key::ArrowDown if plain => Input::Row(if up { -1 } else { 1 }),
         Key::Z if ctrl && modifiers.shift => Input::Do(Command::Redo),
         Key::Z if ctrl => Input::Do(Command::Undo),

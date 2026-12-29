@@ -364,7 +364,7 @@ fn a_pending_catalog_request_preserves_project_and_sample_clock()
         project::Project,
     };
 
-    let project = Project::from_bytes(include_bytes!("../assets/copper-switchyard.ffsong"))?;
+    let project = Project::from_bytes(include_bytes!("fixtures/switchyard-study.ffsong"))?;
     let original = serde_json::to_value(&project.song)?;
     let mix: Vec<_> = project
         .song

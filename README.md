@@ -33,6 +33,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - A fretboard you can show or hide, for writing and moving notes.
 - Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
 - Click a tempo, time signature or key signature on the score to change it. `J` switches a note between its sharp and flat name.
+- **Write on the staff:** click a line or space to add a note, and drag it up or down to change its pitch. The app picks the string and fret.
 - **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
 
 ### Practice
@@ -91,7 +92,7 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 - A tempo editor.
 - A Library of your songs with search, sorting and details, and a Home page to continue where you left off.
 - A warning before unsaved work is closed.
-- An original demo song, *Copper Switchyard*.
+- A demo song, *Copper Switchyard*, with the open C, A, G, E and D chords and the A minor pentatonic scale.
 
 ### Appearance and accessibility
 
@@ -121,7 +122,6 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Before the first public release**
 
-- **More in Composer:** writing notes on the staff.
 - Testing on Windows 11, choosing an open-source license, and preparing a release to download.
 
 **Composer tools**
@@ -132,6 +132,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Later ideas**
 
+- Matching a tab to a recording automatically.
 - MusicXML support.
 - Community song collections and more song sources.
 - Playback of local audio recordings, and automatic alignment with a score.

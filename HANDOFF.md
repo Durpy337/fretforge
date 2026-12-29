@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit redesigns Find Songs, Import Song, Home and Library and the tablature marks. `701c308` before it removes Songsterr. `7eb9caa` before it adds key signatures. `0a5fd03` before it adds rounded rhythm. `d970f0a` completes 010-C2, `c9f034f` 010-C (piano roll), `133ae58` 010-A and 010-B (Composer), `a46f7b2` 009, `f04c282` 008-D.4 and `6d59a1e` 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit adds staff writing, Songsterr-style tablature marks, the new demo song and the corner window buttons. `5c8272c` before it redesigns Find Songs, Import Song, Home and Library and the tablature marks. `701c308` before it removes Songsterr. `7eb9caa` before it adds key signatures. `0a5fd03` before it adds rounded rhythm. `d970f0a` completes 010-C2, `c9f034f` 010-C (piano roll), `133ae58` 010-A and 010-B (Composer), `a46f7b2` 009, `f04c282` 008-D.4 and `6d59a1e` 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D11.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D11-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D13.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D13-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -23,9 +23,17 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - Live checks and speed figures for 010-A to 010-C: archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**010-D (standard notation):** layout A, approved 2026-12-28 in three steps with a test app after each. Step 1 (reading) is pushed. Step 2 (key signatures) is pushed. Code: `src/music/key.rs`, `src/edit/keys.rs`, `src/notation.rs`, `src/ui/tab/composer/marks.rs`. A key is stored on every measure (`Measure::key`), and a chosen spelling on the note (`Note::spelling`). Guitar Pro and MIDI import read keys, and MIDI export writes them. Step 3 (writing on the staff) waits for the user's go-ahead.
+**Finished and pushed (2026-12-29):**
 
-**Find Songs and Import Song redesign** (layout A, approved 2026-12-29) is pushed. Code: `src/ui/search`, `src/ui/import_dialog.rs`. All checks passed (457 and 443 tests). Tried live in a small light window and a large dark one, with a real search and a local file. No online download was tried. **Tablature marks** (requested 2026-12-29) are pushed too: ties without repeated numbers (`NoteData::continued`), wide hammer-on and pull-off arcs (`LinkGeometry::clear`), and the time signature on the strings (`Measure::tab_meter`). **Home and Library** (layout A, approved 2026-12-29) are pushed. Code: `src/ui/songs` (`Songs` reads files on a thread, `Facts` is what the pages show), `src/ui/design/rows.rs`. Library search typing, double click and Show in folder were not tried live. **Mutopia Project** as a second website is a separate step that needs a go-ahead ([findings](ONLINE_IMPORT.md#other-websites-checked)). RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+- **010-D step 3, writing on the staff:** `src/edit/staff.rs`, `src/ui/tab/composer/staff.rs`. This completes 010-D (layout A). Keys and spelling: `src/music/key.rs`, `src/edit/keys.rs`.
+- **Demo song:** *Copper Switchyard* is now the open CAGED chords and the A minor pentatonic scale (`examples/build_demo.rs`). The old song lives on as a test fixture, `tests/fixtures/switchyard-study.ffsong`.
+- **Tablature marks like Songsterr:** rules in [UI_DESIGN.md](UI_DESIGN.md). Unlike Songsterr, hammer-on and pull-off arcs keep their H and P, because the user finds them useful.
+- **Window buttons** fill the window corner, also in Focus view.
+- All checks passed (464 and 450 tests). Tried live in both themes: staff writing, every mark in a generated study, the demo, Focus view, and a click in the corner of the maximized window. Not tried live: `Ctrl+Up/Down` on the score, and the marks on a real imported song.
+
+**Next, each with a go-ahead:** Mutopia Project as a second website ([findings](ONLINE_IMPORT.md#other-websites-checked)), then 010-E (chord and scale libraries, summary first). RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+
+**Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 
 **Release setup:** after 010, rename `ui-modernization` to `develop`, keep `main` for solid releases and add nightly builds. The plan is in [ROADMAP.md](ROADMAP.md). Present a summary first.
 

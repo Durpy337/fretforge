@@ -426,6 +426,7 @@ mod tests {
                                 ui,
                                 "Minimize window",
                                 crate::ui::design::Icon::WindowMinimize,
+                                32.0,
                                 false,
                                 crate::ui::design::Palette::of(ui),
                             ),

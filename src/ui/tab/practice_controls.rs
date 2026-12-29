@@ -1000,7 +1000,7 @@ mod tests {
     fn local_preferences_restore_position_layout_speed_and_loop_without_playing()
     -> Result<(), String> {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .map_err(|e| e.to_string())?;
         let mut app = FretForge::default();
@@ -1049,7 +1049,7 @@ mod tests {
     fn moved_note_bookmark_resolves_and_deleted_or_invalid_destinations_are_disabled()
     -> Result<(), String> {
         let mut project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .map_err(|e| e.to_string())?;
         let track = &mut project.song.tracks[0];

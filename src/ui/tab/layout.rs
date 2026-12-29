@@ -46,6 +46,8 @@ pub(super) struct Options {
     pub zoom: f32,
     pub mode: Mode,
     pub shows: Shows,
+    /// Keeps room above and below the staff for new notes.
+    pub writing: bool,
     pub techniques: Techniques,
     pub source_effects: bool,
     pub changes_only: bool,
@@ -100,6 +102,8 @@ pub(super) struct Glyph {
 }
 
 pub(super) const GRACE_SCALE: f32 = 0.65;
+/// Size of the amount of a bend next to other marks.
+pub(super) const AMOUNT_SCALE: f32 = 0.92;
 
 pub(super) struct MarkGeometry {
     pub rect: Rect,
@@ -107,6 +111,22 @@ pub(super) struct MarkGeometry {
     pub note: usize,
     pub mark: usize,
     pub anchored: bool,
+    /// The voice whose stem carries the mark. Its rectangle is then relative to that stem.
+    pub stem: Option<usize>,
+    /// How many notes of the chord share the mark.
+    pub notes: usize,
+    /// The arrow of a bend: how far it stands from the fret, and whether it names its amount.
+    pub arrow: Option<(f32, bool)>,
+}
+
+impl MarkGeometry {
+    /// A bend rises over other strings, so only its two ends are the mark.
+    fn contains(&self, p: Pos2, unit: f32) -> bool {
+        self.rect.contains(p)
+            && (self.arrow.is_none()
+                || p.y < self.rect.top() + 16.0 * unit
+                || p.y > self.rect.bottom() - 14.0 * unit)
+    }
 }
 
 pub(super) struct RhythmGeometry {
@@ -229,6 +249,8 @@ pub(super) struct System {
     pub staff: f32,
     /// Top line of the notation above the tablature. The same as `staff` without one.
     pub notes: f32,
+    /// Where notes can be written on the staff, from top to bottom.
+    pub reach: (f32, f32),
     pub rhythm: f32,
     pub link_y: f32,
     pub ending_space: f32,
@@ -337,6 +359,11 @@ impl Layout {
             let (start, end) = (range.start, range.end);
             let (mut marks, mut unresolved, mut voices) = (0, 0, 0);
             let (mut above, mut below) = (1.5 * metrics.staff_gap, 2.6 * metrics.staff_gap);
+            if options.writing {
+                let (low, high) = score.reach;
+                above = above.max(((high - 8) as f32 * 0.5 + 0.7) * metrics.staff_gap);
+                below = below.max((-low as f32 * 0.5 + 0.7) * metrics.staff_gap);
+            }
             for measure in &measures[range] {
                 marks = marks.max(measure.marks);
                 unresolved = unresolved.max(measure.unresolved);
@@ -367,22 +394,24 @@ impl Layout {
             } else {
                 0.0
             };
-            let link_y = 44.0 * metrics.unit + ending_space;
-            let lanes_end = link_y + lane_count as f32 * metrics.mark_step;
+            let heading_end = 44.0 * metrics.unit + ending_space;
+            let lanes = lane_count as f32 * metrics.mark_step;
             let marks = marks as f32 * metrics.mark_step;
-            let (notes, staff) = match options.shows {
+            let (notes, staff, link_y) = match options.shows {
                 Shows::Tablature => {
-                    let staff = lanes_end + marks + 10.0 * metrics.unit;
-                    (staff, staff)
+                    let staff = heading_end + lanes + marks + 10.0 * metrics.unit;
+                    (staff, staff, heading_end)
                 }
                 Shows::Both => {
-                    let notes = lanes_end + above + 2.0 * metrics.unit;
+                    // Marks for the hands stand with the tablature.
+                    let notes = heading_end + above + 2.0 * metrics.unit;
                     let bottom = notes + 4.0 * metrics.staff_gap + below;
-                    (notes, bottom + marks + 13.0 * metrics.unit)
+                    let staff = bottom + lanes + marks + 13.0 * metrics.unit;
+                    (notes, staff, bottom + 7.0 * metrics.unit)
                 }
                 Shows::Notation => {
-                    let staff = lanes_end + above + 2.0 * metrics.unit;
-                    (staff, staff)
+                    let staff = heading_end + lanes + above + 2.0 * metrics.unit;
+                    (staff, staff, heading_end)
                 }
             };
             let under = if only {
@@ -393,6 +422,8 @@ impl Layout {
             let rhythm = staff + staff_height + under + 18.0 * metrics.unit;
             let height = rhythm + voices as f32 * metrics.rhythm_step + 9.0 * metrics.unit;
             widest = widest.max(right);
+            // The first row is the one closest to the strings.
+            let link_y = link_y + lane_count.saturating_sub(1) as f32 * metrics.mark_step;
             systems.push(System {
                 range: start..end,
                 top,
@@ -400,6 +431,7 @@ impl Layout {
                 width: right,
                 staff,
                 notes,
+                reach: (notes - above, notes + 4.0 * metrics.staff_gap + below),
                 rhythm,
                 link_y,
                 ending_space,
@@ -581,7 +613,15 @@ fn engrave(
         let (mut glyphs, mut marks, mut rhythm) = (Vec::new(), Vec::new(), Vec::new());
         let mut glyph_marks = Vec::new();
         let mut half = 9.0 * m.unit;
-        let mut mark_row = 0;
+        // An arrow over the strings needs the first row for its amount.
+        let bends = options.techniques == Techniques::Full
+            && column
+                .events
+                .iter()
+                .flat_map(|event| &event.notes)
+                .any(|note| note.marks.iter().any(|mark| mark.symbol.is_bend()));
+        let mut mark_row = usize::from(bends);
+        let mut amounts: Vec<(String, f32)> = Vec::new();
         let mut unresolved = 0;
         let mut has_link = false;
         for (event_index, event) in column.events.iter().enumerate() {
@@ -690,14 +730,65 @@ fn engrave(
                         .chain(marks_in_order.filter(|(_, mark)| !mark.symbol.is_bend()))
                     {
                         if (!options.source_effects && mark.symbol == Symbol::Imported)
-                            || (stylized && note.row.is_some() && mark.symbol == Symbol::Ghost)
+                            || (stylized
+                                && note.row.is_some()
+                                && matches!(mark.symbol, Symbol::Ghost | Symbol::Dead))
+                            || (!stylized && mark.symbol == Symbol::Trill)
                         {
                             continue;
                         }
                         let anchored = stylized && mark.symbol.anchored();
+                        // A chord shows once what all its notes share.
+                        let shared = marks.iter_mut().find(|other: &&mut MarkGeometry| {
+                            let source = &column.events[other.event].notes[other.note];
+                            let first = &source.marks[other.mark];
+                            !anchored
+                                && !other.anchored
+                                && (!grace || other.event == event_index)
+                                && source.grace == grace
+                                && first.symbol == mark.symbol
+                                && first.suffix == mark.suffix
+                                && first.detail == mark.detail
+                        });
+                        if let Some(shared) = shared {
+                            shared.notes += 1;
+                            continue;
+                        }
+                        let on_stem = stylized
+                            && mark.symbol == Symbol::TremoloPick
+                            && options.rhythm
+                            && !written
+                            && !grace
+                            && rhythm.last().is_some_and(|r: &RhythmGeometry| {
+                                r.event == event_index && r.notation.stem
+                            });
+                        let mut arrow = None;
                         let mark_rect = if anchored {
+                            let text = width(&mark.suffix, m.text_font * AMOUNT_SCALE);
                             let w = if mark.symbol.is_bend() {
-                                width(&mark.suffix, m.text_font * 0.82) + 15.0 * m.unit
+                                let mut stand = match mark.symbol {
+                                    Symbol::PreBend => 4.0,
+                                    _ => 15.0,
+                                } * m.unit;
+                                let named = !amounts.iter().any(|(other, _)| *other == mark.suffix);
+                                if named {
+                                    // Different amounts stand beside each other.
+                                    for (_, end) in &amounts {
+                                        stand = stand.max(end - right + text * 0.5 + 2.0 * m.unit);
+                                    }
+                                    amounts.push((mark.suffix.clone(), right + stand + text * 0.5));
+                                }
+                                arrow = Some((stand, named));
+                                let (peak, end) = mark.peak_and_end();
+                                let back = match mark.symbol {
+                                    Symbol::Release => 0.0,
+                                    _ if end.unsigned_abs() >= peak.unsigned_abs() => 0.0,
+                                    _ if end == 0 => 16.0 * m.unit,
+                                    _ => 32.0 * m.unit,
+                                };
+                                stand + (text * 0.5).max(back) + 2.0 * m.unit
+                            } else if mark.symbol == Symbol::Trill {
+                                text + 3.0 * m.unit
                             } else {
                                 18.0 * m.unit
                             };
@@ -710,9 +801,19 @@ fn engrave(
                                     right += w;
                                     x
                                 };
-                            Rect::from_min_size(
-                                pos2(x, rect.center().y - 10.0 * m.unit),
-                                vec2(w, 18.0 * m.unit),
+                            let center = rect.center().y;
+                            let (top, bottom) = if arrow.is_none() {
+                                (center - 10.0 * m.unit, center + 8.0 * m.unit)
+                            } else if on_staff || note.row.is_none() {
+                                (center - 28.0 * m.unit, center + 4.0 * m.unit)
+                            } else {
+                                (-23.0 * m.unit, center + 4.0 * m.unit)
+                            };
+                            Rect::from_min_max(pos2(x, top), pos2(x + w, bottom))
+                        } else if on_stem {
+                            Rect::from_center_size(
+                                pos2(0.0, 5.0 * m.unit),
+                                vec2(14.0, 14.0) * m.unit,
                             )
                         } else {
                             let w = mark_width(mark, options, m, width);
@@ -731,7 +832,33 @@ fn engrave(
                             note: note_index,
                             mark: mark_index,
                             anchored,
+                            stem: on_stem
+                                .then(|| rhythm.last().map_or(0, |r: &RhythmGeometry| r.lane)),
+                            notes: 1,
+                            arrow,
                         });
+                        if stylized && mark.symbol.is_scrape() && !on_staff {
+                            // The path of the pick along the string.
+                            let w = 22.0 * m.unit;
+                            let path = Rect::from_min_size(
+                                pos2(right, rect.center().y - 10.0 * m.unit),
+                                vec2(w, 18.0 * m.unit),
+                            );
+                            right += w;
+                            if !grace {
+                                half = half.max(right);
+                            }
+                            marks.push(MarkGeometry {
+                                rect: path,
+                                event: event_index,
+                                note: note_index,
+                                mark: mark_index,
+                                anchored: true,
+                                stem: None,
+                                notes: 1,
+                                arrow: None,
+                            });
+                        }
                     }
                 }
                 glyph_marks.push(marks_start..marks.len());
@@ -1018,6 +1145,13 @@ fn link_lanes(
             }
         }
     }
+    // Where a beat stands, if it exists.
+    let beat_x = |tick: Tick| {
+        let index = score.measures.partition_point(|m| m.start <= tick);
+        let measure = &measures[index.checked_sub(1)?];
+        let column = measure.columns.iter().find(|column| column.tick == tick)?;
+        Some((measure.system, measure.x + column.x))
+    };
     let mut active = BinaryHeap::new();
     let mut available = BinaryHeap::new();
     let mut lanes = 0;
@@ -1036,6 +1170,13 @@ fn link_lanes(
         let endpoints = position_pair.map(|(((a, _), _), ((b, _), _))| (a, b));
         let legato = matches!(link.mark.symbol, Symbol::Hammer | Symbol::Pull);
         let (mut below, mut clear) = (false, false);
+        if link.mark.symbol == Symbol::Tie {
+            // The arcs of a chord open like a pair of brackets: over its upper strings and
+            // under its lower ones.
+            let row = position_pair.and_then(|(((_, (_, _, row)), _), _)| row);
+            below = options.shows == Shows::Notation
+                || row.is_none_or(|row| 2 * row >= score.strings.len());
+        }
         if let Some((((_, from), bend), ((_, to), _))) = position_pair.filter(|_| legato) {
             let taken = |(measure, beat, row): (usize, usize, Option<usize>), above: bool| {
                 row.is_none_or(|row| {
@@ -1071,7 +1212,17 @@ fn link_lanes(
             )
         };
         if endpoints.is_none() {
-            active.push(Reverse((link.end, lane)));
+            // What follows directly can stand in the same row, unless a label needs more room.
+            let label = match link.mark.symbol {
+                Symbol::Whammy | Symbol::Dive | Symbol::Vibrato | Symbol::WideVibrato => 0.0,
+                _ => mark_width(&link.mark, options, m, width),
+            };
+            let fits = link.span
+                && match (beat_x(link.start), beat_x(link.end)) {
+                    (Some((a, from)), Some((b, to))) => a != b || to - from >= label,
+                    _ => true,
+                };
+            active.push(Reverse((link.end - Tick::from(fits), lane)));
         }
         prefix_end = prefix_end.max(link.end);
         links.push(LinkGeometry {
@@ -1124,6 +1275,13 @@ pub(super) enum Hit {
 }
 
 impl Layout {
+    /// How far below the top string the stem of a mark starts.
+    pub fn stem_shift(&self, system: &System, mark: &MarkGeometry) -> f32 {
+        mark.stem.map_or(0.0, |lane| {
+            system.rhythm - system.staff + lane as f32 * self.metrics.rhythm_step
+        })
+    }
+
     pub fn hit(&self, score: &TabScore, p: Pos2) -> Option<Hit> {
         let system = self.systems.get(
             self.systems
@@ -1173,7 +1331,10 @@ impl Layout {
                     glyph: head.glyph,
                 });
             }
-            if let Some(mark) = col.marks.iter().position(|g| g.rect.contains(local)) {
+            if let Some(mark) = col.marks.iter().position(|g| {
+                let shift = vec2(0.0, self.stem_shift(system, g));
+                g.contains(local - shift, self.metrics.unit)
+            }) {
                 return Some(Hit::Mark {
                     measure: index,
                     column,

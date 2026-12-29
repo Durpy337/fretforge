@@ -519,7 +519,7 @@ fn report_fingering_quality() -> Result {
         fretforge::import::import(&midi_study::quarter_deck(), None)?.project,
     )];
     for path in [
-        "assets/copper-switchyard.ffsong",
+        "tests/fixtures/switchyard-study.ffsong",
         "tests/fixtures/harbor-gp7.gp",
         "tests/fixtures/breakwater-gp8.gp",
     ] {

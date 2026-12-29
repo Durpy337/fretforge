@@ -510,3 +510,87 @@ fn the_key_is_changed_from_the_staff_and_notes_switch_their_name() {
     page.press(Key::Z, Modifiers::CTRL);
     assert_eq!(spelling(&page), Some(-1));
 }
+
+/// Where a line or space of the staff is at a beat of the first measure.
+fn staff_spot(page: &mut Page, tick: u64, step: i32) -> Pos2 {
+    for x in 0..240 {
+        for y in 0..140 {
+            let at = pos2(x as f32 * 5.0, 90.0 + y as f32 * 3.0);
+            page.frame(vec![Event::PointerMoved(at)]);
+            let staff = page.app.session.composer.viewport.staff;
+            if staff.is_some_and(|p| p.measure == 0 && p.step == step && p.tick.abs_diff(tick) < 30)
+            {
+                return at;
+            }
+        }
+    }
+    panic!("nothing on the staff at {tick}");
+}
+
+#[test]
+fn clicking_the_staff_writes_and_dragging_changes_the_pitch() {
+    use crate::ui::tab::layout::Shows;
+    for shows in [Shows::Both, Shows::Notation] {
+        let mut page = Page::new();
+        page.app.preferences.tablature.shows = shows;
+        page.app.session.composer.length = quarter();
+        page.frame(vec![]);
+        // The second line from the top is D, written an octave above its sound.
+        let at = staff_spot(&mut page, 0, 6);
+        assert!(page.song().tracks[0].events.is_empty(), "only a preview");
+        page.click(at);
+        let written = |page: &Page| -> Vec<Pitch> {
+            page.song().tracks[0]
+                .events
+                .iter()
+                .flat_map(super::notes)
+                .map(|note| note.pitch)
+                .collect()
+        };
+        assert_eq!(written(&page), [Pitch(62)]);
+        assert_eq!(page.app.session.composer.place, Place::new(0, 0));
+        let string = page.app.session.composer.string;
+        assert!(page.fret(0, 0, string).is_some(), "the cursor is on it");
+
+        // The lowest string is in reach too, although nothing is written there yet.
+        staff_spot(&mut page, 480, -7);
+
+        let drag = |page: &mut Page, by: f32, sideways: f32| {
+            page.frame(vec![]);
+            let (head, gap) = page.app.session.composer.viewport.first_head().unwrap();
+            let by = by * gap;
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            page.frame(vec![Event::PointerMoved(head)]);
+            page.frame(vec![button(head, true)]);
+            for part in 1..=4 {
+                let part = part as f32 / 4.0;
+                let to = head + vec2(sideways * part, by * part);
+                page.frame(vec![Event::PointerMoved(to)]);
+            }
+            page.frame(vec![button(head + vec2(sideways, by), false)]);
+        };
+        let changes = page.app.session.composer.history.changes();
+        // Two spaces up, from D to A.
+        drag(&mut page, -2.0, 0.0);
+        assert_eq!(written(&page), [Pitch(69)]);
+        assert_eq!(page.app.session.composer.history.changes(), changes + 1);
+        page.press(Key::Z, Modifiers::CTRL);
+        assert_eq!(written(&page), [Pitch(62)]);
+        drag(&mut page, 0.0, 200.0);
+        assert_eq!(written(&page), [Pitch(62)], "sideways only selects");
+        assert!(page.app.session.composer.anchor.is_some());
+
+        page.key(Key::Escape);
+        page.press(Key::ArrowLeft, Modifiers::CTRL);
+        page.press(Key::ArrowLeft, Modifiers::CTRL);
+        page.press(Key::ArrowUp, Modifiers::CTRL);
+        assert_eq!(written(&page), [Pitch(63)]);
+        page.press(Key::ArrowDown, Modifiers::CTRL | Modifiers::SHIFT);
+        assert_eq!(written(&page), [Pitch(51)]);
+    }
+}

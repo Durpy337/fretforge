@@ -182,6 +182,10 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - A track shows one Sound list: Automatic first with the sound it chose, then five named sounds with play buttons. The list stays open while sounds are tried.
 - Technical instrument choices belong under Advanced. Do not show program numbers, libraries or SoundFonts in the simple view.
 
+## Window buttons
+
+The window buttons are as tall as the header, 46 px wide and touch the top and right edge of the window, so the screen corner belongs to the close button. In Focus view they stand in the same corner, outside the page margin.
+
 ## 008-D.4 Keyboard, motion and quick mixer
 
 - Tab stops only on controls that do something with the keyboard. `design::focus` skips scroll areas, scroll bars and window backgrounds. Call `focus::keep` for a thin draggable control such as a divider.
@@ -241,10 +245,24 @@ Approved 2026-12-29 as layout A.
 - One press on a row in Library shows its details. A double click or **Open song** opens it. On Home, one press opens the song.
 - Times are relative, such as "2 days ago". Songs from before this change have no time until they are opened again.
 
+## Tablature marks in the style of Songsterr
+
+Requested 2026-12-29 and compared with the legend on Songsterr's "How to read a tab" page. All shapes are FretForge's own drawing, in its own colors, with its own fret capsules.
+
+- `Symbol::line` names the marks that last: waves (vibrato, trill), curves (whammy bar, dive) and dashes with a closing bar (palm mute, let ring, harmonics, rasgueado). `join_lines` in `score.rs` makes one line for a chord and for notes that follow each other. A line that goes on in the next row of music repeats its label there.
+- These lines stand in rows above the strings, the first row closest to them. Marks that follow each other share a row. With a staff above the tablature they stand between the two.
+- Other marks above the strings are drawn once for a chord. The tooltip says how many notes share one.
+- A bend rises to above the top string. Its amount stands there, once for each different amount in a chord.
+- Tremolo picking crosses the stem. With a staff shown, or on a whole note, it stands above the note.
+- Rests stand on the strings, except beside another voice.
+- Hammer-on and pull-off arcs keep their H or P, once for a chord. Songsterr has none, but the user finds the letters useful.
+- Trills show the second fret small beside the first. Pick scrapes have a wavy path along the string.
+- Simplified markings keep their circles, with dashes for marks that last.
+
 ## Ties, legato and time signature on the tablature
 
 - A tied note inside a measure has no number. Its place still takes clicks, and hover, selection and the Composer cursor show the fret in brackets.
-- Ties hang below their string. Longer arcs are deeper, up to what fits between two strings. Every arc is thin at its ends and thicker in the middle, in the ink color.
+- Ties curve over the upper half of the strings and under the lower half. Longer arcs are deeper, up to what fits between two strings. Every arc is thin at its ends and thicker in the middle, in the ink color.
 - Hammer-on and pull-off arcs run between the middles of two numbers and stand over them. With a number on the string above, or a bend, the arc goes below. With numbers on both sides it stays small, between the two frets.
 - The time signature is centered on the strings and up to 3.2 string spaces high. Parts with fewer than three strings keep it in the measure heading.
 

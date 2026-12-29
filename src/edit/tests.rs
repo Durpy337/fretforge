@@ -1110,3 +1110,82 @@ fn a_spelling_covers_tied_notes_and_ends_when_the_note_moves() {
     let spelling = |id| find_note(&song.tracks[0], id).unwrap().1.spelling;
     assert_eq!((spelling(first), spelling(second)), (None, Some(-1)));
 }
+
+#[test]
+fn lines_and_spaces_follow_the_key_and_the_accidentals_before_them() {
+    let mut desk = Desk::new(2);
+    let at = Place::new;
+    let pitch =
+        |desk: &Desk, place, degree| staff_pitch(&desk.project, desk.view, place, degree, &[]).0;
+    // F4 is the 38th letter, counted from the lowest C.
+    let f = 5 * 7 + 3;
+    assert_eq!(pitch(&desk, at(0, 0), f), 65);
+    let sharp = desk.write(0, 480, 4, 7, QUARTER);
+    assert_eq!(desk.note(sharp).pitch, Pitch(66));
+    assert_eq!(pitch(&desk, at(0, 0), f), 65, "before the sign");
+    assert_eq!(pitch(&desk, at(0, 480), f), 65, "on the same beat");
+    assert_eq!(pitch(&desk, at(0, 960), f), 66, "after the sign");
+    assert_eq!(pitch(&desk, at(0, 960), f + 7), 77, "another octave");
+    assert_eq!(pitch(&desk, at(1, 0), f), 65, "the next measure");
+    let view = desk.view;
+    assert_eq!(
+        staff_pitch(&desk.project, view, at(0, 960), f, &[sharp]),
+        Pitch(65)
+    );
+    desk.project.song.measures[1].key.sharps = 1;
+    assert_eq!(pitch(&desk, at(1, 0), f), 66, "G major");
+    desk.project.song.measures[1].key.sharps = -2;
+    assert_eq!(pitch(&desk, at(1, 0), f - 4), 58, "B flat major");
+}
+
+#[test]
+fn a_written_pitch_joins_a_chord_on_a_free_string() {
+    let mut desk = Desk::new(1);
+    let write = |desk: &mut Desk, offset, pitch, length| {
+        let place = Place::new(0, offset);
+        desk.history
+            .write_pitch(&mut desk.project, desk.view, place, Pitch(pitch), length)
+    };
+    let low = write(&mut desk, 0, 48, QUARTER).unwrap();
+    for pitch in [52, 55, 60, 64] {
+        write(&mut desk, 0, pitch, EIGHTH).unwrap();
+    }
+    assert_eq!(desk.bar(0)[0], (0, 480, 5), "one chord with one length");
+    let events = &desk.project.song.tracks[0].events;
+    let mut strings: Vec<_> = event_notes(&events[0])
+        .iter()
+        .map(|note| desk.view.fingering(&desk.project, note).unwrap().string)
+        .collect();
+    strings.sort_unstable();
+    strings.dedup();
+    assert_eq!(strings.len(), 5, "every note has its own string");
+    let before = desk.project.clone();
+    assert_eq!(write(&mut desk, 0, 48, QUARTER), Ok(low), "already there");
+    assert!(write(&mut desk, 0, 30, QUARTER).is_err(), "too low");
+    assert_eq!(desk.project, before);
+
+    // A longer note takes the place of what follows, on the same string if need be.
+    write(&mut desk, 480, 40, EIGHTH).unwrap();
+    write(&mut desk, 720, 40, EIGHTH).unwrap();
+    write(&mut desk, 960, 41, EIGHTH).unwrap();
+    desk.undo();
+    let place = Place::new(0, 480);
+    desk.delete(0, 480, 0);
+    let position = staff_position(&desk.project, desk.view, place, Pitch(40), QUARTER);
+    assert_eq!(position, Ok(Fingering { string: 0, fret: 0 }));
+    write(&mut desk, 480, 40, QUARTER).unwrap();
+    assert_eq!(desk.bar(0)[1], (480, 480, 1));
+}
+
+#[test]
+fn a_moved_note_keeps_its_string_where_it_can() {
+    let mut desk = Desk::new(1);
+    let note = desk.write(0, 0, 4, 1, QUARTER);
+    let before = desk.project.clone();
+    let to = |desk: &Desk, pitch| moved_position(&desk.project, desk.view, note, Pitch(pitch));
+    assert_eq!(to(&desk, 62), Ok(Fingering { string: 4, fret: 3 }));
+    // Below the open string another one has to take it.
+    assert_ne!(to(&desk, 57).unwrap().string, 4);
+    assert!(to(&desk, 30).is_err());
+    assert_eq!(desk.project, before, "nothing is changed by asking");
+}

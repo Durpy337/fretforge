@@ -10,11 +10,11 @@ use uuid::Uuid;
 use crate::ui::design::Type;
 
 use super::{
-    layout::{GRACE_SCALE, Hit, Layout, Shows, System, Techniques},
+    layout::{AMOUNT_SCALE, GRACE_SCALE, Hit, Layout, Shows, System, Techniques},
     loop_view::{Appearance, LoopView, edge_x},
     score::TabScore,
     staff,
-    symbols::{Mark, Symbol, paint_mark},
+    symbols::{Line, Mark, Symbol, paint_mark},
 };
 
 pub(super) struct Overlay<'a> {
@@ -901,9 +901,11 @@ impl Scene<'_> {
             }
             for mark in &col.marks {
                 let spec = &source.events[mark.event].notes[mark.note].marks[mark.mark];
-                let rect = mark.rect.translate(self.at(x, staff).to_vec2());
+                let y = staff + self.layout.stem_shift(system, mark);
+                let rect = mark.rect.translate(self.at(x, y).to_vec2());
                 if mark.anchored {
-                    paint_anchored_mark(painter, spec, rect, &font, palette.accent, m.unit);
+                    let arrow = mark.arrow;
+                    paint_anchored_mark(painter, spec, rect, arrow, &font, palette.accent);
                 } else {
                     self.draw_mark(painter, spec, rect, &font, palette.accent);
                 }
@@ -914,7 +916,36 @@ impl Scene<'_> {
             for rhythm in &col.rhythm {
                 let event = &source.events[rhythm.event];
                 let y = system.top + system.rhythm + rhythm.lane as f32 * m.rhythm_step;
-                rhythm_args.event(self.at(x, y), rhythm, event.notes.is_empty());
+                if !event.notes.is_empty() {
+                    rhythm_args.event(self.at(x, y), rhythm);
+                    continue;
+                }
+                let whole = u64::from(event.duration) == data.end - data.start;
+                let mut rest = staff::Rest {
+                    center: self.at(x, y + 4.0 * m.unit),
+                    ticks: if whole { 1920 } else { rhythm.displayed_ticks },
+                    flags: if whole { 0 } else { rhythm.notation.flags },
+                };
+                let mut gap = 5.0 * m.unit;
+                if self.layout.staff_height > 0.0 && col.glyphs.is_empty() {
+                    // Silence stands on the strings. Beside another voice it stays below them.
+                    gap = m.staff_gap;
+                    let strings = self.score.strings.len();
+                    let middle = if rest.ticks >= 1920 {
+                        // A whole rest hangs from a string.
+                        ((strings - 1) / 2) as f32 * m.gap + gap
+                    } else if rest.ticks >= 960 {
+                        ((strings - 1) / 2) as f32 * m.gap
+                    } else {
+                        self.layout.staff_height / 2.0
+                    };
+                    rest.center = self.at(x, staff + middle);
+                }
+                staff::paint_rest(painter, rest.center, &rest, gap, palette.ink);
+                for dot in 0..if whole { 0 } else { rhythm.notation.dots } {
+                    let offset = vec2(1.1 + f32::from(dot) * 0.55, -0.5) * gap;
+                    painter.circle_filled(rest.center + offset, 1.4 * m.unit, palette.ink);
+                }
             }
         }
         if measure.notation.is_some() {
@@ -999,7 +1030,7 @@ impl Scene<'_> {
                     eframe::egui::pos2(right, y),
                     Symbol::Tie,
                     false,
-                    (false, false),
+                    (true, false),
                     u,
                 );
                 self.arc(painter, points, palette.ink);
@@ -1238,23 +1269,35 @@ impl Scene<'_> {
             label_width,
             path: _,
             named: _,
+            ticks: _,
         } = segment;
+        if span {
+            let line = mark.symbol.line();
+            if line.is_none()
+                || line == Some(Line::Dashes)
+                || self.layout.options.techniques == Techniques::Simplified
+            {
+                self.paint_dashes(painter, palette, &segment);
+            } else {
+                self.paint_line(painter, palette, &segment);
+            }
+            return;
+        }
         let unit = self.layout.metrics.unit;
         let stroke = Stroke::new(1.3 * unit, palette.accent);
         let center = (x0 + x1) * 0.5;
         let label_y = y - 4.5 * unit;
         let line_y = y + 3.5 * unit;
         let font = FontId::proportional(self.layout.metrics.text_font);
-        match mark.symbol {
-            Symbol::LegatoSlide | Symbol::ShiftSlide => {
-                let rise = if descending { -1.0 } else { 1.0 } * 3.0 * unit;
-                painter.line_segment(
-                    [self.at(x0, line_y + rise), self.at(x1, line_y - rise)],
-                    stroke,
-                );
-            }
-            Symbol::Tie | Symbol::Hammer | Symbol::Pull | Symbol::Grace if !span => {
-                let shape = eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+        if matches!(mark.symbol, Symbol::LegatoSlide | Symbol::ShiftSlide) {
+            let rise = if descending { -1.0 } else { 1.0 } * 3.0 * unit;
+            painter.line_segment(
+                [self.at(x0, line_y + rise), self.at(x1, line_y - rise)],
+                stroke,
+            );
+        } else {
+            painter.add(
+                eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
                     [
                         self.at(x0, line_y + 3.0 * unit),
                         self.at(center, line_y - 4.0 * unit),
@@ -1263,19 +1306,8 @@ impl Scene<'_> {
                     false,
                     Color32::TRANSPARENT,
                     stroke,
-                );
-                painter.add(shape);
-            }
-            _ => {
-                let start = x0.max(self.bounds.left() - 6.0 * unit);
-                let end = x1.min(self.bounds.right() + 6.0 * unit);
-                painter.extend(Shape::dashed_line(
-                    &[self.at(start, line_y), self.at(end, line_y)],
-                    stroke,
-                    5.0 * unit,
-                    3.0 * unit,
-                ));
-            }
+                ),
+            );
         }
         if mark.symbol != Symbol::Tie && x1 - x0 > label_width {
             let rect =
@@ -1290,6 +1322,122 @@ impl Scene<'_> {
         }
     }
 
+    /// A label, dashes and a closing bar. The next line of music repeats the label.
+    fn paint_dashes(&self, painter: &Painter, palette: &Palette, segment: &Segment<'_>) {
+        let unit = self.layout.metrics.unit;
+        let color = palette.accent;
+        let y = self.at(0.0, segment.y).y;
+        let left = self.at(segment.x0, 0.0).x;
+        let right = self.at(segment.x1, 0.0).x;
+        let label = if self.layout.options.techniques == Techniques::Simplified {
+            let center = eframe::egui::pos2(left + 5.0 * unit, y);
+            painter.circle_stroke(center, 4.0 * unit, Stroke::new(1.3_f32, color));
+            9.0 * unit
+        } else {
+            let font = FontId::proportional(self.layout.metrics.text_font);
+            let at = eframe::egui::pos2(left, y);
+            let text = segment.mark.text();
+            painter
+                .text(at, Align2::LEFT_CENTER, text, font, color)
+                .width()
+        };
+        let start = left + label + 5.0 * unit;
+        if right - start < 6.0 * unit {
+            return;
+        }
+        let stroke = Stroke::new(unit, color);
+        // Dashes keep their places while a long line scrolls by.
+        let step = 7.0 * unit;
+        let hidden = ((painter.clip_rect().left() - start) / step)
+            .floor()
+            .max(0.0);
+        let from = eframe::egui::pos2(start + hidden * step, y);
+        let to = eframe::egui::pos2(right.min(painter.clip_rect().right() + step), y);
+        if from.x < to.x {
+            painter.extend(Shape::dashed_line(
+                &[from, to],
+                stroke,
+                4.0 * unit,
+                3.0 * unit,
+            ));
+        }
+        if !segment.to_next {
+            painter.vline(right, y - 4.0 * unit..=y + 4.0 * unit, stroke);
+        }
+    }
+
+    /// The wave of a vibrato or trill, or the path of the whammy bar.
+    fn paint_line(&self, painter: &Painter, palette: &Palette, segment: &Segment<'_>) {
+        let unit = self.layout.metrics.unit;
+        let color = palette.accent;
+        let mark = segment.mark;
+        let y = self.at(0.0, segment.y).y;
+        let mut left = self.at(segment.x0, 0.0).x;
+        let right = self.at(segment.x1, 0.0).x;
+        let font = FontId::proportional(self.layout.metrics.text_font);
+        if mark.symbol.line() == Some(Line::Curve) {
+            // A small movement stays shallow, and a dive uses the whole height.
+            let (peak, end) = mark.peak_and_end();
+            let length = segment.ticks.max(1) as f32;
+            let depth = (4.0 + f32::from(peak.unsigned_abs()) / 100.0).min(8.0) * unit;
+            let largest = f32::from(peak.unsigned_abs().max(1));
+            let top = y - 1.0 * unit;
+            let point = |tick: u64, cents: i16| {
+                let x = left + (right - left) * (tick as f32 / length).min(1.0);
+                eframe::egui::pos2(x, top - f32::from(cents) / largest * depth)
+            };
+            let base = if peak > 0 { depth } else { 0.0 };
+            let mut points: Vec<_> = mark
+                .curve
+                .iter()
+                .map(|&(tick, cents)| point(tick, cents) + vec2(0.0, base))
+                .collect();
+            points.push(point(segment.ticks, end) + vec2(0.0, base));
+            painter.add(Shape::line(points, Stroke::new(1.3 * unit, color)));
+            let deepest = mark.curve.iter().filter(|&&(_, cents)| cents == peak);
+            let middle = deepest.clone().map(|&(tick, _)| point(tick, 0).x);
+            let count = deepest.count().max(1) as f32;
+            let x = if mark.symbol == Symbol::Dive || end == peak {
+                (left + right) * 0.5
+            } else {
+                middle.sum::<f32>() / count
+            };
+            painter.text(
+                eframe::egui::pos2(x, y - 5.0 * unit),
+                Align2::CENTER_CENTER,
+                &mark.suffix,
+                FontId::proportional(font.size * AMOUNT_SCALE),
+                color,
+            );
+            return;
+        }
+        if mark.symbol == Symbol::Trill {
+            let at = eframe::egui::pos2(left, y);
+            let text = mark.symbol.info().0;
+            let label = painter.text(at, Align2::LEFT_CENTER, text, font, color);
+            left = label.right() + 2.0 * unit;
+        }
+        let (height, step, width) = if mark.symbol == Symbol::WideVibrato {
+            (3.4, 3.2, 1.6)
+        } else {
+            (1.7, 2.3, 1.5)
+        };
+        let step = step * unit;
+        let clip = painter.clip_rect();
+        let first = ((clip.left() - left) / step).floor().max(0.0) as usize;
+        let last = ((right.min(clip.right()) - left) / step).ceil().max(0.0) as usize;
+        if first >= last {
+            return;
+        }
+        let points = (first..=last)
+            .map(|index| {
+                let side = if index % 2 == 0 { height } else { -height };
+                eframe::egui::pos2(left + index as f32 * step, y + side * unit)
+            })
+            .collect();
+        painter.add(Shape::line(points, Stroke::new(width * unit, color)));
+    }
+
     fn paint_note_link(
         &self,
         painter: &Painter,
@@ -1298,27 +1446,14 @@ impl Scene<'_> {
         path: NoteLink,
     ) {
         let unit = self.layout.metrics.unit;
-        let stroke = Stroke::new(1.3 * unit, palette.accent);
+        let grace = segment.mark.symbol == Symbol::Grace;
+        let color = if grace { palette.accent } else { palette.ink };
+        let stroke = Stroke::new(1.3 * unit, color);
         let screen = |p: Pos2| p + self.origin.to_vec2();
         if path.slide {
             painter.line_segment([screen(path.from), screen(path.to)], stroke);
         }
-        let arc = matches!(
-            segment.mark.symbol,
-            Symbol::Tie | Symbol::Hammer | Symbol::Pull
-        );
-        if arc {
-            self.arc(painter, path, palette.ink);
-        } else if let Some(control) = path.control {
-            painter.add(
-                eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
-                    [screen(path.from), screen(control), screen(path.to)],
-                    false,
-                    Color32::TRANSPARENT,
-                    stroke,
-                ),
-            );
-        }
+        self.arc(painter, path, color);
         if segment.named
             && matches!(segment.mark.symbol, Symbol::Hammer | Symbol::Pull)
             && path.to.x - path.from.x >= 7.0 * unit
@@ -1333,10 +1468,10 @@ impl Scene<'_> {
                 align,
                 segment.mark.symbol.info().0,
                 FontId::proportional(9.0 * unit),
-                palette.ink,
+                color,
             );
         }
-        if arc {
+        if !path.slide && !grace {
             // An open arc at the edge of a line already says that it goes on.
             return;
         }
@@ -1447,6 +1582,7 @@ impl Scene<'_> {
             let link = &self.score.links[geom.index];
             if link.start >= end
                 || link.end < start
+                || (link.span && link.end == start)
                 || link.start > visible_end
                 || link.end < visible_start
             {
@@ -1507,30 +1643,49 @@ impl Scene<'_> {
                     label_width: geom.label_width,
                     path: Some(path),
                     named: geom.named,
+                    ticks: 0,
                 });
             }
+            let labeled = link.span && link.mark.symbol.line() != Some(Line::Curve);
             let x0 = if from_previous {
-                self.layout.gutter + 4.0 * u
+                let lead = self.layout.measures[system.range.start].lead;
+                self.layout.gutter + lead + 4.0 * u
             } else {
-                self.layout.point_at(link.start as f64)?.1.x
+                let x = self.layout.point_at(link.start as f64)?.1.x;
+                if labeled { x - 7.0 * u } else { x }
             };
             let x1 = if link.end >= end {
                 system.width - 5.0 * u
             } else {
-                self.layout.point_at(link.end as f64)?.1.x
-            };
+                let next = self.layout.point_at(link.end as f64)?.1.x;
+                let bar = self.layout.measures[self.layout.measure_at(link.end as f64)].x;
+                let last = next
+                    - match (link.span, labeled) {
+                        (true, true) => 11.0 * u,
+                        (true, false) => 9.0 * u,
+                        _ => 0.0,
+                    };
+                // What lasts to the end of a measure stops at its bar line.
+                if link.span && starts.binary_search(&link.end).is_ok() {
+                    bar - 5.0 * u
+                } else {
+                    last
+                }
+            }
+            .max(if link.span { x0 + 14.0 * u } else { x0 });
             (x1 > x0).then_some(Segment {
                 mark: &link.mark,
                 span: link.span,
                 descending: link.descending,
                 x0,
                 x1,
-                y: system.top + system.link_y + geom.lane as f32 * self.layout.metrics.mark_step,
+                y: system.top + system.link_y - geom.lane as f32 * self.layout.metrics.mark_step,
                 from_previous,
                 to_next,
                 label_width: geom.label_width,
                 path: None,
                 named: true,
+                ticks: link.end - link.start,
             })
         })
     }
@@ -1548,16 +1703,24 @@ pub(super) struct Segment<'a> {
     pub label_width: f32,
     pub path: Option<NoteLink>,
     pub named: bool,
+    /// Length of a line above the music.
+    pub ticks: Tick,
 }
 
 fn paint_anchored_mark(
     painter: &Painter,
     mark: &Mark,
     rect: Rect,
+    arrow: Option<(f32, bool)>,
     font: &FontId,
     color: Color32,
-    unit: f32,
 ) {
+    let unit = font.size / 11.0;
+    let small = FontId::proportional(font.size * AMOUNT_SCALE);
+    if let Some((stand, named)) = arrow {
+        paint_bend(painter, mark, rect, (stand, named), small, color);
+        return;
+    }
     let y = rect.top() + 10.0 * unit;
     let x = rect.left();
     let p = |dx: f32, dy: f32| eframe::egui::pos2(x + dx * unit, y + dy * unit);
@@ -1575,57 +1738,100 @@ fn paint_anchored_mark(
         Symbol::SlideOutDown => {
             painter.line_segment([p(0.0, -1.0), p(14.0, 5.0)], stroke);
         }
-        Symbol::Bend | Symbol::PreBend | Symbol::Release => {
-            let release = mark.symbol == Symbol::Release;
-            let base = p(0.0, if release { -8.0 } else { 0.0 });
-            let tip = p(9.0, if release { 1.0 } else { -9.0 });
-            let direction = if release { 1.0 } else { -1.0 };
-            let turn = base.lerp(tip, 0.6);
-            let control = eframe::egui::pos2(tip.x, turn.y);
-            if mark.symbol == Symbol::PreBend {
-                painter.add(Shape::line(vec![base, p(9.0, 0.0), tip], stroke));
-            } else {
-                painter.add(
-                    eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
-                        [base, control, tip],
-                        false,
-                        Color32::TRANSPARENT,
-                        stroke,
-                    ),
-                );
-            }
-            painter.add(Shape::line(
-                vec![
-                    tip + vec2(-2.2, -direction * 3.0) * unit,
-                    tip,
-                    tip + vec2(2.2, -direction * 3.0) * unit,
-                ],
-                stroke,
-            ));
-            painter.text(
-                p(13.0, -6.0),
-                Align2::LEFT_CENTER,
-                &mark.suffix,
-                FontId::proportional(font.size * 0.82),
-                color,
-            );
+        Symbol::Trill => {
+            painter.text(p(1.0, 0.0), Align2::LEFT_CENTER, &mark.suffix, small, color);
         }
         _ => {
-            let height = if mark.symbol == Symbol::WideVibrato {
-                3.0
+            let fall = if mark.symbol == Symbol::ScrapeUp {
+                -0.35
             } else {
-                1.6
+                0.35
             };
-            painter.add(Shape::line(
-                (0..9)
-                    .map(|i| {
-                        let phase = i as f32 * std::f32::consts::FRAC_PI_2;
-                        p(i as f32 * 2.0, -2.0 + phase.sin() * height)
-                    })
-                    .collect(),
-                stroke,
-            ));
+            let points = (0..11).map(|i| {
+                let side = if i % 2 == 0 { 1.3 } else { -1.3 };
+                let across = i as f32 * 2.0;
+                p(across, (across - 10.0) * fall + side)
+            });
+            painter.add(Shape::line(points.collect(), stroke));
         }
+    }
+}
+
+/// An arrow from the fret to above the strings, as far as the bend goes and back.
+fn paint_bend(
+    painter: &Painter,
+    mark: &Mark,
+    rect: Rect,
+    (stand, named): (f32, bool),
+    font: FontId,
+    color: Color32,
+) {
+    let unit = font.size / (11.0 * AMOUNT_SCALE);
+    let stroke = Stroke::new(1.3 * unit, color);
+    let at = eframe::egui::pos2;
+    let (fret, top) = (rect.bottom() - 4.0 * unit, rect.top() + 13.0 * unit);
+    let x = rect.left() + stand;
+    let head = |tip: Pos2, down: f32| {
+        let side = |dx: f32| tip + vec2(dx, -4.5 * down) * unit;
+        painter.add(Shape::convex_polygon(
+            vec![tip, side(-2.4), side(2.4)],
+            color,
+            Stroke::NONE,
+        ));
+    };
+    let curve = |from: Pos2, corner: Pos2, to: Pos2| {
+        painter.add(
+            eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                [from, corner, to],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ),
+        );
+    };
+    let (peak, end) = mark.peak_and_end();
+    if mark.symbol == Symbol::Release {
+        let from = at(rect.left(), top);
+        let share = f32::from(end.unsigned_abs()) / f32::from(peak.unsigned_abs().max(1));
+        let tip = at(x, fret + (top - fret) * share.min(0.8));
+        curve(from, at(x, top), tip - vec2(0.0, 3.0 * unit));
+        head(tip, 1.0);
+    } else {
+        let tip = at(x, top);
+        if mark.symbol == Symbol::PreBend {
+            painter.line_segment([at(x, fret), tip + vec2(0.0, 3.0 * unit)], stroke);
+        } else {
+            curve(
+                at(rect.left(), fret),
+                at(x, fret),
+                tip + vec2(0.0, 3.0 * unit),
+            );
+        }
+        head(tip, -1.0);
+        if end.unsigned_abs() < peak.unsigned_abs() {
+            let share = f32::from(end.unsigned_abs()) / f32::from(peak.unsigned_abs());
+            let back = at(x + 13.0 * unit, fret + (top - fret) * share.min(0.8));
+            curve(tip, at(back.x, top), back - vec2(0.0, 3.0 * unit));
+            head(back, 1.0);
+            if end != 0 {
+                painter.text(
+                    back + vec2(4.0, -3.0) * unit,
+                    Align2::LEFT_CENTER,
+                    super::symbols::amount(end),
+                    font.clone(),
+                    color,
+                );
+            }
+        }
+    }
+    if named {
+        painter.text(
+            at(x, rect.top() + 6.5 * unit),
+            Align2::CENTER_CENTER,
+            &mark.suffix,
+            font,
+            color,
+        );
     }
 }
 
@@ -1652,7 +1858,10 @@ impl NoteLink {
             Symbol::ShiftSlide => 0.0,
             Symbol::LegatoSlide => -7.0,
             // Longer arcs are deeper, up to what fits between two strings.
-            Symbol::Tie => ((to.x - from.x) / unit * 0.3).clamp(7.0, 12.0),
+            Symbol::Tie => {
+                let depth = ((to.x - from.x) / unit * 0.3).clamp(7.0, 12.0);
+                if below { depth } else { -depth }
+            }
             _ if clear => {
                 let depth = ((to.x - from.x) / unit * 0.3).clamp(8.0, 13.0);
                 if below { depth } else { -depth }
@@ -1667,7 +1876,7 @@ impl NoteLink {
         } else {
             let inset = if clear {
                 0.0
-            } else if symbol == Symbol::Tie || below {
+            } else if below {
                 3.0
             } else {
                 -3.0
@@ -1712,7 +1921,7 @@ struct RhythmPaint<'a> {
 }
 
 impl RhythmPaint<'_> {
-    fn event(&mut self, p: Pos2, glyph: &super::layout::RhythmGeometry, rest: bool) {
+    fn event(&mut self, p: Pos2, glyph: &super::layout::RhythmGeometry) {
         let duration = glyph.displayed_ticks;
         let u = self.unit;
         let color = self.palette.secondary;
@@ -1723,62 +1932,30 @@ impl RhythmPaint<'_> {
                 .text(p, Align2::CENTER_CENTER, "≈", self.font.clone(), color);
             return;
         }
-        if rest {
-            if duration >= 960 {
-                let y = if duration >= 1920 { 1.0 } else { -2.0 };
-                self.painter.rect_filled(
-                    Rect::from_center_size(p + vec2(0.0, y * u), vec2(8.0, 4.0) * u),
-                    0,
-                    color,
-                );
-            } else if n.flags > 0 {
-                self.painter
-                    .line_segment([p + vec2(3.0, -7.0) * u, p + vec2(-2.0, 8.0) * u], stroke);
-                for flag in 0..n.flags {
-                    self.painter.circle_filled(
-                        p + vec2(0.0, -5.0 + f32::from(flag) * 3.0) * u,
-                        1.8 * u,
-                        color,
-                    );
-                }
-            } else {
-                self.painter.add(Shape::line(
-                    [
-                        (-1.0, -7.0),
-                        (2.0, -2.0),
-                        (-2.0, 2.0),
-                        (2.0, 6.0),
-                        (-1.0, 5.0),
-                    ]
-                    .into_iter()
-                    .map(|(x, y)| p + vec2(x, y) * u)
-                    .collect(),
-                    stroke,
-                ));
-            }
-        } else {
-            if duration >= 960 && n.exact {
-                self.painter
-                    .circle_stroke(p - vec2(0.0, 2.0) * u, 2.4 * u, stroke);
-            }
-            if n.stem {
-                self.painter
-                    .line_segment([p, p + vec2(0.0, 12.0) * u], stroke);
-                for flag in glyph.beam_flags..n.flags {
-                    let y = 12.0 - f32::from(flag) * 3.0;
-                    let tip = if glyph.beam_flags > 0 {
-                        p + vec2(glyph.hook, y * u)
-                    } else {
-                        p + vec2(5.0, y - 4.0) * u
-                    };
-                    self.painter
-                        .line_segment([p + vec2(0.0, y) * u, tip], stroke);
-                }
+        if n.stem {
+            // A half note has a short stem and a whole note has none.
+            let top = if duration >= 960 && n.exact { 5.0 } else { 0.0 };
+            self.painter
+                .line_segment([p + vec2(0.0, top) * u, p + vec2(0.0, 12.0) * u], stroke);
+            for flag in glyph.beam_flags..n.flags {
+                let y = 12.0 - f32::from(flag) * 3.0;
+                let tip = if glyph.beam_flags > 0 {
+                    p + vec2(glyph.hook, y * u)
+                } else {
+                    p + vec2(5.5, y) * u
+                };
+                let bar = Stroke::new(2.0 * u, color);
+                self.painter.line_segment([p + vec2(0.0, y) * u, tip], bar);
             }
         }
+        let (dot_x, dot_y) = match (glyph.beam_flags, n.flags) {
+            (0, 0) => (4.0, 10.5),
+            (0, _) => (9.0, 10.5),
+            _ => (4.5, 3.5),
+        };
         for dot in 0..n.dots {
             self.painter.circle_filled(
-                p + vec2(6.0 + f32::from(dot) * 4.0, -2.0) * u,
+                p + vec2(dot_x + f32::from(dot) * 4.0, dot_y) * u,
                 1.3 * u,
                 color,
             );

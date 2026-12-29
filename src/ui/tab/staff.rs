@@ -80,10 +80,10 @@ struct Stem {
     scale: f32,
 }
 
-struct Rest {
-    center: Pos2,
-    ticks: u32,
-    flags: u8,
+pub(super) struct Rest {
+    pub center: Pos2,
+    pub ticks: u32,
+    pub flags: u8,
 }
 
 struct Bracket {
@@ -111,6 +111,39 @@ pub(super) struct Staff {
 /// Height of a step below the top line.
 pub(super) fn step_y(step: i32, gap: f32) -> f32 {
     (4.0 - step as f32 * 0.5) * gap
+}
+
+/// The line or space closest to a height below the top line.
+pub(super) fn step_at(y: f32, gap: f32) -> i32 {
+    ((4.0 - y / gap) * 2.0).round() as i32
+}
+
+/// A note that is about to be written, with the extra lines it needs.
+pub(super) fn paint_ghost(painter: &Painter, center: Pos2, step: i32, gap: f32, color: Color32) {
+    let half = (HEAD + 0.35) * gap;
+    let top = center.y - step_y(step, gap);
+    for step in (step..=-2).chain(10..=step).filter(|step| step % 2 == 0) {
+        let y = top + step_y(step, gap);
+        painter.hline(
+            center.x - half..=center.x + half,
+            y,
+            Stroke::new(1.0_f32, color),
+        );
+    }
+    let oval = oval(center, vec2(0.66, 0.46) * gap);
+    painter.add(Shape::convex_polygon(oval, color, Stroke::NONE));
+}
+
+/// The outline of a slanted note head.
+fn oval(center: Pos2, size: Vec2) -> Vec<Pos2> {
+    let (sin, cos) = (-0.35_f32).sin_cos();
+    (0..20)
+        .map(|index| {
+            let (b, a) = (index as f32 / 20.0 * std::f32::consts::TAU).sin_cos();
+            let (a, b) = (a * size.x, b * size.y);
+            center + vec2(a * cos - b * sin, a * sin + b * cos)
+        })
+        .collect()
 }
 
 fn main_notes(column: &ColumnData) -> impl Iterator<Item = &NoteData> {
@@ -686,20 +719,10 @@ impl Staff {
             }
             HeadShape::Plain => {
                 let fill = if head.hollow { background } else { color };
-                let oval = |x: f32, y: f32| -> Vec<Pos2> {
-                    let (sin, cos) = (-0.35_f32).sin_cos();
-                    (0..20)
-                        .map(|index| {
-                            let (b, a) = (index as f32 / 20.0 * std::f32::consts::TAU).sin_cos();
-                            let (a, b) = (a * x, b * y);
-                            center + vec2(a * cos - b * sin, a * sin + b * cos) * size
-                        })
-                        .collect()
-                };
                 let (points, edge) = if head.hollow {
-                    (oval(0.56, 0.38), ink)
+                    (oval(center, vec2(0.56, 0.38) * size), ink)
                 } else {
-                    (oval(0.66, 0.46), Stroke::NONE)
+                    (oval(center, vec2(0.66, 0.46) * size), Stroke::NONE)
                 };
                 painter.add(Shape::convex_polygon(points, fill, edge));
             }
@@ -814,7 +837,7 @@ fn paint_sign(painter: &Painter, at: Pos2, sign: i8, gap: f32, color: Color32) {
     }
 }
 
-fn paint_rest(painter: &Painter, center: Pos2, rest: &Rest, gap: f32, color: Color32) {
+pub(super) fn paint_rest(painter: &Painter, center: Pos2, rest: &Rest, gap: f32, color: Color32) {
     if rest.ticks >= 960 {
         // A whole rest hangs from its line, and a half rest lies on it.
         let y = if rest.ticks >= 1920 { -0.75 } else { -0.25 };

@@ -938,7 +938,9 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let original = folder.path().join("source.ffsong");
         let saved = folder.path().join("saved.ffsong");
-        let demo = Project::from_bytes(include_bytes!("../../assets/copper-switchyard.ffsong"))?;
+        let demo = Project::from_bytes(include_bytes!(
+            "../../tests/fixtures/switchyard-study.ffsong"
+        ))?;
         demo.save(&original)?;
         let mut app = FretForge::default();
         app.request_transition(Transition::Open(original), &Context::default());
@@ -1272,7 +1274,8 @@ mod tests {
         );
         let example = app.project().ok_or("demo did not open")?;
         assert_eq!(example.song.title, "Copper Switchyard");
-        assert_eq!(example.song.tracks.len(), 3);
+        assert_eq!(example.song.tracks.len(), 1);
+        assert_eq!(example.song.measures.len(), 8);
         assert!(app.preferences.workspace == Workspace::Practice);
         assert!(!app.dirty());
         Ok(())

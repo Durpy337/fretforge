@@ -158,7 +158,9 @@ fn accidentals_are_written_once_in_a_measure() -> TestResult {
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn demo() -> Result<Project, fretforge::project::ProjectError> {
-    Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
+    Project::from_bytes(include_bytes!(
+        "../../../tests/fixtures/switchyard-study.ffsong"
+    ))
 }
 
 fn options(width: f32, mode: Mode) -> Options {
@@ -167,6 +169,7 @@ fn options(width: f32, mode: Mode) -> Options {
         zoom: 1.0,
         mode,
         shows: Shows::Tablature,
+        writing: false,
         techniques: Techniques::Full,
         source_effects: true,
         rhythm: true,
@@ -344,7 +347,7 @@ fn hit_testing_articulation_lanes_and_seek_interpolation() -> TestResult {
     if let EventKind::Chord(notes) = &mut track.events[0].kind {
         notes[0]
             .articulations
-            .extend([Articulation::Accent, Articulation::PalmMute]);
+            .extend([Articulation::Accent, Articulation::Staccato]);
     }
     let score = TabScore::new(
         &project.song,
@@ -672,7 +675,7 @@ fn imported_chord_links_anchor_to_frets_and_keep_distinct_shapes() -> TestResult
             let u = layout.metrics.unit;
             assert!((rise.from.y - staff - 3.0 * u).abs() < 0.01);
             assert!((fall.from.y - (staff + layout.metrics.gap - 3.0 * u)).abs() < 0.01);
-            assert!(tie.control.unwrap().y > tie.from.y);
+            assert!(tie.control.unwrap().y < tie.from.y);
             assert!(
                 hammer.control.unwrap().y < hammer.from.y && pull.control.unwrap().y < pull.from.y
             );
@@ -1674,6 +1677,22 @@ fn ties_and_slurs_are_drawn_like_printed_tablature() -> TestResult {
     };
     assert_eq!((named(Symbol::Hammer), named(Symbol::Pull)), (5, 3));
 
+    // The arcs of a tied chord open away from each other, by the half of the strings.
+    for (geometry, link) in layout.links.iter().map(|g| (g, &score.links[g.index])) {
+        if link.mark.symbol != Symbol::Tie {
+            continue;
+        }
+        let from = link.endpoints.map(|(from, _)| from);
+        let notes = score.measures.iter().flat_map(|measure| &measure.columns);
+        let row = notes
+            .flat_map(|column| &column.events)
+            .flat_map(|event| &event.notes)
+            .find(|note| Some(note.id) == from)
+            .and_then(|note| note.row)
+            .ok_or("row")?;
+        assert_eq!(geometry.below, row >= 3);
+    }
+
     // The time signature stands on the strings at the start and where it changes.
     let shown: Vec<_> = layout
         .measures
@@ -1689,6 +1708,328 @@ fn ties_and_slurs_are_drawn_like_printed_tablature() -> TestResult {
                 .iter()
                 .all(|glyph| { measure.columns[0].x + glyph.rect.left() >= room })
         );
+    }
+    Ok(())
+}
+
+/// Chords and notes with every mark that lasts, bends or repeats.
+fn techniques_study() -> Result<Project, Box<dyn std::error::Error>> {
+    use fretforge::music::{
+        BarKind, BendKind, Direction, HarmonicKind, PitchCurve, PitchPoint, VibratoSpec,
+        VibratoWidth,
+    };
+    let curve = |points: &[(u64, i16)]| {
+        let point = |&(offset_ticks, cents)| PitchPoint {
+            offset_ticks,
+            cents,
+        };
+        PitchCurve(points.iter().map(point).collect())
+    };
+    let bar = |kind, points: &[(u64, i16)]| Articulation::TremoloBar {
+        kind,
+        curve: curve(points),
+    };
+    let bend = |kind, points: &[(u64, i16)]| Articulation::StringBend {
+        kind,
+        curve: curve(points),
+    };
+    let wave = |width| {
+        Articulation::MeasuredVibrato(VibratoSpec {
+            width,
+            depth_cents: 30,
+            period_ticks: 60,
+        })
+    };
+    let harmonic = |kind| Articulation::HarmonicTechnique {
+        kind,
+        touch_fret: Some(12),
+    };
+    let chord: &[(u32, u16)] = &[(1, 3), (2, 5), (3, 5), (4, 5), (5, 3)];
+    let low: &[(u32, u16)] = &[(0, 5), (1, 7)];
+    type Beat<'a> = (u32, &'a [(u32, u16)], Vec<Articulation>, bool);
+    let up = Direction::Up;
+    let down = Direction::Down;
+    let measures: Vec<Vec<Beat>> = vec![
+        vec![
+            (480, chord, vec![], false),
+            (480, chord, vec![], false),
+            (
+                480,
+                chord,
+                vec![bar(BarKind::Whammy, &[(0, 0), (240, -100), (480, 0)])],
+                true,
+            ),
+            (480, chord, vec![wave(VibratoWidth::Narrow)], false),
+        ],
+        vec![
+            (240, low, vec![Articulation::PalmMute], false),
+            (240, low, vec![Articulation::PalmMute], false),
+            (240, low, vec![Articulation::PalmMute], false),
+            (
+                240,
+                low,
+                vec![Articulation::PalmMute, Articulation::Accent],
+                false,
+            ),
+            (480, low, vec![Articulation::PalmMute], false),
+            (480, &[], vec![], false),
+        ],
+        vec![
+            (
+                480,
+                &[(3, 14)],
+                vec![bend(BendKind::Bend, &[(0, 0), (240, 100)])],
+                false,
+            ),
+            (
+                480,
+                &[(3, 14)],
+                vec![bend(BendKind::Bend, &[(0, 0), (120, 200), (360, 0)])],
+                false,
+            ),
+            (
+                480,
+                &[(4, 15)],
+                vec![bend(BendKind::PreBend, &[(0, 200)])],
+                false,
+            ),
+            (
+                480,
+                &[(4, 15)],
+                vec![bend(BendKind::Release, &[(0, 200), (240, 0)])],
+                false,
+            ),
+        ],
+        vec![
+            (
+                480,
+                &[(2, 7)],
+                vec![Articulation::TremoloPicking {
+                    subdivision_ticks: 60,
+                }],
+                false,
+            ),
+            (
+                240,
+                &[(2, 7)],
+                vec![Articulation::TremoloPicking {
+                    subdivision_ticks: 120,
+                }],
+                false,
+            ),
+            (240, &[(2, 5)], vec![], false),
+            (
+                480,
+                &[(3, 7)],
+                vec![Articulation::Trill {
+                    interval_semitones: 2,
+                    subdivision_ticks: 60,
+                }],
+                false,
+            ),
+            (480, &[(4, 8)], vec![wave(VibratoWidth::Wide)], false),
+        ],
+        vec![
+            (
+                480,
+                &[(5, 12)],
+                vec![harmonic(HarmonicKind::Natural)],
+                false,
+            ),
+            (
+                480,
+                &[(4, 12)],
+                vec![harmonic(HarmonicKind::Natural)],
+                false,
+            ),
+            (480, &[(3, 5)], vec![harmonic(HarmonicKind::Pinch)], false),
+            (
+                480,
+                &[(0, 5)],
+                vec![Articulation::PickScrape { direction: down }],
+                false,
+            ),
+        ],
+        vec![
+            (240, &[(1, 3)], vec![Articulation::LetRing], false),
+            (240, &[(3, 0)], vec![Articulation::LetRing], false),
+            (480, &[(4, 1)], vec![Articulation::LetRing], false),
+            (
+                240,
+                &[(3, 9)],
+                vec![Articulation::SlideIn { direction: up }],
+                false,
+            ),
+            (
+                240,
+                &[(3, 9)],
+                vec![Articulation::SlideOut { direction: down }],
+                false,
+            ),
+            (240, &[(5, 12)], vec![Articulation::Tapping], false),
+            (240, &[(0, 0)], vec![Articulation::DeadNote], false),
+        ],
+        vec![(1920, &[], vec![], false)],
+        vec![
+            (
+                960,
+                chord,
+                vec![bar(BarKind::DiveBomb, &[(0, 0), (960, -1200)])],
+                false,
+            ),
+            (960, &[], vec![], false),
+        ],
+        vec![
+            (720, &[(1, 5), (2, 7)], vec![Articulation::Staccato], false),
+            (240, &[], vec![], false),
+            (
+                120,
+                &[(3, 5)],
+                vec![Articulation::PickStroke { direction: down }],
+                false,
+            ),
+            (
+                120,
+                &[(3, 7)],
+                vec![Articulation::PickStroke { direction: up }],
+                false,
+            ),
+            (240, &[(4, 5)], vec![Articulation::GhostNote], false),
+            (480, &[], vec![], false),
+        ],
+    ];
+    let tuning = fretforge::music::InstrumentPreset::Guitar6.tuning(false);
+    let (mut song, mut track) = fixture(tuning.clone())?;
+    track.events.clear();
+    song.title = "Technique study".into();
+    song.measures = vec![song.measures[0].clone(); measures.len()];
+    for (measure, beats) in measures.into_iter().enumerate() {
+        let mut offset_ticks = 0;
+        let mut tied = false;
+        for (duration_ticks, frets, articulations, ties) in beats {
+            let mut notes = Vec::new();
+            for &(string, fret) in frets {
+                let fingering = Fingering { string, fret };
+                notes.push(Note {
+                    spelling: None,
+                    id: Uuid::new_v4(),
+                    pitch: tuning.pitch_at(fingering)?,
+                    fingering: Some(fingering),
+                    velocity: 90,
+                    tie_to: None,
+                    articulations: articulations.clone(),
+                });
+            }
+            if tied
+                && let Some(Event {
+                    kind: EventKind::Chord(before),
+                    ..
+                }) = track.events.last_mut()
+            {
+                for (before, note) in before.iter_mut().zip(&notes) {
+                    before.tie_to = Some(note.id);
+                }
+            }
+            tied = ties;
+            track.events.push(Event {
+                measure: measure as u32,
+                voice: 0,
+                offset_ticks,
+                duration_ticks,
+                kind: if notes.is_empty() {
+                    EventKind::Rest
+                } else {
+                    EventKind::Chord(notes)
+                },
+            });
+            offset_ticks += duration_ticks;
+        }
+    }
+    song.tracks = vec![track];
+    let project = Project::new(song);
+    project.song.validate()?;
+    if let Some(path) = std::env::var_os("FF_STUDY") {
+        project.save_new(std::path::Path::new(&path))?;
+    }
+    Ok(project)
+}
+
+#[test]
+fn marks_that_last_are_drawn_once_above_the_music() -> TestResult {
+    use super::symbols::Symbol;
+    let project = techniques_study()?;
+    let song = &project.song;
+    let score = TabScore::new(song, &song.tracks[0], &Timeline::new(song)).ok_or("score")?;
+    let of = |symbol| -> Vec<_> {
+        score
+            .links
+            .iter()
+            .filter(|link| link.mark.symbol == symbol)
+            .map(|link| (link.start, link.end))
+            .collect()
+    };
+    // Five strings share one movement of the bar and one wave.
+    assert_eq!(of(Symbol::Whammy), [(960, 1440)]);
+    assert_eq!(of(Symbol::Vibrato), [(1440, 1920)]);
+    // Neighbors share one palm mute, up to the rest.
+    assert_eq!(of(Symbol::PalmMute), [(1920, 3360)]);
+    assert_eq!(of(Symbol::LetRing), [(9600, 10560)]);
+    assert_eq!(of(Symbol::Natural), [(7680, 8640)]);
+    for shows in [Shows::Tablature, Shows::Both, Shows::Notation] {
+        for mode in [Mode::Wrapped, Mode::Horizontal] {
+            let config = Options {
+                shows,
+                ..options(700.0, mode)
+            };
+            let layout = Layout::new(&score, config, measure_text);
+            let scene = Scene {
+                score: &score,
+                layout: &layout,
+                origin: Pos2::ZERO,
+                bounds: Rect::from_min_size(Pos2::ZERO, layout.size),
+            };
+            for system in &layout.systems {
+                for line in scene
+                    .segments(system, system.range.clone())
+                    .filter(|s| s.span)
+                {
+                    // Above the strings, and never over the staff of the notation.
+                    let limit = system.top
+                        + if shows == Shows::Notation {
+                            system.notes
+                        } else {
+                            system.staff
+                        };
+                    assert!(line.y < limit && line.x0 < line.x1);
+                    assert!(shows != Shows::Both || line.y > system.top + system.notes);
+                }
+            }
+            // The accent stands once above its chord, and a bend reaches over the top string.
+            let marks =
+                |measure: usize, column: usize| &layout.measures[measure].columns[column].marks;
+            assert_eq!(marks(1, 3).len(), 1);
+            assert_eq!(marks(1, 3)[0].notes, 2);
+            let arrow = &marks(2, 0)[0];
+            assert!(arrow.arrow.is_some() && arrow.rect.top() < 0.0);
+            // Tremolo picking crosses the stem below the tablature.
+            assert_eq!(marks(3, 0)[0].stem.is_some(), shows == Shows::Tablature);
+            let system = &layout.systems[layout.measures[3].system];
+            let measure = &layout.measures[3];
+            let at = marks(3, 0)[0].rect.center()
+                + vec2(
+                    measure.x + measure.columns[0].x,
+                    system.top + system.staff + layout.stem_shift(system, &marks(3, 0)[0]),
+                );
+            let hit = layout.hit(&score, at);
+            assert!(matches!(
+                hit,
+                Some(Hit::Mark {
+                    measure: 3,
+                    column: 0,
+                    mark: 0
+                })
+            ));
+        }
     }
     Ok(())
 }

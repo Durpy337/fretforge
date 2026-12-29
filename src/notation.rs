@@ -33,14 +33,22 @@ impl Clef {
 
     /// Lines and spaces above the bottom line. Zero is the line itself.
     pub fn step(self, name: Name) -> i32 {
-        let bottom = match self {
+        name.degree - self.bottom()
+    }
+
+    /// The letter and octave on a line or space, as in `Name::degree`.
+    pub fn degree(self, step: i32) -> i32 {
+        step + self.bottom()
+    }
+
+    fn bottom(self) -> i32 {
+        match self {
             // E4, or E3 where the music is written an octave higher.
             Self::Treble => 5 * 7 + 2,
             Self::GuitarTreble => 4 * 7 + 2,
             // G2, written an octave higher.
             Self::LowBass => 2 * 7 + 4,
-        };
-        name.degree - bottom
+        }
     }
 
     /// The signs of a key from left to right: the line or space of each, and 1 or -1.
@@ -142,6 +150,12 @@ impl Key {
         let at = names.iter().position(|&alter| alter == current);
         let next = names[at.map_or(0, |at| (at + 1) % names.len())];
         Some((next != usual).then_some(next))
+    }
+
+    /// The pitch of a letter as the key signature has it.
+    pub fn pitch(self, degree: i32) -> Pitch {
+        let natural = degree.div_euclid(7) * 12 + LETTERS[degree.rem_euclid(7) as usize];
+        Pitch((natural + i32::from(self.alter(degree))) as i16)
     }
 
     /// What the key signature does to a letter.
@@ -265,6 +279,20 @@ mod tests {
                 let sounds = name.degree.div_euclid(7) * 12 + letter + i32::from(name.alter);
                 assert_eq!(sounds, i32::from(pitch));
                 assert!(name.alter.abs() <= 1);
+            }
+        }
+    }
+
+    #[test]
+    fn every_line_and_space_has_a_pitch_that_is_written_there() {
+        for sharps in -7..=7 {
+            let key = major(sharps);
+            for clef in [Clef::Treble, Clef::GuitarTreble, Clef::LowBass] {
+                for step in -14..=21 {
+                    let name = key.name(key.pitch(clef.degree(step)));
+                    assert_eq!(clef.step(name), step, "{sharps}");
+                    assert_eq!(Accidentals::new(key).sign(name, false), None);
+                }
             }
         }
     }

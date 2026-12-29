@@ -16,13 +16,15 @@ use uuid::Uuid;
 
 use super::{
     glow::Spans,
-    symbols::{Mark, Symbol, note_mark, span_mark},
+    symbols::{Line, Mark, Symbol, note_mark, span_mark},
 };
 
 pub(super) struct TabScore {
     pub strings: Vec<String>,
     /// Only fretted instruments are written on a staff.
     pub clef: Option<Clef>,
+    /// Lowest and highest line or space to keep in reach while writing on the staff.
+    pub reach: (i32, i32),
     pub measures: Vec<MeasureData>,
     pub links: Vec<Link>,
     pub spans: Spans,
@@ -224,6 +226,7 @@ impl TabScore {
             .collect();
         let mut ticks = HashMap::new();
         let mut pending = Vec::new();
+        let mut lines = Vec::new();
         let mut spans = Vec::new();
         // The note whose fret stays lit while a tied note without a number sounds.
         let mut shown = HashMap::new();
@@ -347,6 +350,33 @@ impl TabScore {
                                 Articulation::Transition { target, .. }
                                 | Articulation::GraceNote { target, .. } => {
                                     pending.push((tick, note.pitch, note.id, *target, mark));
+                                }
+                                _ if mark.symbol.line().is_some() => {
+                                    if let Articulation::Trill {
+                                        interval_semitones, ..
+                                    } = articulation
+                                        && let Some(fingering) = valid
+                                    {
+                                        let other = i32::from(fingering.fret)
+                                            + i32::from(*interval_semitones);
+                                        marks.push(Mark {
+                                            suffix: format!("({other})"),
+                                            ..mark.clone()
+                                        });
+                                    }
+                                    let length = if grace.is_some() {
+                                        1
+                                    } else {
+                                        written.duration.max(1)
+                                    };
+                                    lines.push(Link {
+                                        start: tick,
+                                        end: tick + Tick::from(length),
+                                        mark,
+                                        span: true,
+                                        endpoints: None,
+                                        descending: false,
+                                    });
                                 }
                                 _ => marks.push(mark),
                             }
@@ -574,6 +604,14 @@ impl TabScore {
                 write_staff(measure, clef);
             }
         }
+        let reach = tuning.zip(clef).map_or((0, 8), |(tuning, clef)| {
+            let open = || tuning.open_strings().iter().map(|pitch| pitch.0);
+            let step = |pitch| clef.step(Key::default().name(Pitch(pitch)));
+            // From the lowest open string to the twelfth fret of the highest one.
+            let low = open().min().map_or(0, step);
+            let high = open().max().map_or(8, |pitch| step(pitch + 12));
+            (low.clamp(-14, 0), high.clamp(8, 16))
+        });
 
         let mut links: Vec<_> = pending
             .into_iter()
@@ -589,7 +627,7 @@ impl TabScore {
                 })
             })
             .collect();
-        links.extend(track.articulation_spans.iter().map(|span| Link {
+        lines.extend(track.articulation_spans.iter().map(|span| Link {
             start: span.start_tick,
             end: span.end_tick,
             mark: span_mark(&span.technique),
@@ -597,10 +635,12 @@ impl TabScore {
             endpoints: None,
             descending: false,
         }));
+        links.extend(join_lines(lines));
         links.sort_by_key(|link| (link.start, link.end));
         Some(Self {
             strings,
             clef,
+            reach,
             measures,
             links,
             spans: Spans::new(spans),
@@ -609,6 +649,36 @@ impl TabScore {
             first: HashMap::new(),
         })
     }
+}
+
+/// Notes of a chord share one line above the music, and so do notes that follow each other.
+fn join_lines(mut lines: Vec<Link>) -> Vec<Link> {
+    lines.sort_by_key(|link| (link.mark.symbol as u8, link.start, link.end));
+    let mut joined: Vec<Link> = Vec::with_capacity(lines.len());
+    for link in lines {
+        let kind = link.mark.symbol.line();
+        let same = joined.iter_mut().rev().take(6).find(|last| {
+            last.mark.symbol == link.mark.symbol
+                && match kind {
+                    // Each movement of the bar has its own shape.
+                    Some(Line::Curve) => {
+                        (last.start, last.end) == (link.start, link.end)
+                            && last.mark.curve == link.mark.curve
+                    }
+                    Some(_) => link.start <= last.end,
+                    None => false,
+                }
+        });
+        let Some(last) = same else {
+            joined.push(link);
+            continue;
+        };
+        last.end = last.end.max(link.end);
+        if !last.mark.detail.contains(&link.mark.detail) && last.mark.detail.lines().count() < 4 {
+            last.mark.detail.push_str(&link.mark.detail);
+        }
+    }
+    joined
 }
 
 /// Names the notes of a measure in playing order, so that accidentals are written once.

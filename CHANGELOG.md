@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+### Window
+
+- The minimize, maximize and close buttons fill the corner of the window. With the window maximized, moving the pointer into the top right corner reaches the close button. Focus view does the same.
+
 ### Home and Library
 
 - **Home** starts with the open song, or the last one, with **Practice** and **Compose** buttons. Below it are four ways to start a song, your recent songs, and the practice piece.
@@ -17,6 +21,13 @@
 - Tied notes look like printed tablature. The fret is written once, and an arc on each string leads to every place where the note goes on. A tie into a new measure shows the fret in brackets once. Point at a tied note, or select it, to see its fret.
 - During playback the written fret stays lit until the last tied note ends.
 - Hammer-ons and pull-offs have a wide arc from number to number, with a clear H or P. In a chord the letter is written once, and the lowest string has its arc below.
+- Markings follow the style of Songsterr. A chord shows a marking once, not once for every string.
+- The whammy bar is a line that follows the pitch, with the amount above it. Vibrato and trills are one wave above the music, as long as the note.
+- Palm mute, let ring, harmonics and rasgueado show their name once, then dashes up to a closing bar.
+- Bends have an arrow that rises over the strings to the amount, and comes back down for a release.
+- Tremolo picking is one to three strokes through the stem.
+- Ties of a chord curve up on the upper strings and down on the lower ones.
+- Rests stand on the strings, in the shapes of printed music. Half notes have a short stem and whole notes have none.
 - The time signature stands large on the strings at the start and wherever it changes. In Composer, click it to change it.
 
 ### Online import
@@ -44,6 +55,8 @@
 - In **Composer**, the switch **Tab** is now called **Score**.
 - The note box (N) also takes frets. Type `4` for fret 4 on the cursor's string, or `4 A` for fret 4 on the A string.
 - On the piano roll, hold **Alt** and turn the mouse wheel to play the same notes on other strings. This works for a chord before you write it, and for notes that are there already. Alt+Up/Down does it from the keyboard.
+- Write on the staff in Composer. Click a line or space to add a note, and drag a note up or down to change its pitch. The app picks the string and fret and shows them before you click.
+- **Ctrl+Up/Down** moves notes by a semitone in the score too, and **Ctrl+Shift+Up/Down** by an octave. Use it to write a sharp or flat.
 - Key signatures. In Composer, click the clef or the key on the staff, or choose **Key signature** in the options menu. Pick a major or minor key, from that measure to the next change or for the whole song.
 - The key decides whether a note is written as a sharp or a flat, and only notes outside the key get a sign. Note details use the same names.
 - **Switch sharp or flat** (J) writes a selected note under its other name, such as D♭ for C♯. The sound and the fret stay the same.

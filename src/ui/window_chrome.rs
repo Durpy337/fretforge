@@ -7,8 +7,7 @@ use eframe::egui::{self, Color32, Context, Rect, Ui, ViewportCommand, vec2};
 
 use super::design::{self, Icon, Palette};
 
-const BUTTON_WIDTH: f32 = 40.0;
-const BUTTON_HEIGHT: f32 = 32.0;
+const BUTTON_WIDTH: f32 = 46.0;
 pub(super) const DRAG_RESERVE: f32 = 52.0;
 
 #[derive(Default)]
@@ -33,7 +32,8 @@ impl Chrome {
         }
     }
 
-    fn active(&self) -> bool {
+    /// Whether the header draws the window buttons, which reach into the corner.
+    pub fn active(&self) -> bool {
         #[cfg(windows)]
         return self.native.is_some();
         #[cfg(not(windows))]
@@ -55,7 +55,7 @@ impl Chrome {
         ctx.input(|input| input.viewport().minimized.unwrap_or(false))
     }
 
-    pub fn show(&self, ui: &mut Ui, drag_space: Rect, enabled: bool) -> bool {
+    pub fn show(&self, ui: &mut Ui, height: f32, drag_space: Rect, enabled: bool) -> bool {
         if !self.active() {
             return false;
         }
@@ -68,15 +68,23 @@ impl Chrome {
         };
         let palette = Palette::of(ui);
         ui.spacing_mut().item_spacing.x = 0.0;
-        let minimize = caption_button(ui, "Minimize window", Icon::WindowMinimize, false, palette);
+        let minimize = caption_button(
+            ui,
+            "Minimize window",
+            Icon::WindowMinimize,
+            height,
+            false,
+            palette,
+        );
         if minimize.clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
-        let maximize = caption_button(ui, label, icon, hover && enabled, palette);
+        let maximize = caption_button(ui, label, icon, height, hover && enabled, palette);
         if maximize.clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         }
-        let close_button = caption_button(ui, "Close FretForge", Icon::Close, false, palette);
+        let close_button =
+            caption_button(ui, "Close FretForge", Icon::Close, height, false, palette);
         let clear = !enabled
             || !ui.is_enabled()
             || ctx.memory(|memory| memory.top_modal_layer().is_some())
@@ -107,10 +115,12 @@ impl Chrome {
     }
 }
 
+/// A window button as tall as the header, so the edges of the screen belong to it.
 pub(super) fn caption_button(
     ui: &mut Ui,
     label: &str,
     icon: Icon,
+    height: f32,
     native_hover: bool,
     palette: Palette,
 ) -> egui::Response {
@@ -118,16 +128,23 @@ pub(super) fn caption_button(
     let response = design::chrome(
         ui,
         label,
-        vec2(BUTTON_WIDTH, BUTTON_HEIGHT),
+        vec2(BUTTON_WIDTH, height),
         None,
         design::Chrome::Text,
         |response, color| {
             let rect = response.rect;
-            let ink = if matches!(icon, Icon::Close) && response.hovered() && response.enabled() {
-                painter.rect_filled(rect, 6, Color32::from_rgb(191, 41, 54));
+            let hovered = response.hovered() && response.enabled();
+            let ink = if matches!(icon, Icon::Close) && hovered {
+                painter.rect_filled(rect, 0, Color32::from_rgb(191, 41, 54));
                 Color32::WHITE
-            } else if native_hover {
-                painter.rect_filled(rect, 6, palette.raised);
+            } else if native_hover || hovered {
+                let pressed = response.is_pointer_button_down_on();
+                let fill = if pressed {
+                    palette.selected
+                } else {
+                    palette.raised
+                };
+                painter.rect_filled(rect, 0, fill);
                 palette.text
             } else {
                 color
@@ -137,4 +154,41 @@ pub(super) fn caption_button(
     );
     design::tooltips::show(&response, label);
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, RawInput, pos2};
+
+    #[test]
+    fn a_window_button_reaches_the_edges_of_the_header() {
+        let ctx = Context::default();
+        design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        let mut corner = false;
+        for _ in 0..3 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0))),
+                events: vec![Event::PointerMoved(pos2(299.0, 0.0))],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::TopBottomPanel::top("bar")
+                    .exact_height(50.0)
+                    .frame(egui::Frame::new())
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.set_height(50.0);
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(300.0 - BUTTON_WIDTH);
+                            let palette = Palette::of(ui);
+                            let close =
+                                caption_button(ui, "Close", Icon::Close, 50.0, false, palette);
+                            corner = close.hovered();
+                        });
+                    });
+            });
+        }
+        assert!(corner);
+    }
 }

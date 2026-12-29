@@ -861,7 +861,7 @@ impl Practice {
             .show(ctx, |ui| {
                 let label = ui.label("Find a technique");
                 ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("e.g. bend or palm mute")).labelled_by(label.id);
-                ui.label("Numbers show frets. 0 is an open string. A ? with a pitch means no usable fingering. Arrows at a system edge continue a marking.");
+                ui.label("Numbers show frets. 0 is an open string. A ? with a pitch means no usable fingering. A marking goes on in the next line when its dashes have no closing bar or end in an arrow.");
                 let query = self.query.trim().to_lowercase();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let mut found = false;
@@ -936,8 +936,10 @@ mod session_tests {
     #[test]
     fn both_mixers_always_show_and_play_the_same_volume() {
         use egui::accesskit::{Action, ActionData, ActionRequest};
-        let demo = Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
-            .unwrap();
+        let demo = Project::from_bytes(include_bytes!(
+            "../../../tests/fixtures/switchyard-study.ffsong"
+        ))
+        .unwrap();
         let mut app = FretForge::default();
         let song = app.insert_session(Document::new(demo));
         assert!(app.activate_session(song));
@@ -983,8 +985,10 @@ mod session_tests {
 
     #[test]
     fn alternating_sessions_retain_independent_score_and_view_state() {
-        let demo = Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
-            .unwrap();
+        let demo = Project::from_bytes(include_bytes!(
+            "../../../tests/fixtures/switchyard-study.ffsong"
+        ))
+        .unwrap();
         let mut app = FretForge::default();
         let a = app.insert_session(Document::new(demo.clone()));
         let b = app.insert_session(Document::new(demo));

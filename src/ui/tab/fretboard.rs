@@ -328,9 +328,10 @@ mod tests {
     fn initial_window_fits_the_fretboard_instead_of_clipping_it_or_reserving_extra_space() {
         use fretforge::project::Project;
 
-        let project =
-            Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
-                .unwrap();
+        let project = Project::from_bytes(include_bytes!(
+            "../../../tests/fixtures/switchyard-study.ffsong"
+        ))
+        .unwrap();
         let timeline = Timeline::new(&project.song);
         let context = egui::Context::default();
         crate::ui::design::initialize(&context, crate::ui::preferences::Theme::Dark, true);

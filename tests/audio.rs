@@ -31,7 +31,7 @@ type TestResult = Result<(), TestError>;
 
 fn study() -> Result<Project, TestError> {
     Ok(Project::from_bytes(include_bytes!(
-        "../assets/copper-switchyard.ffsong"
+        "fixtures/switchyard-study.ffsong"
     ))?)
 }
 

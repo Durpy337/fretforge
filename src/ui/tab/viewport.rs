@@ -46,6 +46,36 @@ pub(super) struct EditPoint {
     pub clicked: bool,
 }
 
+/// The pointer on the notation staff while editing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StaffPoint {
+    pub measure: usize,
+    pub tick: Tick,
+    /// Lines and spaces above the bottom line.
+    pub step: i32,
+    pub act: StaffAct,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum StaffAct {
+    /// Over an empty spot.
+    Hover,
+    /// A click on an empty spot.
+    Write,
+    /// A note on its way to another line or space, and whether it was let go there.
+    Move { note: Uuid, done: bool },
+}
+
+/// A note head that is being dragged up or down.
+#[derive(Clone, Copy)]
+struct HeadDrag {
+    note: Uuid,
+    measure: usize,
+    tick: Tick,
+    step: i32,
+    from: f32,
+}
+
 /// A mark above the staff that can be changed in Composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScoreMark {
@@ -177,6 +207,11 @@ pub(super) struct Viewport {
     pub edit: Option<EditView>,
     /// Where the editing cursor was drawn.
     pub edit_rect: Option<Rect>,
+    /// What the pointer does on the staff, for Composer.
+    pub staff: Option<StaffPoint>,
+    head_drag: Option<HeadDrag>,
+    /// Origin and visible part of the score when last drawn.
+    drawn: Option<(Pos2, Rect)>,
     /// The mark under the pointer.
     #[cfg(test)]
     pub hovered_mark: Option<ScoreMark>,
@@ -200,6 +235,8 @@ impl Viewport {
         self.preview_drag = None;
         self.preview_playback = None;
         self.scrollbar_drag = false;
+        self.staff = None;
+        self.head_drag = None;
         self.follow = Follow::default();
         self.glow.clear();
         self.rect = None;
@@ -227,6 +264,102 @@ impl Viewport {
     /// Whether the part can be written on a staff.
     pub fn score_clef(&self) -> bool {
         self.cache.score().is_some_and(|score| score.clef.is_some())
+    }
+
+    /// Shows a note that would be written or moved, and the fret it gets. Without a fret it can't
+    /// be played there.
+    pub fn paint_staff_note(
+        &self,
+        ui: &Ui,
+        point: StaffPoint,
+        tick: Tick,
+        found: Option<(usize, u16)>,
+        text: &str,
+    ) {
+        let Some(((origin, clip), layout)) = self.drawn.zip(self.cache.layout.as_ref()) else {
+            return;
+        };
+        let (Some(measure), Some(&start), Some(&end)) = (
+            layout.measures.get(point.measure),
+            layout.starts.get(point.measure),
+            layout.starts.get(point.measure + 1),
+        ) else {
+            return;
+        };
+        let palette = crate::ui::design::Palette::of(ui);
+        let color = if found.is_some() {
+            palette.accent
+        } else {
+            palette.warning
+        };
+        let painter = ui.painter().with_clip_rect(clip);
+        let m = layout.metrics;
+        let system = &layout.systems[measure.system];
+        let x = measure.x_at(tick as f64, start, end, 6.0 * m.unit);
+        let y = system.top + system.notes + super::staff::step_y(point.step, m.staff_gap);
+        let center = origin + egui::vec2(x, y);
+        super::staff::paint_ghost(
+            &painter,
+            center,
+            point.step,
+            m.staff_gap,
+            color.gamma_multiply(0.75),
+        );
+        if let Some((row, fret)) = found.filter(|_| layout.options.shows == Shows::Both) {
+            let y = system.top + system.staff + row as f32 * m.gap;
+            let rect =
+                Rect::from_center_size(origin + egui::vec2(x, y), egui::vec2(22.0, 18.0) * m.unit);
+            painter.rect(
+                rect,
+                rect.height() / 2.0,
+                palette.panel,
+                egui::Stroke::new(1.0_f32, color),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                fret,
+                FontId::proportional(13.0 * m.unit),
+                color,
+            );
+        }
+        // The text stands beside the note, on the side with more room.
+        let galley = painter.layout_no_wrap(
+            text.to_owned(),
+            crate::ui::design::Type::Secondary.font(),
+            palette.text,
+        );
+        let size = galley.size() + egui::vec2(12.0, 6.0);
+        let gap = 1.6 * m.staff_gap;
+        let left = if center.x + gap + size.x <= clip.right() {
+            center.x + gap
+        } else {
+            center.x - gap - size.x
+        };
+        let rect = Rect::from_min_size(egui::pos2(left, center.y - size.y / 2.0), size);
+        painter.rect(
+            rect,
+            5,
+            palette.raised,
+            egui::Stroke::new(1.0_f32, color),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, palette.text);
+    }
+
+    /// The first note head on the staff, and the distance between its lines.
+    #[cfg(test)]
+    pub fn first_head(&self) -> Option<(Pos2, f32)> {
+        let (origin, _) = self.drawn?;
+        let layout = self.cache.layout.as_ref()?;
+        layout.measures.iter().find_map(|measure| {
+            let head = measure.notation.as_ref()?.heads.first()?;
+            let system = &layout.systems[measure.system];
+            let top = system.top + system.notes;
+            let at = origin + egui::vec2(measure.x, top) + head.center.to_vec2();
+            Some((at, layout.metrics.staff_gap))
+        })
     }
 
     pub fn wheel_zoom(&self, ui: &Ui) -> Option<f32> {
@@ -288,6 +421,7 @@ impl Viewport {
             } else {
                 Shows::Tablature
             },
+            writing: self.edit.is_some(),
             techniques: display.techniques,
             source_effects: display.source_effects,
             rhythm: display.rhythm,
@@ -559,6 +693,8 @@ impl Viewport {
                 bounds: visible,
             };
             let to_content = |screen: Pos2| screen - origin.to_vec2();
+            self.drawn = Some((origin, ui.clip_rect()));
+            self.staff = None;
             let hit_at = |local: Pos2| {
                 if display.mode == Mode::Horizontal && local.x < visible.left() + layout.gutter {
                     None
@@ -738,6 +874,95 @@ impl Viewport {
                 let started = response.drag_started_by(egui::PointerButton::Primary);
                 let dragged = response.dragged_by(egui::PointerButton::Primary);
                 let clicked = response.clicked();
+                // The line or space at a point of the staff, if the staff is there.
+                let staff_step = |local: Pos2| {
+                    if options.shows == Shows::Tablature {
+                        return None;
+                    }
+                    let Some(Hit::Measure(measure) | Hit::Note { measure, .. }) = hit_at(local)
+                    else {
+                        return None;
+                    };
+                    let geometry = &layout.measures[measure];
+                    let system = &layout.systems[geometry.system];
+                    let y = local.y - system.top;
+                    let inside = (system.reach.0..=system.reach.1).contains(&y)
+                        && local.x >= geometry.x + geometry.lead;
+                    let step = super::staff::step_at(y - system.notes, layout.metrics.staff_gap);
+                    inside.then_some((measure, step))
+                };
+                if started {
+                    self.head_drag = None;
+                    let (press, now) = (
+                        ui.input(|input| input.pointer.press_origin()),
+                        response.interact_pointer_pos(),
+                    );
+                    if let Some((press, now)) = press.zip(now)
+                        // A sideways drag selects a stretch, as it does on the tablature.
+                        && (now.y - press.y).abs() >= (now.x - press.x).abs()
+                        && !ui.input(|input| input.modifiers.shift)
+                        && staff_step(to_content(press)).is_some()
+                        && let Some(Hit::Note { measure, column, glyph, id, tick }) =
+                            hit_at(to_content(press))
+                        && let Some(head) = layout.measures[measure]
+                            .notation
+                            .iter()
+                            .flat_map(|staff| &staff.heads)
+                            .find(|head| (head.column, head.glyph) == (column, glyph))
+                    {
+                        self.head_drag = Some(HeadDrag {
+                            note: id,
+                            measure,
+                            tick,
+                            step: head.step,
+                            from: press.y,
+                        });
+                    }
+                }
+                if let Some(drag) = self.head_drag {
+                    let done = response.drag_stopped_by(egui::PointerButton::Primary);
+                    if let Some(at) = response.interact_pointer_pos().filter(|_| dragged || done) {
+                        let half = layout.metrics.staff_gap / 2.0;
+                        self.staff = Some(StaffPoint {
+                            measure: drag.measure,
+                            tick: drag.tick,
+                            step: drag.step - ((at.y - drag.from) / half).round() as i32,
+                            act: StaffAct::Move {
+                                note: drag.note,
+                                done,
+                            },
+                        });
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                    }
+                    if done || !dragged {
+                        self.head_drag = None;
+                    }
+                    return None;
+                }
+                let empty = |local: Pos2| {
+                    let (measure, step) = staff_step(local)?;
+                    matches!(hit_at(local), Some(Hit::Measure(_))).then_some(StaffPoint {
+                        measure,
+                        tick: layout.seek_tick(measure, local.x),
+                        step,
+                        act: if clicked {
+                            StaffAct::Write
+                        } else {
+                            StaffAct::Hover
+                        },
+                    })
+                };
+                if !(started || dragged || ui.input(|input| input.modifiers.shift)) {
+                    let at = if clicked {
+                        response.interact_pointer_pos()
+                    } else {
+                        response.hover_pos()
+                    };
+                    self.staff = at.map(to_content).and_then(empty);
+                    if self.staff.is_some() && clicked {
+                        return None;
+                    }
+                }
                 if !(started || dragged || clicked) {
                     return None;
                 }
@@ -869,6 +1094,9 @@ impl Viewport {
                             &score.measures[measure].columns[column].events[g.event].notes[g.note];
                         let mark = &note.marks[g.mark];
                         let mut tooltip = mark.tooltip();
+                        if g.notes > 1 {
+                            tooltip.push_str(&format!("\n{} notes of the chord", g.notes));
+                        }
                         if mark.symbol == super::symbols::Symbol::Imported {
                             tooltip.push_str(&format!(
                                 "\nMeasure {} · tick {} · fret or pitch {} · note {}",
@@ -1059,7 +1287,7 @@ mod interaction_tests {
     #[test]
     fn fret_background_and_text_are_painted_above_the_playback_line() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let song = &project.song;
@@ -1127,7 +1355,7 @@ mod interaction_tests {
     #[test]
     fn only_sounding_notes_glow_and_only_the_active_measure_is_tinted() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let timeline = Timeline::new(&project.song);
@@ -1230,7 +1458,7 @@ mod interaction_tests {
     #[test]
     fn note_details_open_beside_the_pointer() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let timeline = Timeline::new(&project.song);
@@ -1291,7 +1519,7 @@ mod interaction_tests {
     #[test]
     fn preview_distinguishes_selection_alt_seek_and_playhead_drag_in_both_layouts() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let timeline = Timeline::new(&project.song);
@@ -1432,7 +1660,7 @@ mod interaction_tests {
     #[test]
     fn follow_uses_the_current_cursor_on_barline_crossings_and_repeat_jumps() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let song = &project.song;
@@ -1490,7 +1718,7 @@ mod interaction_tests {
     #[test]
     fn wrapped_top_follows_ten_systems_and_aligns_the_last_system() {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let song = &project.song;
@@ -1552,7 +1780,7 @@ mod interaction_tests {
     fn manual_follow_suspension_respects_pause_preferences_and_idle_time() {
         use egui::{Event, Modifiers, MouseWheelUnit};
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let song = &project.song;
@@ -1626,7 +1854,7 @@ mod interaction_tests {
         };
         for mode in [Mode::Wrapped, Mode::Horizontal] {
             let project = fretforge::project::Project::from_bytes(include_bytes!(
-                "../../../assets/copper-switchyard.ffsong"
+                "../../../tests/fixtures/switchyard-study.ffsong"
             ))
             .unwrap();
             let song = &project.song;
@@ -1703,7 +1931,7 @@ mod interaction_tests {
 
     fn assert_selection_gestures(mode: Mode) {
         let project = fretforge::project::Project::from_bytes(include_bytes!(
-            "../../../assets/copper-switchyard.ffsong"
+            "../../../tests/fixtures/switchyard-study.ffsong"
         ))
         .unwrap();
         let song = &project.song;

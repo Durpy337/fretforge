@@ -91,7 +91,7 @@ Read from the websites themselves on 2026-12-29. Adding one needs the user's app
 
 | Website | Finding |
 | --- | --- |
-| Mutopia Project | Best next choice. All music is public domain or Creative Commons. About 395 guitar pieces, with MIDI files that already import. |
+| Mutopia Project | Skipped by the user on 2026-12-29. All music is public domain or Creative Commons. About 395 guitar pieces, with MIDI files that already import. |
 | ClassTab | About 4,000 classical guitar tabs in plain text. It would need a text tab reader. No license was found. |
 | The Session | Traditional tunes through a documented API, in ABC format. It would need an ABC reader. The data license is not confirmed. |
 | Ultimate Guitar | Not usable. Its terms forbid robots and extraction. |

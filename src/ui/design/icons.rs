@@ -19,7 +19,6 @@ pub(crate) enum Icon {
     Community,
     Guitar,
     Composer,
-    Arrange,
     Mixer,
     Sync,
     Settings,

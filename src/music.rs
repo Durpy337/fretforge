@@ -4,6 +4,7 @@ mod articulation_validation;
 mod chord;
 mod instrument;
 mod key;
+mod names;
 mod performance;
 mod rhythm;
 mod scale;
@@ -17,6 +18,7 @@ pub use articulation::{
 pub use chord::ChordKind;
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
 pub use key::Key;
+pub use names::Chord;
 pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};
 pub use scale::{Scale, ScaleKind};

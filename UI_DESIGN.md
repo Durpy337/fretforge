@@ -205,6 +205,9 @@ The window buttons are as tall as the header, 46 px wide and touch the top and r
 - On the fretboard, a filled dot is the selected note, an accent outline is another place to play it, and a gray dot is a string in use.
 - Edits that cannot be made show a short message at the bottom left of the score for five seconds.
 
+- The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. A chosen shape has an accent edge.
+- On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them.
+
 ## 010-B Techniques, tempo and time signature
 
 - The techniques row sits below the Composer toolbar. Buttons light up when the selected note has the technique. When it does not fit, one **Techniques** button in the toolbar replaces it.
@@ -276,3 +279,9 @@ Approved 2026-12-29 as layout A.
 - Import Song keeps one order in every step: title, content that scrolls, then a fixed row of buttons. Going back is on the left. Cancel and the accent button are on the right.
 - `design::chip` shows a short fact in a quiet label. It is never a control. In a wrapped row it moves to the next line whole.
 - A track card has a check box and an arrow that opens its details. Rare and technical facts stay folded, and the count of compatibility warnings always shows.
+
+## Instrument and tuning window
+
+- One window, 680 px wide. Strings and neck on the left, what happens to the notes on the right, in one column when it is narrow. The result line, the name and the buttons stay at the bottom while the rest scrolls.
+- Changes show on the score at once. Opening the window alone changes nothing there.
+- A string box with a name that cannot be read has a red edge, and the result line says which string it is.

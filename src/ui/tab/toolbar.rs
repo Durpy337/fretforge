@@ -13,6 +13,7 @@ use super::{
 };
 use crate::ui::{
     design::{self, Icon, Palette, Type, spacing, tooltips},
+    preferences::Workspace,
     projects::{TrackSettings, Transition},
     video::sync::Projection,
 };
@@ -248,8 +249,15 @@ impl FretForge {
             &self.session.personal.arrangements,
             track.id,
         );
-        let (caption, _) =
-            tuning_selector(track, active, self.session.practice.tuning.preview(track));
+        let (caption, _) = tuning_selector(
+            track,
+            active,
+            self.session
+                .practice
+                .tuning
+                .preview(track)
+                .filter(|_| self.preferences.workspace == Workspace::Practice),
+        );
         ui.fonts_mut(|fonts| {
             fonts
                 .layout_no_wrap(caption, Type::Button.font(), egui::Color32::WHITE)
@@ -347,9 +355,13 @@ impl FretForge {
 
         let track = &mut document.project.song.tracks[viewer.track];
         if Preset::for_track(track, program).bank != 128 {
-            let choices = &mut self.session.personal.arrangements;
+            let choices = &self.session.personal.arrangements;
             let active = tuning::selected(&document.project.arrangements, choices, track.id);
-            let preview = viewer.tuning.preview(track);
+            // Only the score in Practice shows a preview.
+            let preview = viewer
+                .tuning
+                .preview(track)
+                .filter(|_| self.preferences.workspace == Workspace::Practice);
             let visual = preview.or(active);
             let (caption, label) = tuning_selector(track, active, preview);
             let button = toolbar_button(ui, &label, &caption, None, tuning_width, true, None);
@@ -361,18 +373,17 @@ impl FretForge {
                     self.session.generation.wrapping_add(viewer.tuning.revision),
                 ),
             );
-            tooltips::show(&button, details.as_str());
-            popup(&button, bounds, 295.0, "Tuning and arrangements", |ui| {
-                ui.label(details);
-                ui.separator();
-                viewer.tuning.choices(
-                    ui,
-                    track,
-                    &document.project.arrangements,
-                    choices,
-                    self.preferences.practice_instrument.as_ref(),
-                );
-            });
+            let action = if visual.is_none() && track.instrument.tuning.is_none() {
+                "Convert to guitar tab"
+            } else {
+                "Change instrument and tuning"
+            };
+            tooltips::show(&button, format!("{details}\n{action}"));
+            if button.clicked() {
+                viewer
+                    .tuning
+                    .open(track, active, self.preferences.practice_instrument.as_ref());
+            }
         }
         let before = TrackSettings::read(track);
         mix_toggle(ui, "M", "Mute", &mut track.mixer.muted);

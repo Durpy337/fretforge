@@ -6,22 +6,21 @@ pub enum Workspace {
     Home,
     Library,
     Community,
-    #[serde(alias = "SyncEditor")]
+    // Pages that no longer exist open Practice, which holds their tools.
+    #[serde(alias = "SyncEditor", alias = "Arrange")]
     Practice,
     Composer,
-    Arrange,
     Mixer,
     Settings,
 }
 
 impl Workspace {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Home,
         Self::Library,
         Self::Community,
         Self::Practice,
         Self::Composer,
-        Self::Arrange,
         Self::Mixer,
         Self::Settings,
     ];
@@ -33,7 +32,6 @@ impl Workspace {
             Self::Community => "Community",
             Self::Practice => "Practice",
             Self::Composer => "Composer",
-            Self::Arrange => "Arrange",
             Self::Mixer => "Mixer",
             Self::Settings => "Settings",
         }
@@ -47,7 +45,6 @@ impl Workspace {
             Self::Community => Icon::Community,
             Self::Practice => Icon::Guitar,
             Self::Composer => Icon::Composer,
-            Self::Arrange => Icon::Arrange,
             Self::Mixer => Icon::Mixer,
             Self::Settings => Icon::Settings,
         }
@@ -163,6 +160,12 @@ mod tests {
         let older: Preferences = serde_json::from_str(r#"{"theme":"Light"}"#).unwrap();
         assert!(older.sidebar_collapsed);
         assert!(older.look == Default::default());
+    }
+
+    #[test]
+    fn the_removed_arrange_page_opens_practice() {
+        let old: Preferences = serde_json::from_str(r#"{"workspace":"Arrange"}"#).unwrap();
+        assert!(old.workspace == Workspace::Practice);
     }
 
     #[test]

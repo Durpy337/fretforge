@@ -408,32 +408,43 @@ impl<L: Local> History<L> {
     }
 
     pub fn undo(&mut self, project: &mut Project, local: &mut L) -> Result<Option<Applied>> {
-        let Some(step) = self.undo.pop_back() else {
+        let Some(mut step) = self.undo.pop_back() else {
             return Ok(None);
         };
-        let applied = self.travel(&step, project, local, true)?;
+        let applied = self.travel(&mut step, project, local, true)?;
         self.redo.push(step);
         Ok(Some(applied))
     }
 
     pub fn redo(&mut self, project: &mut Project, local: &mut L) -> Result<Option<Applied>> {
-        let Some(step) = self.redo.pop() else {
+        let Some(mut step) = self.redo.pop() else {
             return Ok(None);
         };
-        let applied = self.travel(&step, project, local, false)?;
+        let applied = self.travel(&mut step, project, local, false)?;
         self.undo.push_back(step);
         Ok(Some(applied))
     }
 
     fn travel(
         &mut self,
-        step: &Step<L>,
+        step: &mut Step<L>,
         project: &mut Project,
         local: &mut L,
         undo: bool,
     ) -> Result<Applied> {
         let before = Snapshot::of(project);
-        if step.apply(project, undo).is_none() || project.validate().is_err() {
+        let applied = step.apply(project, undo);
+        // An arrangement saved after this step can place notes that are now gone. The step
+        // remembers those positions, so going the other way brings them back.
+        for (id, note, position) in super::drop_stale_positions(project) {
+            let pair = if undo {
+                [None, Some(position)]
+            } else {
+                [Some(position), None]
+            };
+            step.fingerings.push((id, note, pair));
+        }
+        if applied.is_none() || project.validate().is_err() {
             before.restore(project);
             self.undo.clear();
             self.redo.clear();

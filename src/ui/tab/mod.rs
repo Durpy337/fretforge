@@ -205,9 +205,82 @@ impl FretForge {
             );
             score.set_clip_rect(score_rect.intersect(ui.clip_rect()));
             self.practice_score(&mut score, recording, navigation, now);
+            if !self.session.practice.focus {
+                self.tuning_window(&score, score_rect.min);
+            }
             self.show_tempo_editor(&score);
         }
         ui.advance_cursor_after_rect(body);
+    }
+
+    /// The window for the instrument and tuning of the shown track, in Practice and Composer.
+    fn tuning_window(&mut self, ui: &Ui, corner: egui::Pos2) {
+        let Some(document) = &mut self.session.document else {
+            return;
+        };
+        let viewer = &mut self.session.practice;
+        let personal = &mut self.session.personal;
+        let song = &mut document.project.song;
+        let Some(track) = song.tracks.get(viewer.track) else {
+            return;
+        };
+        let track_id = track.id;
+        let arrangements = &mut document.project.arrangements;
+        let active = tuning::selected(arrangements, &personal.arrangements, track_id);
+        let change = viewer.tuning.show(
+            ui,
+            corner,
+            (song, arrangements, document.revision),
+            track,
+            active,
+            self.preferences.practice_instrument.as_ref(),
+        );
+        let action = match change {
+            None => return,
+            Some(tuning::Change::Select(Some(id))) => {
+                personal.arrangements.insert(track_id, id);
+                return;
+            }
+            Some(tuning::Change::Select(None)) => {
+                personal.arrangements.remove(&track_id);
+                return;
+            }
+            Some(tuning::Change::Apply(action)) => action,
+        };
+        ui.ctx().request_repaint();
+        self.preferences.practice_instrument = Some(action.settings);
+        if action.result.is_pitch_preserving() {
+            personal
+                .arrangements
+                .insert(track_id, action.result.arrangement.id);
+            arrangements.push(action.result.arrangement);
+            super::projects::Document::record_edit(&mut document.changes, &mut document.revision);
+            if action.clean_guitar_sound {
+                let track = &mut song.tracks[viewer.track];
+                track.instrument.preset = Some("gm:0:27".into());
+                self.session.playback.mix_track(viewer.track, track);
+            }
+            self.notice = "Arrangement applied.".into();
+            return;
+        }
+        match action.result.derive(&document.project) {
+            Ok(mut project) => {
+                if action.clean_guitar_sound
+                    && let Some(track) = project
+                        .song
+                        .tracks
+                        .iter_mut()
+                        .find(|track| track.id == track_id)
+                {
+                    track.instrument.preset = Some("gm:0:27".into());
+                }
+                self.request_transition(
+                    Transition::Derived(Box::new(project), Some(track_id)),
+                    ui.ctx(),
+                );
+            }
+            Err(error) => self.notice = error.to_string(),
+        }
     }
 
     fn practice_score(
@@ -227,45 +300,11 @@ impl FretForge {
         let display = &mut self.preferences.tablature;
         let personal = &mut self.session.personal;
         let old_revision = viewer.tuning.revision;
-        let mut derived = None;
         display.zoom = zoom(display.zoom);
         display.thickness = finite_range(display.thickness, 2.4, 1.0, 6.0);
         display.follow_region = finite_range(display.follow_region, 0.42, 0.25, 0.65);
         display.horizontal_anchor = finite_range(display.horizontal_anchor, 0.25, 0.10, 0.50);
 
-        if !viewer.focus
-            && let Some(track) = song.tracks.get(viewer.track)
-        {
-            let active = tuning::selected(
-                &document.project.arrangements,
-                &personal.arrangements,
-                track.id,
-            );
-            if let Some(action) = viewer.tuning.show(ui, song, track, active) {
-                let track_id = track.id;
-                self.preferences.practice_instrument = Some(action.settings);
-                if action.result.is_pitch_preserving() {
-                    let id = action.result.arrangement.id;
-                    document
-                        .project
-                        .arrangements
-                        .push(action.result.arrangement);
-                    personal.arrangements.insert(track_id, id);
-                    super::projects::Document::record_edit(
-                        &mut document.changes,
-                        &mut document.revision,
-                    );
-                    if action.clean_guitar_sound {
-                        let track = &mut song.tracks[viewer.track];
-                        track.instrument.preset = Some("gm:0:27".into());
-                        playback.mix_track(viewer.track, track);
-                    }
-                    self.notice = "Arrangement applied.".into();
-                } else {
-                    derived = Some((action.result, track_id, action.clean_guitar_sound));
-                }
-            }
-        }
         let mut recording_seek = None;
         let mut advanced_action = None;
         if let Some(navigation) = navigation {
@@ -574,26 +613,6 @@ impl FretForge {
         }
         if playing {
             ui.ctx().request_repaint();
-        }
-        if let Some((conversion, track_id, guitar_sound)) = derived {
-            match conversion.derive(&document.project) {
-                Ok(mut project) => {
-                    if guitar_sound
-                        && let Some(track) = project
-                            .song
-                            .tracks
-                            .iter_mut()
-                            .find(|track| track.id == track_id)
-                    {
-                        track.instrument.preset = Some("gm:0:27".into());
-                    }
-                    self.request_transition(
-                        Transition::Derived(Box::new(project), Some(track_id)),
-                        ui.ctx(),
-                    );
-                }
-                Err(error) => self.notice = error.to_string(),
-            }
         }
         if let Some((tick, track, from_navigation)) = recording_seek
             && self.seek_recording_from_score(tick, !from_navigation, now)

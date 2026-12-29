@@ -232,6 +232,27 @@ fn triplets_fill_three_slots_and_turn_back_into_plain_notes() {
 }
 
 #[test]
+fn undo_reaches_past_an_arrangement_saved_later() {
+    let mut desk = Desk::new(1);
+    let first = desk.write(0, 0, 2, 5, EIGHTH);
+    let second = desk.write(0, 240, 2, 7, EIGHTH);
+    desk.arrange();
+    for (id, fret) in [(first, 5), (second, 7)] {
+        desk.project.arrangements[0]
+            .fingerings
+            .insert(id, Fingering { string: 2, fret });
+    }
+    let before = desk.project.clone();
+    desk.undo();
+    assert_eq!(desk.project.arrangements[0].fingerings.len(), 1);
+    desk.undo();
+    assert!(desk.project.arrangements[0].fingerings.is_empty());
+    desk.redo();
+    desk.redo();
+    assert_eq!(desk.project, before);
+}
+
+#[test]
 fn deleting_a_note_removes_its_links_and_arranged_position() {
     let mut desk = Desk::new(1);
     let first = desk.write(0, 0, 2, 5, EIGHTH);

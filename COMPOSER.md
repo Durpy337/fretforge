@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is under way: steps 1 and 2 of 3 are built. 010-E has not started. Each step needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is built. 010-E is under way: step 1 of 4 is built. Each step needs its own approval.
 
 ## Stages
 
@@ -9,7 +9,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
 - **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff (built).
-- **010-E:** chord and scale libraries, and theory tools.
+- **010-E:** chord and scale libraries, and theory tools. Layout A (side panel, with scales on the fretboard), approved 2026-12-29. Step 1: chord and scale panel (built). Step 2: scale positions, inserted as notes. Step 3: chords in the key, naming selected notes, and intervals. Step 4: drag and drop onto the score. Dragging saved phrases waits, because it needs a place to store them.
 
 Each stage needs its own approval.
 
@@ -41,6 +41,16 @@ Licenses come from the project pages or search listings. Check the license files
 - **Fretboard:** hidden or shown by a beveled **Show Fretboard** / **Hide Fretboard** label in the middle of the bottom divider. The divider curves around the label. While hidden, the divider is the top edge of the player bar, so the score loses no space. Shown, the divider and label rise with the fretboard. The choice is remembered. Clicking a fret writes that note at the cursor. Dots show where the selected note can be played, clicking one moves it, and a string in use is dimmed. While hidden, the same choices open in a menu beside the note. Reduced motion turns off the sliding.
 
 Practice stays read-only. Saving keeps using the existing save commands, and imported source files are never written.
+
+## 010-E behavior
+
+- **Name:** the panel is called **Chords & scales**, because Library already is the page with songs.
+- **Search:** understands symbols and words, with or without a root. A name that is both a chord and a scale, such as `A minor`, stays on the open page. `src/music/names.rs` reads and writes names.
+- **Note names:** each note of a chord or scale gets its own letter. A black key as root gets the name that needs fewer sharps and flats, so B♭ major but F♯ minor.
+- **Shapes:** `shapes` in `src/arrangement/shapes.rs` lists, for each place of the root up to fret 14, the easiest shape with open strings and the easiest one that can be moved. The root is always the lowest note.
+- **Insert:** replaces the notes that start at the cursor, with the length of the notes there or the chosen length. On the piano roll, notes that sound from before keep their strings, and a shape that needs one of them is refused.
+- **Hear:** needs the Synth and stopped playback, like every note preview.
+- **Fretboard:** a scale is marked while its page of the panel is open. Notes of the song are drawn over it. Clicking a fret writes a note as before.
 
 ## 010-B behavior
 

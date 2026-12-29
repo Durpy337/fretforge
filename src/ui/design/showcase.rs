@@ -350,7 +350,6 @@ fn typography(ui: &mut Ui) {
             (Icon::Community, "People"),
             (Icon::Guitar, "Guitar"),
             (Icon::Composer, "Edit"),
-            (Icon::Arrange, "Tracks"),
             (Icon::Mixer, "Mixer"),
             (Icon::Sync, "Sync"),
             (Icon::Settings, "Setup"),

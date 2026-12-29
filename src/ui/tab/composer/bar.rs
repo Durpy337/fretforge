@@ -28,6 +28,7 @@ impl FretForge {
             .track(project)
             .map_or(composer.length, |track| composer.current_length(track));
         let on_roll = composer.roll.on;
+        let library = self.composer.library.open;
         let (undo, redo) = (composer.history.undo_label(), composer.history.redo_label());
         let editable = view.tuning(project).is_ok();
         let picks = composer.selected(project, view).is_some()
@@ -37,7 +38,7 @@ impl FretForge {
         let width = ui.available_width();
         let tuning = self
             .practice_tuning_width(ui)
-            .min(if folded { 84.0 } else { 118.0 });
+            .min(if folded { 84.0 } else { 190.0 });
         let fold = if folded {
             techniques::FOLDED_WIDTH + GAP
         } else {
@@ -209,7 +210,9 @@ impl FretForge {
                 if let Some(Some(action)) =
                     toolbar::popup(&options, bounds, 290.0, "Composer options", |ui| {
                         let mut chosen = None;
-                        for (index, group) in options_menu(current, on_roll).iter().enumerate() {
+                        for (index, group) in
+                            options_menu(current, on_roll, library).iter().enumerate()
+                        {
                             if index > 0 {
                                 ui.separator();
                             }
@@ -245,14 +248,19 @@ impl FretForge {
 type Row = (&'static str, &'static str, Command);
 
 /// Every command with its key, so nothing depends on the width of the window.
-fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
+fn options_menu(current: Length, on_roll: bool, library: bool) -> [Vec<Row>; 6] {
     let other = if on_roll {
         "Show score"
     } else {
         "Show piano roll"
     };
+    let chords = if library {
+        "Hide chords & scales"
+    } else {
+        "Show chords & scales"
+    };
     let mut groups = [
-        vec![(other, "", Command::Roll)],
+        vec![(other, "", Command::Roll), (chords, "", Command::Library)],
         vec![
             ("Add note", "N", Command::Pitch),
             ("Rest", "R", Command::Rest),

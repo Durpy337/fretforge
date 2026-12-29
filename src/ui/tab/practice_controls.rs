@@ -1129,14 +1129,9 @@ mod tests {
         let _ = ctx.run(space(), |ctx| app.practice_shortcuts(ctx));
         assert_eq!(app.session.playback.state(), State::Playing);
         let mut last = 0.0;
-        for (index, workspace) in [
-            Workspace::Mixer,
-            Workspace::Arrange,
-            Workspace::Composer,
-            Workspace::Practice,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, workspace) in [Workspace::Mixer, Workspace::Composer, Workspace::Practice]
+            .into_iter()
+            .enumerate()
         {
             app.preferences.workspace = workspace;
             assert!(app.show_transport());

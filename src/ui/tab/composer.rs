@@ -1,6 +1,7 @@
 //! Composer: writes and edits tablature. All editing rules live in `fretforge::edit`.
 mod bar;
 mod choices;
+mod library;
 mod marks;
 mod neck;
 mod roll;
@@ -46,6 +47,7 @@ pub(in crate::ui) struct ComposerTools {
     /// The same notes for the piano roll, or notes copied there.
     notes: Option<NoteClip>,
     sound: sound::Sound,
+    library: library::Library,
 }
 
 /// The first digit of a fret that may still get a second one.
@@ -250,6 +252,8 @@ enum Command {
     Respell,
     /// Switches between tablature and piano roll.
     Roll,
+    /// Shows or hides the panel with chords and scales.
+    Library,
     /// Repeats the notes selected on the piano roll right after themselves.
     Duplicate,
     Glue,
@@ -357,6 +361,8 @@ impl FretForge {
         if let Some(command) = command {
             self.composer_command(ui.ctx(), command);
         }
+        // Also for a part without strings, which gets them here.
+        self.tuning_window(ui, ui.cursor().min);
         let Some(view) = self.view() else {
             return;
         };
@@ -375,10 +381,16 @@ impl FretForge {
             composer.string = strings[0] as u32;
         }
         let edge = self.composer_dock(ui, full, view, &strings);
-        let score = Rect::from_min_max(
+        let mut score = Rect::from_min_max(
             pos2(page.left(), ui.cursor().top()),
             pos2(page.right(), edge),
         );
+        let library = self.library_width(page);
+        if library > 0.0 {
+            let panel = score.with_min_x(score.right() - library);
+            score.max.x = panel.left();
+            self.library_panel(ui, panel, view);
+        }
         // Keep the cursor in view when the window or the fretboard changes the score's size.
         if std::mem::replace(&mut self.session.composer.size, score.size()) != score.size() {
             self.session.composer.reveal = true;
@@ -732,6 +744,11 @@ impl FretForge {
         let Some(view) = self.view() else {
             return;
         };
+        if command == Command::Library {
+            let library = &mut self.composer.library;
+            library.open = !library.open;
+            return;
+        }
         let composer = &mut self.session.composer;
         composer.typed = None;
         composer.close_lists();
@@ -845,7 +862,7 @@ impl FretForge {
             }
             Command::Roll => self.toggle_roll(),
             // Only the piano roll has these.
-            Command::Duplicate | Command::Glue | Command::Connect => {}
+            Command::Duplicate | Command::Glue | Command::Connect | Command::Library => {}
             Command::Meter => self.open_mark(ScoreMark::Meter(measure as usize), None),
             Command::Key => self.open_mark(ScoreMark::Key(measure as usize), None),
             Command::Respell => self.respell(ctx, view, place),

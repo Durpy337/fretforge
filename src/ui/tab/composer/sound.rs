@@ -1,5 +1,8 @@
 //! Plays a note or a chord as it is written.
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use fretforge::{
     audio::device::Settings,
@@ -13,10 +16,15 @@ use crate::ui::audition::Audition;
 /// Each note has its own two-second measure, so any pitch is one seek away.
 const SLOT: f64 = 2.0;
 const HEARD: Duration = Duration::from_millis(900);
+/// From one note of a scale to the next.
+const STEP: Duration = Duration::from_millis(280);
 
 #[derive(Default)]
 pub(super) struct Sound {
     preview: Option<Preview>,
+    /// Notes that follow one by one, and when the next one is due.
+    run: VecDeque<Pitch>,
+    due: Option<Instant>,
 }
 
 struct Preview {
@@ -34,11 +42,22 @@ struct Preview {
 impl Sound {
     pub fn release(&mut self) {
         self.preview = None;
+        self.run.clear();
+    }
+
+    /// Plays pitches one after another.
+    pub fn play_run(&mut self, track: &Track, mut run: VecDeque<Pitch>, settings: &Settings) {
+        if let Some(first) = run.pop_front() {
+            self.play(track, &[first], settings);
+            self.run = run;
+        }
     }
 
     /// Plays pitches together.
     pub fn play(&mut self, track: &Track, pitches: &[Pitch], settings: &Settings) {
         let now = Instant::now();
+        self.run.clear();
+        self.due = None;
         let mut settings = settings.clone();
         settings.silent = false;
         let fits = self.preview.as_ref().is_some_and(|preview| {
@@ -59,9 +78,21 @@ impl Sound {
 
     /// Returns whether it needs another update soon.
     pub fn update(&mut self, now: Instant) -> bool {
-        self.preview
-            .as_mut()
-            .is_some_and(|preview| preview.update(now))
+        let Some(preview) = &mut self.preview else {
+            return false;
+        };
+        if !self.run.is_empty() && preview.waiting.is_none() {
+            // The first note may have waited for the output, so time starts when it sounds.
+            let due = *self.due.get_or_insert(now + STEP);
+            if now >= due
+                && let Some(pitch) = self.run.pop_front()
+                && let Some(slot) = preview.slot(&[pitch])
+            {
+                preview.waiting = Some((slot, now));
+                self.due = Some((due + STEP).max(now));
+            }
+        }
+        preview.update(now) || !self.run.is_empty()
     }
 }
 

@@ -8,14 +8,14 @@ use fretforge::{
     project::Project,
 };
 
-use super::{Command, Composer, FretForge, notes, roll};
+use super::{Command, Composer, FretForge, library, notes, roll};
 use crate::ui::{
     design::{self, Chrome, Icon, Palette, Type, tooltips},
     tab::toolbar::{self, GAP, HIT},
 };
 
 const HEIGHT: f32 = 38.0;
-pub(super) const FOLDED_WIDTH: f32 = 116.0;
+pub(super) const FOLDED_WIDTH: f32 = 102.0;
 
 #[derive(Clone, Copy)]
 enum Glyph {
@@ -350,6 +350,16 @@ impl FretForge {
                 } else {
                     roll::SMALL_WIDTH
                 };
+                // What is left after the switch goes to the library button. The options menu has it too.
+                let spare = space - row_width(ui) - switch - GAP;
+                let word = button_width(ui, library::TITLE, false);
+                let look_up = if spare >= word {
+                    word
+                } else if spare >= HIT {
+                    HIT
+                } else {
+                    0.0
+                };
                 let left = ui.cursor().left();
                 ui.scope(|ui| {
                     if !editable {
@@ -377,7 +387,26 @@ impl FretForge {
                     }
                 });
                 let used = ui.cursor().left() - left;
-                ui.add_space((space - used - switch).max(0.0));
+                let beside = if look_up > 0.0 { look_up + GAP } else { 0.0 };
+                ui.add_space((space - used - switch - beside).max(0.0));
+                if look_up > 0.0 && editable {
+                    let caption = if look_up > HIT { library::TITLE } else { "" };
+                    let lit = Some(self.composer.library.open);
+                    let icon = Some(Icon::Fretboard);
+                    let button = toolbar::toolbar_button(
+                        ui,
+                        library::TITLE,
+                        caption,
+                        icon,
+                        look_up,
+                        false,
+                        lit,
+                    );
+                    tooltips::show(&button, "Look up chords and scales");
+                    if button.clicked() {
+                        command = Some(Command::Library);
+                    }
+                }
                 let on = self.session.composer.roll.on;
                 if editable
                     && if wide {

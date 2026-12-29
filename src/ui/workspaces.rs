@@ -1,5 +1,4 @@
 use eframe::egui::Ui;
-use fretforge::music::Track;
 
 use super::{
     Action, FretForge,
@@ -30,34 +29,6 @@ impl FretForge {
                     }
                 });
             }),
-            Workspace::Arrange => {
-                card(ui, |ui| {
-                    ui.strong("Instruments and tunings");
-                    self.show_tracks(ui);
-                });
-                card(ui, |ui| {
-                    ui.strong("Alternative arrangements");
-                    if let Some(project) = self.project() {
-                        if project.arrangements.is_empty() {
-                            ui.label("No alternative arrangements");
-                        }
-                        for arrangement in &project.arrangements {
-                            let track = project
-                                .song
-                                .tracks
-                                .iter()
-                                .find(|track| track.id == arrangement.track_id);
-                            ui.label(format!(
-                                "{} · {} · {} mapped notes",
-                                arrangement.title,
-                                track.map_or("", |track| track.name.as_str()),
-                                arrangement.fingerings.len()
-                            ));
-                        }
-                    }
-                    ui.label("Fingering conversion, retuning, and transposition are not yet implemented.");
-                });
-            }
             Workspace::Mixer => design::page(ui, |ui| self.mix_workspace(ui)),
             Workspace::Settings => design::page(ui, |ui| {
                 self.appearance_settings(ui);
@@ -68,19 +39,6 @@ impl FretForge {
                     self.session.video.diagnostic_settings(ui);
                 });
             }),
-        }
-    }
-
-    fn show_tracks(&self, ui: &mut Ui) {
-        if let Some(project) = self.project() {
-            if project.song.tracks.is_empty() {
-                ui.label("No instrument tracks");
-            }
-            for track in &project.song.tracks {
-                track_summary(ui, track);
-            }
-        } else {
-            ui.label("No project open");
         }
     }
 
@@ -165,25 +123,5 @@ impl FretForge {
                 }
             }
         });
-    }
-}
-
-fn track_summary(ui: &mut Ui, track: &Track) {
-    ui.strong(&track.name);
-    if let Some(tuning) = &track.instrument.tuning {
-        let pitches = tuning
-            .open_strings()
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" ");
-        ui.label(format!(
-            "{} · {} · {} · {pitches}",
-            track.instrument.name,
-            super::design::count(tuning.open_strings().len(), "string"),
-            super::design::count(tuning.fret_count(), "fret")
-        ));
-    } else {
-        ui.label(&track.instrument.name);
     }
 }

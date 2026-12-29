@@ -353,6 +353,27 @@ impl<L> History<L> {
         })
     }
 
+    /// Writes a chord in a given shape, in place of the notes that start there.
+    pub fn write_chord(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        place: Place,
+        shape: &[Fingering],
+        length: Length,
+    ) -> Result<()> {
+        self.run(project, "Insert chord", place, |project| {
+            let track = view.track(project)?;
+            writable(track)?;
+            let old = notes_between(track, place, place);
+            remove(view.track_mut(project)?, old);
+            for position in shape {
+                write(project, view, place, *position, length)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Turns a chord into a rest, or splits a longer rest.
     pub fn rest(
         &mut self,

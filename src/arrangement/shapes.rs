@@ -18,6 +18,8 @@ struct Search<'a> {
     sounding: &'a BTreeSet<Pitch>,
     /// First fret of the hand.
     low: u16,
+    /// Whether the shape has no open strings, so it can move along the neck.
+    closed: bool,
     held: Vec<(usize, Fingering, Pitch)>,
     best: Option<(u32, Vec<Fingering>)>,
 }
@@ -31,6 +33,17 @@ pub fn shape(
     busy: &BTreeSet<u32>,
     sounding: &BTreeSet<Pitch>,
     on: Option<u32>,
+) -> Option<Vec<Fingering>> {
+    find(tuning, root, kind, (busy, sounding), on, false)
+}
+
+fn find(
+    tuning: &Tuning,
+    root: Pitch,
+    kind: ChordKind,
+    (busy, sounding): (&BTreeSet<u32>, &BTreeSet<Pitch>),
+    on: Option<u32>,
+    closed: bool,
 ) -> Option<Vec<Fingering>> {
     let open = tuning.open_strings();
     let mut order: Vec<u32> = (0..open.len() as u32).collect();
@@ -65,6 +78,7 @@ pub fn shape(
                 strings: strings.clone(),
                 sounding,
                 low,
+                closed,
                 held: vec![(0, Fingering { string, fret }, root)],
                 best: best.take(),
             };
@@ -73,6 +87,35 @@ pub fn shape(
         }
     }
     best.map(|(_, shape)| shape)
+}
+
+/// Shapes of a chord along the neck: for each place of the root one with open strings and one that
+/// can be moved, where they exist. `root` is in semitones above C.
+pub fn shapes(tuning: &Tuning, root: u8, kind: ChordKind) -> Vec<Vec<Fingering>> {
+    /// Above this fret the same shapes come back an octave higher.
+    const HIGHEST_ROOT: u16 = 14;
+    let free = BTreeSet::new();
+    let mut found: Vec<Vec<Fingering>> = Vec::new();
+    for (string, open) in tuning.open_strings().iter().enumerate() {
+        for fret in 0..=HIGHEST_ROOT.min(tuning.fret_count()) {
+            let pitch = Pitch(open.0.saturating_add(fret as i16));
+            if pitch.0.rem_euclid(12) != i16::from(root % 12) {
+                continue;
+            }
+            let on = Some(string as u32);
+            let find = |closed| find(tuning, pitch, kind, (&free, &BTreeSet::new()), on, closed);
+            let open = find(false).filter(|shape| shape.iter().any(|at| at.fret == 0));
+            let closed = (fret > 0).then(|| find(true)).flatten();
+            for shape in open.into_iter().chain(closed) {
+                if !found.contains(&shape) {
+                    found.push(shape);
+                }
+            }
+        }
+    }
+    let highest = |shape: &[Fingering]| shape.iter().map(|at| at.fret).max();
+    found.sort_by_key(|shape| (highest(shape), std::cmp::Reverse(shape.len())));
+    found
 }
 
 /// Every way to hold these pitches with one hand, from the head of the neck to the body. A muted
@@ -165,6 +208,7 @@ impl Search<'_> {
             for fret in std::iter::once(0).chain(hand) {
                 let pitch = Pitch(open.0.saturating_add(fret as i16));
                 if fret > self.tuning.fret_count()
+                    || self.closed && fret == 0
                     || pitch <= self.root
                     || pitch.0 > 127
                     || self.kind.step(self.root, pitch).is_none()
@@ -199,10 +243,14 @@ impl Search<'_> {
         let frets = || self.held.iter().map(|(_, at, _)| u32::from(at.fret));
         let highest = frets().max().unwrap_or(0);
         let lowest = frets().filter(|fret| *fret > 0).min().unwrap_or(0);
-        cost += highest * 10
-            + (highest - lowest) * 8
+        // A closed shape is as easy anywhere, so there only the grip itself counts.
+        cost += if self.closed {
+            highest
+        } else {
+            highest * 10 + frets().sum::<u32>()
+        };
+        cost += (highest - lowest) * 8
             + fingers(&self.held) as u32 * 4
-            + frets().sum::<u32>()
             + skipped * 60
             + (self.kind.most() - self.held.len()) as u32 * 24;
         // Open strings ring under a hand high on the neck, which rarely is what one wants.
@@ -245,6 +293,42 @@ fn fingers(held: &[(usize, Fingering, Pitch)]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chord_has_shapes_all_along_the_neck() {
+        let guitar = tuning(&[40, 45, 50, 55, 59, 64]);
+        let written = |shape: &Vec<Fingering>| {
+            (0..6)
+                .map(|string| {
+                    let at = shape.iter().find(|at| at.string == string);
+                    at.map_or("x".into(), |at| at.fret.to_string())
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let found: Vec<_> = shapes(&guitar, 9, ChordKind::Minor)
+            .iter()
+            .map(written)
+            .collect();
+        assert_eq!(found[0], "x 0 2 2 1 0");
+        assert!(found.contains(&"5 7 7 5 5 5".into()), "{found:?}");
+        assert!(found.len() >= 4, "{found:?}");
+        let major = |root| -> Vec<_> {
+            let found = shapes(&guitar, root, ChordKind::Major);
+            found.iter().map(written).collect()
+        };
+        for shape in ["x 3 2 0 1 0", "x 3 5 5 5 3", "8 10 10 9 8 8"] {
+            assert!(major(0).contains(&shape.into()), "{:?}", major(0));
+        }
+        for shape in ["3 2 0 0 0 3", "3 5 5 4 3 3"] {
+            assert!(major(7).contains(&shape.into()), "{:?}", major(7));
+        }
+        for kind in ChordKind::ALL {
+            for root in 0..12 {
+                assert!(!shapes(&guitar, root, kind).is_empty(), "{root} {kind:?}");
+            }
+        }
+    }
 
     fn tuning(open: &[i16]) -> Tuning {
         Tuning::new(open.iter().copied().map(Pitch).collect(), 24).unwrap()

@@ -16,10 +16,17 @@ pub enum ChordKind {
     Augmented,
     Add9,
     DiminishedSeventh,
+    Sixth,
+    MinorSixth,
+    Ninth,
+    MinorNinth,
+    MajorNinth,
+    SeventhSus4,
+    HalfDiminished,
 }
 
 impl ChordKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 19] = [
         Self::Power,
         Self::Major,
         Self::Minor,
@@ -32,6 +39,13 @@ impl ChordKind {
         Self::Augmented,
         Self::Add9,
         Self::DiminishedSeventh,
+        Self::Sixth,
+        Self::MinorSixth,
+        Self::Ninth,
+        Self::MinorNinth,
+        Self::MajorNinth,
+        Self::SeventhSus4,
+        Self::HalfDiminished,
     ];
 
     pub fn name(self) -> &'static str {
@@ -48,6 +62,38 @@ impl ChordKind {
             Self::Augmented => "Aug",
             Self::Add9 => "Add 9",
             Self::DiminishedSeventh => "Dim 7",
+            Self::Sixth => "6",
+            Self::MinorSixth => "Min 6",
+            Self::Ninth => "9th",
+            Self::MinorNinth => "Min 9",
+            Self::MajorNinth => "Maj 9",
+            Self::SeventhSus4 => "7 sus 4",
+            Self::HalfDiminished => "Half dim",
+        }
+    }
+
+    /// What follows the root in a chord symbol.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Power => "5",
+            Self::Major => "",
+            Self::Minor => "m",
+            Self::Seventh => "7",
+            Self::MajorSeventh => "maj7",
+            Self::MinorSeventh => "m7",
+            Self::Sus2 => "sus2",
+            Self::Sus4 => "sus4",
+            Self::Diminished => "dim",
+            Self::Augmented => "aug",
+            Self::Add9 => "add9",
+            Self::DiminishedSeventh => "dim7",
+            Self::Sixth => "6",
+            Self::MinorSixth => "m6",
+            Self::Ninth => "9",
+            Self::MinorNinth => "m9",
+            Self::MajorNinth => "maj9",
+            Self::SeventhSus4 => "7sus4",
+            Self::HalfDiminished => "m7b5",
         }
     }
 
@@ -66,7 +112,31 @@ impl ChordKind {
             Self::Augmented => &[0, 4, 8],
             Self::Add9 => &[0, 2, 4, 7],
             Self::DiminishedSeventh => &[0, 3, 6, 9],
+            Self::Sixth => &[0, 4, 7, 9],
+            Self::MinorSixth => &[0, 3, 7, 9],
+            Self::Ninth => &[0, 2, 4, 7, 10],
+            Self::MinorNinth => &[0, 2, 3, 7, 10],
+            Self::MajorNinth => &[0, 2, 4, 7, 11],
+            Self::SeventhSus4 => &[0, 5, 7, 10],
+            Self::HalfDiminished => &[0, 3, 6, 10],
         }
+    }
+
+    /// Each step with its place in the scale, which decides the letter of the note.
+    pub fn members(self) -> Vec<(u8, u8)> {
+        let degree = |step| match step {
+            0 => 1,
+            1 | 2 => 2,
+            3 | 4 => 3,
+            5 => 4,
+            6..=8 => 5,
+            9 if self != Self::DiminishedSeventh => 6,
+            _ => 7,
+        };
+        self.steps()
+            .iter()
+            .map(|step| (*step, degree(*step)))
+            .collect()
     }
 
     /// Whether the chord is still itself without this step. Guitarists often leave out the

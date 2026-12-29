@@ -5,6 +5,36 @@
 ### Window
 
 - The minimize, maximize and close buttons fill the corner of the window. With the window maximized, moving the pointer into the top right corner reaches the close button. Focus view does the same.
+- Their highlight stops above the line below the header.
+
+### Chords and scales
+
+- **Chords & scales** opens a panel beside the score in Composer, from the button next to the piano roll switch or the options menu.
+- Type a name such as `Am7`, `F# sus4` or `A minor pentatonic`, or pick the root and type from lists.
+- A chord shows its notes and several playable shapes along the neck, for the tuning of your part. **Hear** plays it, and **Insert** writes it at the cursor in place of the notes there. It is one step for undo, and works on the score and the piano roll.
+- A scale shows its notes, plays from its root up, and is marked on the Composer fretboard with the roots filled in.
+- Seven more chord types: 6, minor 6, 9, minor 9, major 9, 7sus4 and half-diminished. The Chord tool of the piano roll has them too.
+
+### Instrument and tuning
+
+- The tuning button opens one **Instrument and tuning** window. It replaces the small menu and the separate window.
+- Results update by themselves, on the score too, so there is no **Preview fingering** button. One line says whether every note fits, and **Details** has the rest.
+- Each open string has its own box. **+** and **−** add or remove a low string, and a whole tuning can be pasted into one box.
+- Keep the pitch, keep the frets, or transpose, each with a short explanation.
+- The window opens in Composer too. The old menu could not open it there.
+- Undo in Composer works past a tuning that was saved in the meantime.
+- Saved arrangements are in a list at the top of the window.
+- A part with a known tuning shows its instrument and tuning by name instead of Custom instrument.
+- Import Song uses the same fields when it arranges a track for guitar.
+
+### Sidebar
+
+- Removed the **Arrange** page. It only listed tracks and saved arrangements. The tuning button in Practice and Composer changes the tuning and holds the saved arrangements, and the Library panel lists the tracks.
+
+### Toolbar
+
+- The tuning button says "6 strings" instead of "6 str", and has more room in Composer.
+- The Composer options button is no longer cut off at the smallest window size.
 
 ### Home and Library
 

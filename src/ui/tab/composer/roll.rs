@@ -413,7 +413,7 @@ impl FretForge {
     }
 
     /// Selects notes and brings the shared cursor along.
-    fn pick_notes(&mut self, view: View, ids: Vec<Uuid>) {
+    pub(super) fn pick_notes(&mut self, view: View, ids: Vec<Uuid>) {
         self.refresh_blocks(view);
         let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
             return;

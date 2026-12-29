@@ -5,7 +5,7 @@ mod windows;
 
 use eframe::egui::{self, Color32, Context, Rect, Ui, ViewportCommand, vec2};
 
-use super::design::{self, Icon, Palette};
+use super::design::{self, Icon, Palette, spacing};
 
 const BUTTON_WIDTH: f32 = 46.0;
 pub(super) const DRAG_RESERVE: f32 = 52.0;
@@ -132,7 +132,10 @@ pub(super) fn caption_button(
         None,
         design::Chrome::Text,
         |response, color| {
-            let rect = response.rect;
+            // The header's line runs along its lower edge, so the color stops above it.
+            let mut rect = response.rect;
+            let scale = painter.pixels_per_point();
+            rect.max.y = ((rect.bottom() - spacing::BORDER) * scale).floor() / scale;
             let hovered = response.hovered() && response.enabled();
             let ink = if matches!(icon, Icon::Close) && hovered {
                 painter.rect_filled(rect, 0, Color32::from_rgb(191, 41, 54));
@@ -149,7 +152,7 @@ pub(super) fn caption_button(
             } else {
                 color
             };
-            icon.paint(&painter, rect.center(), 16.0, ink);
+            icon.paint(&painter, response.rect.center(), 16.0, ink);
         },
     );
     design::tooltips::show(&response, label);
@@ -190,5 +193,48 @@ mod tests {
             });
         }
         assert!(corner);
+    }
+
+    #[test]
+    fn a_highlight_stops_above_the_line_below_the_header() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for height in [43.0, 50.0] {
+                let ctx = Context::default();
+                design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+                ctx.set_pixels_per_point(scale);
+                let mut fills = Vec::new();
+                for _ in 0..3 {
+                    let input = RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0))),
+                        events: vec![Event::PointerMoved(pos2(20.0, 5.0))],
+                        ..Default::default()
+                    };
+                    let output = ctx.run(input, |ctx| {
+                        egui::TopBottomPanel::top("bar")
+                            .exact_height(height)
+                            .frame(egui::Frame::new())
+                            .show(ctx, |ui| {
+                                let palette = Palette::of(ui);
+                                caption_button(ui, "Close", Icon::Close, height, false, palette);
+                            });
+                    });
+                    fills = output
+                        .shapes
+                        .iter()
+                        .filter_map(|clipped| match &clipped.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.fill == Color32::from_rgb(191, 41, 54) =>
+                            {
+                                Some(rect.rect.bottom())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                }
+                assert_eq!(fills.len(), 1, "scale {scale}");
+                let line = height - spacing::BORDER;
+                assert!(fills[0] <= line && fills[0] > line - 1.0, "scale {scale}");
+            }
+        }
     }
 }

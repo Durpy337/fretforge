@@ -113,6 +113,25 @@ fn lasts(mark: &Articulation) -> bool {
     )
 }
 
+fn put_shape(
+    project: &mut Project,
+    view: View,
+    span: (Tick, Tick),
+    shape: &[Fingering],
+) -> Result<Vec<Uuid>> {
+    let starts = starts(&project.song);
+    let new = shape
+        .iter()
+        .map(|&position| {
+            let pitch = view.tuning(project)?.pitch_at(position);
+            let pitch = pitch.map_err(|error| EditError(error.to_string()))?;
+            let note = roll::plain_note(view.track(project)?, &starts, span.0, pitch);
+            Ok((span, note, Some(position)))
+        })
+        .collect::<Result<_>>()?;
+    roll::put(project, view, new)
+}
+
 impl<L> History<L> {
     /// Writes a row of equal notes and returns their first parts.
     pub fn paint(
@@ -156,16 +175,33 @@ impl<L> History<L> {
         let blocks = blocks(project, view);
         let shape = chord_shape(project, view, &blocks, span, root, kind, on)?;
         self.run(project, "Write chord", spot(&starts, at), |project| {
-            let new = shape
+            put_shape(project, view, span, &shape)
+        })
+    }
+
+    /// Writes a chord in a given shape, in place of the notes that start at the same time.
+    pub fn stamp_shape(
+        &mut self,
+        project: &mut Project,
+        view: View,
+        at: Tick,
+        ticks: u32,
+        shape: &[Fingering],
+    ) -> Result<Vec<Uuid>> {
+        let starts = starts(&project.song);
+        let span = roll::span(at, ticks, *starts.last().unwrap_or(&0));
+        self.run(project, "Insert chord", spot(&starts, at), |project| {
+            let (old, rest): (Vec<_>, Vec<_>) = blocks(project, view)
                 .into_iter()
-                .map(|position| {
-                    let pitch = view.tuning(project)?.pitch_at(position);
-                    let pitch = pitch.map_err(|error| EditError(error.to_string()))?;
-                    let note = roll::plain_note(view.track(project)?, &starts, at, pitch);
-                    Ok((span, note, Some(position)))
-                })
-                .collect::<Result<_>>()?;
-            roll::put(project, view, new)
+                .partition(|block| block.start == at);
+            let (busy, _) = taken(&rest, span);
+            if shape.iter().any(|at| busy.contains(&at.string)) {
+                return fail("The chord doesn't fit beside the notes that are playing there.");
+            }
+            if !old.is_empty() {
+                roll::erase(project, view, old)?;
+            }
+            put_shape(project, view, span, shape)
         })
     }
 

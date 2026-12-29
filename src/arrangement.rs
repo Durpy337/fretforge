@@ -2,7 +2,7 @@
 mod search;
 mod shapes;
 
-pub use shapes::{holds, neck, shape};
+pub use shapes::{holds, neck, shape, shapes};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -18,7 +18,7 @@ use crate::{
     transport::Timeline,
 };
 
-const MAX_STRINGS: usize = 128;
+pub const MAX_STRINGS: usize = 128;
 const PREFERRED_SPAN: u16 = 4;
 /// Frets of a guitar made for high notes.
 const LONG_NECK: u16 = 24;

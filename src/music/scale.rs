@@ -74,6 +74,21 @@ impl ScaleKind {
             Self::Locrian => &[0, 1, 3, 5, 6, 8, 10],
         }
     }
+
+    /// Each step with its place in the scale, which decides the letter of the note.
+    pub fn members(self) -> Vec<(u8, u8)> {
+        let degrees: &[u8] = match self {
+            Self::MajorPentatonic => &[1, 2, 3, 5, 6],
+            Self::MinorPentatonic => &[1, 3, 4, 5, 7],
+            Self::Blues => &[1, 3, 4, 5, 5, 7],
+            _ => &[1, 2, 3, 4, 5, 6, 7],
+        };
+        self.steps()
+            .iter()
+            .copied()
+            .zip(degrees.iter().copied())
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

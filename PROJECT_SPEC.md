@@ -6,7 +6,7 @@ FretForge is a standalone, free and open-source guitar tablature, composition, a
 
 Use stable Rust, egui, and eframe on Windows 10 and 11 first, with platform-independent modules where practical. Core workflows operate offline and require zero accounts, subscriptions, telemetry, or centralized services. Use coordinated dark slate and light palettes, lavender interaction accents, and distinct green playback, blue synchronization and amber marker roles. Share local Inter typography, scalable vector icons, spacing and control styles while keeping tablature metrics and zoom independent. Provide keyboard focus, readable help and reduced motion. See [UI_DESIGN.md](UI_DESIGN.md).
 
-The single-row header combines the FretForge application menu, project tabs, song search, theme and offline Help. The application menu groups New Song, Open Project and Recent, Import Song, Save Project, Save As, Export MIDI, close commands, Settings and Exit. It uses existing shortcuts and document guards. The collapsible icon rail provides Home, Library, Community, Practice, Composer, Arrange, Mixer, Sync Editor, and Settings. Keep accessible labels and tooltips in both rail modes. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
+The single-row header combines the FretForge application menu, project tabs, song search, theme and offline Help. The application menu groups New Song, Open Project and Recent, Import Song, Save Project, Save As, Export MIDI, close commands, Settings and Exit. It uses existing shortcuts and document guards. The collapsible icon rail provides Home, Library, Community, Practice, Composer, Mixer, Sync Editor, and Settings. Keep accessible labels and tooltips in both rail modes. Maintain the active song and transport state when switching workspaces. Save application preferences separately from projects.
 
 Open documents have independently reorderable tabs with stable runtime identities, editing state, playback positions and per-project settings. New and confirmed open or import operations add a tab. The shared audio output and optional recording host belong to the active session. Switching sessions stops the outgoing sources and restores the incoming session paused. Native Open focuses an already open file, Save As checks other open paths, and single-tab, bulk and shutdown guards target individual dirty documents. Closing the last tab returns to Home. See [PROJECT_SESSIONS.md](PROJECT_SESSIONS.md) and [UI_DESIGN.md](UI_DESIGN.md).
 
@@ -48,7 +48,7 @@ The audio engine uses separate melodic MIDI channels to keep simultaneous bends 
 
 ## Composition and arrangement
 
-Synchronize tablature, notation, and piano-roll editing. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
+Synchronize tablature, notation, and piano-roll editing. Composer has a panel that finds chords and scales by name, shows playable chord shapes for the current tuning, inserts them, and marks scales on the fretboard. Support note editing, quantization, chords, rests, velocities, techniques, undo/redo, and MIDI import/export. Enable FL Studio MIDI to become playable guitar tablature.
 
 Provide a dedicated articulation toolbar, context menus, and configurable keyboard shortcuts to add, remove, and customize note markings, links, curves, and spans.
 
@@ -135,7 +135,7 @@ Export MIDI writes a new type 1 file using the expanded score at its authored te
 
 ## Practice instrument and tuning controls
 
-Practice uses one toolbar for the displayed track, effective tuning, authored mute and solo, practice tools, recording synchronization and view settings. The project tab identifies the song. Tuning details are available on hover and in the tuning menu. A melodic MIDI track offers Convert to Guitar Tab, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
+Practice uses one toolbar for the displayed track, effective tuning, authored mute and solo, practice tools, recording synchronization and view settings. The project tab identifies the song. Tuning details are available on hover. The tuning button opens the Instrument and tuning window, which lists saved arrangements and shows the result of every change at once. For a track without strings, it converts the track to guitar tablature, with six-string E standard as the initial default and local preferences available after use. Named pitch-preserving alternates drive tablature and the fretboard without changing the source or audio clock. Retuning at the old fret positions and explicit transposition create a separate unsaved score. Exact MIDI timing remains available alongside the default readable visual approximation. See [Arrangement engine](ARRANGEMENT_ENGINE.md).
 
 ## Unified Import Song
 

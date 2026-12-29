@@ -248,10 +248,9 @@ pub fn event_at(track: &Track, place: Place) -> Option<&Event> {
     found
 }
 
-/// Keeps everything that refers to notes consistent after a change.
-fn repair(project: &mut Project) -> Result<()> {
-    rhythm::relink_tuplets(&mut project.song);
-    project.song.drop_broken_links()?;
+/// Takes away positions of notes that are gone, or that no longer have the pitch of that position.
+/// Returns the arrangement, the note and the position of each.
+fn drop_stale_positions(project: &mut Project) -> Vec<(Uuid, Uuid, Fingering)> {
     let pitches: std::collections::HashMap<Uuid, (Uuid, Pitch)> = project
         .song
         .tracks
@@ -264,12 +263,27 @@ fn repair(project: &mut Project) -> Result<()> {
                 .map(|note| (note.id, (track.id, note.pitch)))
         })
         .collect();
+    let mut dropped = Vec::new();
     for item in &mut project.arrangements {
         item.fingerings.retain(|id, position| {
-            pitches.get(id).is_some_and(|&(track, pitch)| {
+            let fits = pitches.get(id).is_some_and(|&(track, pitch)| {
                 track == item.track_id && item.tuning.pitch_at(*position) == Ok(pitch)
-            })
+            });
+            if !fits {
+                dropped.push((item.id, *id, *position));
+            }
+            fits
         });
+    }
+    dropped
+}
+
+/// Keeps everything that refers to notes consistent after a change.
+fn repair(project: &mut Project) -> Result<()> {
+    rhythm::relink_tuplets(&mut project.song);
+    project.song.drop_broken_links()?;
+    drop_stale_positions(project);
+    for item in &mut project.arrangements {
         drop_overlaps(&project.song, item);
     }
     Ok(())

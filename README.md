@@ -35,6 +35,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Click a tempo, time signature or key signature on the score to change it. `J` switches a note between its sharp and flat name.
 - **Write on the staff:** click a line or space to add a note, and drag it up or down to change its pitch. The app picks the string and fret.
 - **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
+- **Chords and scales:** look up a chord or scale by name, see playable chord shapes for your tuning, hear them and insert them. Scales are marked on the fretboard.
 
 ### Practice
 
@@ -127,7 +128,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 **Composer tools**
 
 - Music theory help for keys, intervals and harmony.
-- Searchable chord and scale libraries, with chord shapes that fit your instrument and tuning.
+- Scale positions you can insert as notes.
 - Drag chords, scales and phrases into a song.
 
 **Later ideas**

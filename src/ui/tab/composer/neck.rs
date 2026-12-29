@@ -70,6 +70,7 @@ impl FretForge {
         let Ok(tuning) = view.tuning(project) else {
             return;
         };
+        let scale = self.composer.library.on_neck();
         let composer = &mut self.session.composer;
         let p = Palette::of(ui);
         let selected = composer.selected(project, view);
@@ -142,11 +143,15 @@ impl FretForge {
             p.secondary,
         );
         let capo = view.capo(project);
+        let mut corner: Vec<String> = scale.iter().map(|scale| scale.title()).collect();
         if capo > 0 {
+            corner.push(format!("Capo {capo}"));
+        }
+        if !corner.is_empty() {
             painter.text(
                 dock.right_top() + vec2(-20.0, 12.0),
                 Align2::RIGHT_TOP,
-                format!("Capo {capo}"),
+                corner.join("  \u{b7}  "),
                 Type::Body.font(),
                 p.secondary,
             );
@@ -230,6 +235,23 @@ impl FretForge {
                 );
             }
         };
+        if let Some(scale) = scale {
+            for string in strings {
+                for fret in std::iter::once(0).chain(start + 1..=start + count) {
+                    let position = Fingering {
+                        string: *string as u32,
+                        fret,
+                    };
+                    let degree = tuning.pitch_at(position).ok().and_then(|p| scale.degree(p));
+                    if let (Some(degree), Some(at)) = (degree, center(position)) {
+                        // The root is filled, so patterns can be found at a glance.
+                        let fill = if degree == 0 { p.accent } else { p.canvas };
+                        let edge = Stroke::new(1.6_f32, p.accent);
+                        painter.circle(at, radius * 0.62, fill, edge);
+                    }
+                }
+            }
+        }
         // The rest of the chord, to see what the hand already holds.
         if let Ok(track) = view.track(project)
             && let Some(event) = edit::event_at(track, composer.place)

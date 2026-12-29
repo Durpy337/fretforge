@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use eframe::egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Shadow, Shape, Stroke, StrokeKind, Ui, vec2,
 };
-use fretforge::{music::Tick, transport::Position};
+use fretforge::{music::Tick, notation::Clef, transport::Position};
 use uuid::Uuid;
 
 use crate::ui::design::Type;
@@ -633,6 +633,8 @@ impl Scene<'_> {
             if system_start {
                 staff::paint_clef(painter, corner, clef, gap, palette.ink);
             }
+            let (x, signs) = self.key_signs(clef, index, system_start);
+            staff::paint_key(painter, self.at(x, top), &signs, gap, palette.ink);
             if data.meter_changed {
                 let meter = (&*data.meter.0, &*data.meter.1);
                 let at = self.at(self.meter_x(index, system_start), top);
@@ -989,8 +991,41 @@ impl Scene<'_> {
     }
 
     fn meter_x(&self, measure: usize, system_start: bool) -> f32 {
+        let signs = self.score.clef.map_or(0, |clef| {
+            self.key_signs(clef, measure, system_start).1.len()
+        });
+        self.key_x(measure, system_start) + staff::key_room(signs) * self.layout.metrics.staff_gap
+    }
+
+    fn key_x(&self, measure: usize, system_start: bool) -> f32 {
         let clef = if system_start { staff::CLEF_ROOM } else { 0.0 };
         self.layout.measures[measure].x + clef * self.layout.metrics.staff_gap
+    }
+
+    /// Where the key signature of a measure starts, and its signs. Most measures have none.
+    fn key_signs(&self, clef: Clef, measure: usize, system_start: bool) -> (f32, Vec<(i32, i8)>) {
+        let data = &self.score.measures[measure];
+        let signs = if system_start || data.old_key.is_some() {
+            staff::key_signs(clef, data.key, data.old_key)
+        } else {
+            Vec::new()
+        };
+        (self.key_x(measure, system_start), signs)
+    }
+
+    /// The key signature together with the clef in front of it, so C major can be clicked too.
+    fn key_rect(&self, clef: Clef, measure: usize, system_start: bool, top: f32) -> Option<Rect> {
+        let (x, signs) = self.key_signs(clef, measure, system_start);
+        if signs.is_empty() && !system_start {
+            return None;
+        }
+        let gap = self.layout.metrics.staff_gap;
+        let left = self.layout.measures[measure].x + 0.2 * gap;
+        let right = x + staff::key_room(signs.len()) * gap;
+        Some(Rect::from_min_max(
+            self.at(left, top - gap),
+            self.at(right, top + 5.0 * gap),
+        ))
     }
 
     fn meter_shown(&self, measure: usize, system_start: bool) -> bool {
@@ -1012,7 +1047,7 @@ impl Scene<'_> {
         }
     }
 
-    /// The time signature or tempo mark under a point on the screen.
+    /// The key, time signature or tempo mark under a point on the screen.
     pub(super) fn score_mark(
         &self,
         ui: &Ui,
@@ -1030,6 +1065,14 @@ impl Scene<'_> {
         for system in &layout.systems[layout.visible_systems(self.bounds)] {
             for index in layout.visible_measures(system, self.bounds) {
                 let geometry = &layout.measures[index];
+                if geometry.notation.is_some()
+                    && let Some(clef) = self.score.clef
+                    && let start = index == system.range.start
+                    && let Some(rect) = self.key_rect(clef, index, start, system.top + system.notes)
+                    && rect.contains(at)
+                {
+                    return Some((ScoreMark::Key(index), rect));
+                }
                 if geometry.notation.is_some() && self.score.measures[index].meter_changed {
                     let x = self.meter_x(index, index == system.range.start);
                     let corner = self.at(x, system.top + system.notes);

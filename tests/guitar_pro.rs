@@ -919,3 +919,45 @@ fn encoded_grace_transitions_preserve_sounding_events_and_frets() {
         *song
     );
 }
+
+#[test]
+fn legacy_key_signatures_are_read_with_their_changes() -> Result<(), Box<dyn std::error::Error>> {
+    use fretforge::music::Key;
+    let key = |sharps, minor| Key { sharps, minor };
+    for version in [(3, 0, 0), (4, 0, 0), (5, 1, 0)] {
+        let mut score = study();
+        let bar = score.tracks[0].measures[0].clone();
+        for number in 2..=3 {
+            let start = score.measure_headers[0].start + 3840 * (number - 1);
+            score.measure_headers.push(guitarpro::MeasureHeader {
+                number: number as u16,
+                start,
+                ..Default::default()
+            });
+            score.tracks[0].measures.push(bar.clone());
+        }
+        for (header, (sharps, minor)) in
+            score
+                .measure_headers
+                .iter_mut()
+                .zip([(-3, false), (-3, false), (4, true)])
+        {
+            header.key_signature.key = sharps;
+            header.key_signature.is_minor = minor;
+        }
+        if version.0 == 3 {
+            score.key.key = -3;
+        }
+        let bytes = score.write(version, None)?;
+        let imported = fretforge::import::import(&bytes, None)?.project;
+        let keys: Vec<_> = imported.song.measures.iter().map(|bar| bar.key).collect();
+        // The test writer only stores the key of the song in the oldest format.
+        let last = if version.0 == 3 {
+            key(-3, false)
+        } else {
+            key(4, true)
+        };
+        assert_eq!(keys, [key(-3, false), key(-3, false), last], "{version:?}");
+    }
+    Ok(())
+}

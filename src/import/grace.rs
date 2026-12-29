@@ -272,6 +272,7 @@ fn place(
             offset_ticks: (position - starts[measure]) as u32,
             duration_ticks: length,
             kind: EventKind::Chord(vec![Note {
+                spelling: None,
                 id: Uuid::new_v4(),
                 pitch,
                 fingering: Some(fingering),

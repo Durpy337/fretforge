@@ -3,7 +3,9 @@ use std::collections::VecDeque;
 
 use uuid::Uuid;
 
-use super::{EditError, Place, Result, Shift, measures::Change, repair, repair_markers, starts};
+use super::{
+    EditError, Place, Result, Shift, keys, measures::Change, repair, repair_markers, starts,
+};
 use crate::{
     music::{
         ArticulationSpan, ChannelPerformance, Event, Fingering, Measure, Scale, Song, SpareNote,
@@ -303,6 +305,7 @@ impl<L> History<L> {
         }
         let before = Snapshot::of(project);
         let result = action(project).and_then(|value| {
+            keys::forget_moved(&before.song, &mut project.song);
             repair(project)?;
             repair_markers(&before.song, project);
             project.validate()?;

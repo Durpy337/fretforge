@@ -40,6 +40,7 @@ pub(super) fn note(
         80
     });
     let mut note = Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch,
         fingering,

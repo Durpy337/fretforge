@@ -113,6 +113,7 @@ impl Preview {
                     pitches
                         .into_iter()
                         .map(|pitch| Note {
+                            spelling: None,
                             id: Uuid::new_v4(),
                             pitch,
                             fingering: None,

@@ -287,6 +287,7 @@ fn add(project: &mut Project, view: View, id: Uuid, on_beat: bool) -> Result<Pla
         ..position
     };
     let grace = Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch: tuning
             .pitch_at(position)

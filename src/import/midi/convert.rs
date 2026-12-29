@@ -8,8 +8,8 @@ use midly::MetaMessage;
 use uuid::Uuid;
 
 use crate::music::{
-    ChannelPerformance, Event as NativeEvent, EventKind, Instrument, InstrumentPreset, Measure,
-    Mixer, Note, Pitch, Song, Tempo,
+    ChannelPerformance, Event as NativeEvent, EventKind, Instrument, InstrumentPreset, Key,
+    Measure, Mixer, Note, Pitch, Song, Tempo,
 };
 
 use super::*;
@@ -25,6 +25,7 @@ const DEFAULT_METER: Meter = Meter {
 pub(super) struct Score {
     tempos: BTreeMap<Tick, u32>,
     meters: BTreeMap<Tick, Meter>,
+    keys: BTreeMap<Tick, Key>,
     markers: BTreeMap<Tick, String>,
     description: String,
     copyright: String,
@@ -124,6 +125,18 @@ impl Score {
                 let text = clean_text(text, report);
                 if !text.is_empty() {
                     self.describe(label, event, &text);
+                }
+            }
+            MetaMessage::KeySignature(sharps, minor)
+                if let Some(key) = Key::new(sharps.into(), minor) =>
+            {
+                // Tracks often repeat the key. The first one counts.
+                if *self.keys.entry(tick).or_insert(key) != key {
+                    report.warn_at(
+                        WarningKind::Metadata,
+                        "Tracks disagree about the key signature. The first one was kept.",
+                        || location(event),
+                    );
                 }
             }
             MetaMessage::KeySignature(sharps, minor) => {
@@ -292,8 +305,11 @@ impl Score {
                     || format!("native tick {next}"),
                 );
             }
+            // A key that starts inside a measure is written at the next one.
+            let key = self.keys.range(..=start).next_back();
             song.measures.push(Measure {
                 meter,
+                key: key.map_or_else(Key::default, |(_, key)| *key),
                 length_ticks: (next - start < nominal).then_some((next - start) as u32),
                 section: self.markers.remove(&start),
                 repeat_start: false,
@@ -497,6 +513,7 @@ fn add_gates(
             }
         }
         let note = Note {
+            spelling: None,
             id: Uuid::new_v4(),
             pitch: Pitch(i16::from(gate.key)),
             fingering: None,

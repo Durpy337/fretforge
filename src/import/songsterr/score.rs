@@ -253,6 +253,7 @@ pub(super) fn measures(
         };
         song.measures.push(Measure {
             meter,
+            key: Default::default(),
             length_ticks,
             section: section.map(str::to_owned),
             repeat_start: bars().any(|bar| bar.repeat_start),

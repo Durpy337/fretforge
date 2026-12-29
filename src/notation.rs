@@ -1,6 +1,7 @@
 //! How pitches are written on a staff: clefs, note names and accidentals. Nothing here draws.
 use std::collections::HashMap;
 
+pub use crate::music::Key;
 use crate::music::{Pitch, Tuning};
 
 /// A clef of a fretted instrument.
@@ -41,12 +42,23 @@ impl Clef {
         };
         name.degree - bottom
     }
-}
 
-/// A key signature: sharps, or flats below zero.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Key {
-    pub sharps: i8,
+    /// The signs of a key from left to right: the line or space of each, and 1 or -1.
+    pub fn signature(self, key: Key) -> impl Iterator<Item = (i32, i8)> {
+        const SHARPS: [i32; 7] = [8, 5, 9, 6, 3, 7, 4];
+        const FLATS: [i32; 7] = [4, 7, 3, 6, 2, 5, 1];
+        // The bass clef names each line two steps lower.
+        let lower = if self == Self::LowBass { 2 } else { 0 };
+        let (steps, sign) = if key.sharps < 0 {
+            (FLATS, -1)
+        } else {
+            (SHARPS, 1)
+        };
+        steps
+            .into_iter()
+            .take(usize::from(key.sharps.unsigned_abs()))
+            .map(move |step| (step - lower, sign))
+    }
 }
 
 /// The name of a pitch: C, D, E and so on counted up from the lowest octave, and its accidental.
@@ -55,6 +67,32 @@ pub struct Name {
     pub degree: i32,
     /// Semitones above the letter: 1 is sharp, -1 is flat.
     pub alter: i8,
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let letter = ["C", "D", "E", "F", "G", "A", "B"][self.degree.rem_euclid(7) as usize];
+        let sign = match self.alter {
+            -2 => "bb",
+            -1 => "b",
+            0 => "",
+            1 => "#",
+            _ => "x",
+        };
+        write!(f, "{letter}{sign}{}", self.degree.div_euclid(7) - 1)
+    }
+}
+
+/// The name of a pitch with a certain accidental, if there is one.
+fn name_with(pitch: Pitch, alter: i8) -> Option<Name> {
+    let natural = i32::from(pitch.0) - i32::from(alter);
+    let letter = LETTERS
+        .iter()
+        .position(|&semitones| semitones == natural.rem_euclid(12))?;
+    Some(Name {
+        degree: natural.div_euclid(12) * 7 + letter as i32,
+        alter,
+    })
 }
 
 /// Semitones of the letters above C.
@@ -70,11 +108,40 @@ impl Key {
         let fifth = low + (class - low).rem_euclid(12);
         let letter = (fifth * 4).rem_euclid(7);
         let alter = (fifth + 1).div_euclid(7);
+        // A plain A is easier to read than B double flat.
+        if alter.abs() > 1
+            && let Some(plain) = name_with(pitch, 0)
+        {
+            return plain;
+        }
         let octave = (i32::from(pitch.0) - alter - LETTERS[letter as usize]).div_euclid(12);
         Name {
             degree: octave * 7 + letter,
             alter: alter as i8,
         }
+    }
+
+    /// The name of a note. A spelling that was chosen for it wins over the key.
+    pub fn spell(self, pitch: Pitch, spelling: Option<i8>) -> Name {
+        spelling
+            .and_then(|alter| name_with(pitch, alter))
+            .unwrap_or_else(|| self.name(pitch))
+    }
+
+    /// The spelling to choose for the next name of a pitch, among those with at most one sign.
+    /// `None` inside means that the key decides. Notes such as D have no other name.
+    pub fn other_spelling(self, pitch: Pitch, spelling: Option<i8>) -> Option<Option<i8>> {
+        let usual = self.name(pitch).alter;
+        let current = self.spell(pitch, spelling).alter;
+        let mut names = vec![usual];
+        names.extend([-1, 0, 1].into_iter().filter(|&alter| alter != usual));
+        names.retain(|&alter| alter == usual || name_with(pitch, alter).is_some());
+        if names.len() < 2 {
+            return None;
+        }
+        let at = names.iter().position(|&alter| alter == current);
+        let next = names[at.map_or(0, |at| (at + 1) % names.len())];
+        Some((next != usual).then_some(next))
     }
 
     /// What the key signature does to a letter.
@@ -127,17 +194,55 @@ impl Accidentals {
 mod tests {
     use super::*;
 
+    fn major(sharps: i8) -> Key {
+        Key {
+            sharps,
+            minor: false,
+        }
+    }
+
     fn spelled(key: i8, pitch: i16) -> String {
-        let name = Key { sharps: key }.name(Pitch(pitch));
-        let sign = match name.alter {
-            -2 => "bb",
-            -1 => "b",
-            0 => "",
-            1 => "#",
-            _ => "x",
-        };
-        let letter = ["C", "D", "E", "F", "G", "A", "B"][name.degree.rem_euclid(7) as usize];
-        format!("{letter}{sign}{}", name.degree.div_euclid(7) - 1)
+        major(key).name(Pitch(pitch)).to_string()
+    }
+
+    #[test]
+    fn signatures_stand_on_the_notes_they_change() {
+        for clef in [Clef::Treble, Clef::GuitarTreble, Clef::LowBass] {
+            for sharps in -7..=7 {
+                let key = major(sharps);
+                let signs: Vec<_> = clef.signature(key).collect();
+                assert_eq!(signs.len(), usize::from(sharps.unsigned_abs()));
+                for (step, sign) in signs {
+                    // The letter on this line or space, whatever its octave.
+                    let bottom = -clef.step(Name {
+                        degree: 0,
+                        alter: 0,
+                    });
+                    assert_eq!(key.alter(bottom + step), sign);
+                    assert!((-1..=9).contains(&step));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_can_be_written_under_its_other_name() {
+        let plain = Key::default();
+        let sharp = Pitch(61);
+        assert_eq!(plain.spell(sharp, None).to_string(), "C#4");
+        assert_eq!(plain.other_spelling(sharp, None), Some(Some(-1)));
+        assert_eq!(plain.spell(sharp, Some(-1)).to_string(), "Db4");
+        assert_eq!(plain.other_spelling(sharp, Some(-1)), Some(None));
+        assert_eq!(plain.other_spelling(Pitch(62), None), None);
+        assert_eq!(plain.spell(Pitch(60), Some(1)).to_string(), "B#3");
+        assert_eq!(
+            plain.spell(Pitch(62), Some(1)).to_string(),
+            "D4",
+            "no such name"
+        );
+        // Far from C, a plain note still wins over a double sharp or double flat.
+        assert_eq!(spelled(7, 62), "D4");
+        assert_eq!(spelled(-6, 57), "A3");
     }
 
     #[test]
@@ -155,11 +260,11 @@ mod tests {
         assert_eq!(spelled(7, 60), "B#3");
         for key in -7..=7 {
             for pitch in 0..=127 {
-                let name = Key { sharps: key }.name(Pitch(pitch));
+                let name = major(key).name(Pitch(pitch));
                 let letter = LETTERS[name.degree.rem_euclid(7) as usize];
                 let sounds = name.degree.div_euclid(7) * 12 + letter + i32::from(name.alter);
                 assert_eq!(sounds, i32::from(pitch));
-                assert!(name.alter.abs() <= 2);
+                assert!(name.alter.abs() <= 1);
             }
         }
     }
@@ -167,7 +272,7 @@ mod tests {
     #[test]
     fn every_note_of_a_key_is_written_without_accidentals() {
         for sharps in -7..=7_i8 {
-            let key = Key { sharps };
+            let key = major(sharps);
             let tonic = 60 + (i16::from(sharps) * 7).rem_euclid(12);
             let mut bar = Accidentals::new(key);
             for step in [0, 2, 4, 5, 7, 9, 11] {

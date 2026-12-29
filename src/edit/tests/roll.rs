@@ -569,6 +569,7 @@ fn large_part_timings() {
                     offset_ticks: (at % 1920) as u32 + if recorded { 7 } else { 0 },
                     duration_ticks: if recorded { 100 } else { 120 },
                     kind: EventKind::Chord(vec![Note {
+                        spelling: None,
                         id,
                         pitch: Pitch(45 + (index % 12) as i16),
                         fingering: Some(Fingering {

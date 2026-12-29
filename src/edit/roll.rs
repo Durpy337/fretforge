@@ -1578,6 +1578,7 @@ pub(super) fn plain_note(track: &Track, starts: &[Tick], at: Tick, pitch: Pitch)
         .rfind(|event| (outside || Place::of(event) <= place) && !event_notes(event).is_empty())
         .map_or(notes::VELOCITY, |event| event_notes(event)[0].velocity);
     Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch,
         fingering: None,

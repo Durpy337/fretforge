@@ -13,7 +13,7 @@ use guitarpro::io::gpif as gp;
 
 use crate::{
     import::{Format, ImportError, Report, WarningKind as W, malformed},
-    music::{Contributor, Measure, Meter, Song, Tempo, Tick},
+    music::{Contributor, Key, Measure, Meter, Song, Tempo, Tick},
     project::Project,
 };
 
@@ -495,8 +495,17 @@ fn measures(
             None
         };
         starts.push(starts.last().unwrap() + Tick::from(length_ticks.unwrap_or(nominal)));
+        let key = bar
+            .key
+            .as_ref()
+            .and_then(|key| {
+                let minor = key.mode.trim().eq_ignore_ascii_case("minor");
+                Key::new(key.accidental_count, minor)
+            })
+            .unwrap_or_default();
         measures.push(Measure {
             meter,
+            key,
             length_ticks,
             repeat_start,
             repeat_end,

@@ -3,6 +3,7 @@ mod articulation;
 mod articulation_validation;
 mod chord;
 mod instrument;
+mod key;
 mod performance;
 mod rhythm;
 mod scale;
@@ -15,6 +16,7 @@ pub use articulation::{
 };
 pub use chord::ChordKind;
 pub use instrument::{Fingering, Instrument, InstrumentPreset, Pitch, Tuning, TuningError};
+pub use key::Key;
 pub use performance::{ChannelEvent, ChannelMessage, ChannelPerformance, MAX_CHANNEL_EVENTS};
 pub use rhythm::{Tuplet, TupletMember, TupletRatio, WrittenValue};
 pub use scale::{Scale, ScaleKind};
@@ -61,6 +63,8 @@ impl Meter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Measure {
     pub meter: Meter,
+    #[serde(default, skip_serializing_if = "Key::is_default")]
+    pub key: Key,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_ticks: Option<u32>,
     #[serde(default)]
@@ -108,6 +112,10 @@ pub struct Note {
     pub tie_to: Option<Uuid>,
     #[serde(default)]
     pub articulations: Vec<Articulation>,
+    /// The accidental to write instead of the one the key suggests: 1 is sharp, -1 is flat and
+    /// 0 is none. It never changes the pitch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spelling: Option<i8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +226,7 @@ impl Song {
                     beats: 4,
                     denominator: 4,
                 },
+                key: Key::default(),
                 section: None,
                 length_ticks: None,
                 ending_passes: Vec::new(),

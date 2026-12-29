@@ -468,3 +468,22 @@ fn midi_sustain_reconstructs_active_voice_on_seek_and_loop() -> TestResult {
     assert_eq!(renderer.steals, 0);
     Ok(())
 }
+
+#[test]
+fn key_signatures_are_read_from_midi_and_written_back() -> TestResult {
+    use fretforge::{midi_export, music::Key};
+    let key = |sharps, minor| Key { sharps, minor };
+    let mut song = import::import(&fixture::quarter_deck(), None)?.project.song;
+    song.measures[0].key = key(-3, true);
+    song.measures[1].key = key(2, false);
+    let exported = midi_export::export(&song)?;
+    let reloaded = import::import(&exported.bytes, None)?.project.song;
+    assert_eq!(reloaded.measures, song.measures);
+    assert!(!reloaded.description.contains("Key signature"));
+    // Going back to C major is a change as well.
+    song.measures[1].key = Key::default();
+    let exported = midi_export::export(&song)?;
+    let reloaded = import::import(&exported.bytes, None)?.project.song;
+    assert_eq!(reloaded.measures, song.measures);
+    Ok(())
+}

@@ -226,4 +226,6 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - Stems and beams move to the staff, so the rhythm row under the tablature is hidden while a staff is shown. The time signature moves there too.
 - Technique marks stay with the tablature. In notation only they stand above or beside the notes.
 - Notes, stems and signs use the score's ink color. Sounding notes take the playback color, and selected notes get an accent outline.
+- The key signature stands between the clef and the time signature. The clef and the key are one target, so C major can be clicked too.
+- The key box lists 15 keys in three rows, from the most flats to the most sharps, with Major and Minor above them.
 - Clefs come from the bundled Noto Music font. It has no sharps, rests or bass clef that work here, so `staff.rs` draws those.

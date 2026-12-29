@@ -298,7 +298,14 @@ impl Layout {
             let mut right = gutter;
             let mut end = start;
             if written {
-                measures[start].make_room(staff::CLEF_ROOM * metrics.staff_gap);
+                // A change of key has its room already.
+                let data = &score.measures[start];
+                let signs = match data.old_key {
+                    None => usize::from(data.key.sharps.unsigned_abs()),
+                    Some(_) => 0,
+                };
+                let room = staff::CLEF_ROOM + staff::key_room(signs);
+                measures[start].make_room(room * metrics.staff_gap);
             }
             while let Some(measure) = measures.get_mut(end) {
                 if options.mode == Mode::Wrapped
@@ -871,6 +878,15 @@ fn engrave(
             0
         },
     };
+    if written && let Some(old) = measure.old_key {
+        // One sign for each sharp or flat, or for each one that is taken back.
+        let signs = match measure.key.sharps {
+            0 => old.sharps,
+            sharps => sharps,
+        };
+        let room = staff::key_room(usize::from(signs.unsigned_abs()));
+        result.make_room(room * m.staff_gap);
+    }
     if written && measure.meter_changed {
         result.make_room(staff::METER_ROOM * m.staff_gap);
     }

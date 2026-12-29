@@ -166,6 +166,7 @@ fn build(passage: &Passage) -> Result<(Project, BTreeMap<Uuid, Fingering>)> {
                 fret: digits.parse()?,
             };
             let mut note = Note {
+                spelling: None,
                 id: Uuid::from_u128(1000 + written.len() as u128),
                 pitch: tuning.pitch_at(fingering)?,
                 // Playback uses this to end ringing notes. The solver ignores it.

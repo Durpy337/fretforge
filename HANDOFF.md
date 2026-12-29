@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit holds 010-D step 1. `d970f0a` before it completes 010-C2. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Branch `ui-modernization`. The latest pushed commit is `0a5fd03` (rounded rhythm). `d970f0a` before it completes 010-C2. `c9f034f` before it completes 010-C (piano roll). `133ae58` before it completes 010-A and 010-B (Composer). `a46f7b2` before it completes 009. `f04c282` before it completes 008-D.4. `6d59a1e` holds 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D5.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D5-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D6.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D6-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -25,9 +25,11 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **010-C2** is finished and pushed (`d970f0a`). Its notes are in the archive.
 
-**010-D (standard notation), step 1 (reading) is built, tried by the user and pushed.** Layout A, approved 2026-12-28 in three steps with a test app after each: reading, key signatures, writing on the staff. The same change holds two requests: frets in the note box (`4`, `4 A`), and `Alt`+wheel or `Alt+Up/Down` on the piano roll to play the same notes on other strings. Test app: `target/ui-menus/FretForge-010-D5.exe`. Its checks are in the archive. Step 2 (key signatures) was offered, and waits for the user's go-ahead.
+**010-D (standard notation):** layout A, approved 2026-12-28 in three steps with a test app after each. Step 1 (reading) is pushed. Step 2 (key signatures) is pushed. Code: `src/music/key.rs`, `src/edit/keys.rs`, `src/notation.rs`, `src/ui/tab/composer/marks.rs`. A key is stored on every measure (`Measure::key`), and a chosen spelling on the note (`Note::spelling`). Guitar Pro and MIDI import read keys, and MIDI export writes them. All checks passed (476 and 462 tests). Tried live: the key box, clicking the key on the staff, changes inside a line, both layouts and Practice. `J` on a note is covered by tests only. Step 3 (writing on the staff) waits for the user's go-ahead.
 
-**MIDI import with frets** (requested 2026-12-28) is built and pushed. `arrangement::place_on_strings` runs in `Candidate::from_imported` for every melodic part, picks a tuning and writes the frets into the notes. Checked with a MIDI file from the user (11 channels, 3,751 melodic notes, 6 without a fret). Recorded parts may overlap on a string by up to 60 ticks (`string_free` in `src/music/validation.rs`), so older builds refuse such files. MIDI songs saved earlier keep their question marks until they are imported again. **Rounded rhythm** (approved 2026-12-28) is built and pushed. `src/engraving/rounded.rs` makes a display copy with ordinary note lengths in one voice, and `TabScore::rounded` shows it for recorded parts while **Readable MIDI rhythm** is on. Clicks, glow, playback, saving and export use the recorded timing. Notes held under later ones show as short. All checks passed (466 and 452 tests). Tried live with the same file: Practice, both score views, clicking a tied note and typing a fret on it.
+**Release setup:** after 010, rename `ui-modernization` to `develop`, keep `main` for solid releases and add nightly builds. The plan is in [ROADMAP.md](ROADMAP.md). Present a summary first.
+
+**MIDI import with frets** and **rounded rhythm** are pushed (`0a5fd03`). Details are in the archive.
 
 **Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
 

@@ -2015,6 +2015,7 @@ impl FretForge {
                 }
                 self.roll_length(ctx, view, length);
             }
+            Command::Respell => self.say(ctx, "Go back to the score to switch a sharp or flat."),
             Command::Tie => self.say(ctx, "Drag the end of a note to make it longer."),
             Command::Delete | Command::Rest => {
                 if !picked.is_empty() {

@@ -1040,3 +1040,73 @@ fn tempo_changes_share_the_undo_history() {
     desk.undo();
     assert_eq!(desk.project.song.tempos[1].milli_bpm, 90_000);
 }
+
+#[test]
+fn a_key_covers_a_stretch_or_the_whole_song_and_can_be_undone() {
+    use crate::music::Key;
+    let key = |sharps| Key {
+        sharps,
+        minor: false,
+    };
+    let mut desk = Desk::new(5);
+    let sharps = |desk: &Desk| -> Vec<i8> {
+        let bars = desk.project.song.measures.iter();
+        bars.map(|bar| bar.key.sharps).collect()
+    };
+    let set = |desk: &mut Desk, measure, sharps, range| {
+        desk.history
+            .set_key(&mut desk.project, measure, key(sharps), range)
+    };
+    set(&mut desk, 3, -2, KeyRange::NextChange).unwrap();
+    set(&mut desk, 1, 4, KeyRange::NextChange).unwrap();
+    assert_eq!(sharps(&desk), [0, 4, 4, -2, -2]);
+    // A new measure takes the key of the one before it.
+    desk.history
+        .add_measure(&mut desk.project, 3, &mut ())
+        .unwrap();
+    assert_eq!(sharps(&desk), [0, 4, 4, 4, -2, -2]);
+    set(&mut desk, 2, 1, KeyRange::WholeSong).unwrap();
+    assert_eq!(sharps(&desk), [1; 6]);
+    desk.undo();
+    assert_eq!(sharps(&desk), [0, 4, 4, 4, -2, -2]);
+    desk.redo();
+    assert_eq!(sharps(&desk), [1; 6]);
+    assert!(set(&mut desk, 0, 8, KeyRange::WholeSong).is_err());
+    assert_eq!(sharps(&desk), [1; 6]);
+}
+
+#[test]
+fn a_spelling_covers_tied_notes_and_ends_when_the_note_moves() {
+    let mut desk = Desk::new(2);
+    let first = desk.write(0, 1440, 1, 4, QUARTER);
+    let second = desk
+        .history
+        .tie(&mut desk.project, desk.view, Place::new(1, 0), 1, QUARTER)
+        .map(|_| desk.note(first).tie_to.unwrap())
+        .unwrap();
+    let respell = |desk: &mut Desk, id| {
+        let near = Place::new(0, 1440);
+        desk.history
+            .respell(&mut desk.project, desk.view, near, Pick::Note(id))
+    };
+    let spelled = |desk: &Desk| [first, second].map(|id| desk.note(id).spelling);
+    respell(&mut desk, second).unwrap();
+    assert_eq!(spelled(&desk), [Some(-1); 2], "D flat");
+    respell(&mut desk, first).unwrap();
+    assert_eq!(spelled(&desk), [None; 2]);
+    desk.undo();
+    assert_eq!(spelled(&desk), [Some(-1); 2]);
+    assert_eq!(desk.note(first).pitch, Pitch(49));
+    // An open string has the name D and no other.
+    let plain = desk.write(0, 0, 2, 0, QUARTER);
+    assert!(respell(&mut desk, plain).is_err());
+
+    // Moving the note lets the key decide again.
+    let old = desk.project.song.clone();
+    let mut song = old.clone();
+    let track = &mut song.tracks[0];
+    note_mut(track, first).unwrap().pitch = Pitch(51);
+    keys::forget_moved(&old, &mut song);
+    let spelling = |id| find_note(&song.tracks[0], id).unwrap().1.spelling;
+    assert_eq!((spelling(first), spelling(second)), (None, Some(-1)));
+}

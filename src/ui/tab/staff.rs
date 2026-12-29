@@ -5,7 +5,7 @@ use eframe::egui::{
     Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
     epaint::CubicBezierShape, pos2, vec2,
 };
-use fretforge::notation::Clef;
+use fretforge::notation::{Clef, Key};
 
 use super::{
     layout::{Beam, Column, GRACE_SCALE, TupletGeometry},
@@ -23,6 +23,39 @@ const BEAM: f32 = 0.75;
 /// Room for the clef, and for a time signature.
 pub(super) const CLEF_ROOM: f32 = 3.5;
 pub(super) const METER_ROOM: f32 = 2.4;
+/// Distance between the signs of a key signature.
+const KEY_SIGN: f32 = 0.95;
+
+/// The signs that open a system or mark a change: each line or space with its accidental.
+/// Naturals only appear where C major or A minor takes over from another key.
+pub(super) fn key_signs(clef: Clef, key: Key, old: Option<Key>) -> Vec<(i32, i8)> {
+    match old {
+        Some(old) if key.sharps == 0 => clef.signature(old).map(|(step, _)| (step, 0)).collect(),
+        _ => clef.signature(key).collect(),
+    }
+}
+
+/// Room for a key signature, in staff spaces.
+pub(super) fn key_room(signs: usize) -> f32 {
+    if signs == 0 {
+        0.0
+    } else {
+        signs as f32 * KEY_SIGN + 0.8
+    }
+}
+
+pub(super) fn paint_key(
+    painter: &Painter,
+    at: Pos2,
+    signs: &[(i32, i8)],
+    gap: f32,
+    color: Color32,
+) {
+    for (index, (step, sign)) in signs.iter().enumerate() {
+        let x = (0.75 + index as f32 * KEY_SIGN) * gap;
+        paint_sign(painter, at + vec2(x, step_y(*step, gap)), *sign, gap, color);
+    }
+}
 
 pub(super) struct Head {
     pub column: usize,

@@ -21,8 +21,13 @@ use super::{
 fn the_staff_shares_columns_with_the_tablature() -> TestResult {
     let project = demo()?;
     let song = &project.song;
+    let mut keyed = song.clone();
+    for (index, measure) in keyed.measures.iter_mut().enumerate() {
+        measure.key.sharps = [-7, -7, 0, 5][index % 4];
+    }
     for track in &song.tracks {
         staff_shares_columns(song, track)?;
+        staff_shares_columns(&keyed, track)?;
     }
     Ok(())
 }
@@ -77,6 +82,52 @@ fn staff_shares_columns(song: &Song, track: &Track) -> TestResult {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn keys_decide_signs_names_and_room() -> TestResult {
+    let mut song = demo()?.song;
+    let track = song.tracks[0].clone();
+    let build = |song: &Song| TabScore::new(song, &track, &Timeline::new(song)).ok_or("score");
+    let lead = |score: &TabScore, measure: usize| {
+        let options = Options {
+            shows: Shows::Both,
+            ..options(1200.0, Mode::Horizontal)
+        };
+        Layout::new(score, options, measure_text).measures[measure].lead
+    };
+    let plain = build(&song)?;
+    song.measures[1].key.sharps = -4;
+    let keyed = build(&song)?;
+    assert!(lead(&keyed, 1) > lead(&plain, 1));
+    assert_eq!(keyed.measures[1].old_key, Some(Default::default()));
+    assert_eq!(keyed.measures[2].old_key.map(|key| key.sharps), Some(-4));
+    // Every sharp or flat of A flat major is in its signature.
+    for note in keyed.measures[1]
+        .columns
+        .iter()
+        .flat_map(|column| &column.events)
+        .flat_map(|event| &event.notes)
+    {
+        let name = note.description.split(' ').next().unwrap_or_default();
+        assert!(!name.contains('#') || note.sign.is_some(), "{name}");
+    }
+    let signs = |sharps, old: Option<i8>| {
+        let key = |sharps| fretforge::notation::Key {
+            sharps,
+            minor: false,
+        };
+        let clef = fretforge::notation::Clef::GuitarTreble;
+        super::staff::key_signs(clef, key(sharps), old.map(key))
+    };
+    assert_eq!(signs(2, Some(-3)), [(8, 1), (5, 1)]);
+    assert_eq!(
+        signs(0, Some(-2)),
+        [(4, 0), (7, 0)],
+        "naturals take it back"
+    );
+    assert!(signs(0, None).is_empty());
     Ok(())
 }
 
@@ -148,6 +199,7 @@ fn fixture(tuning: Tuning) -> Result<(Song, Track), Box<dyn std::error::Error>> 
                 .into_iter()
                 .map(|fingering| {
                     Ok(Note {
+                        spelling: None,
                         id: Uuid::new_v4(),
                         pitch: tuning.pitch_at(fingering)?,
                         fingering: Some(fingering),
@@ -462,6 +514,7 @@ fn empty_nonfretted_unresolved_and_large_dense_tracks() -> TestResult {
                 offset_ticks: slot * 15,
                 duration_ticks: 15,
                 kind: EventKind::Chord(vec![Note {
+                    spelling: None,
                     id: Uuid::from_u128(u128::from(measure) * 36 + u128::from(slot) + 1),
                     pitch: Pitch(30),
                     fingering: Some(Fingering { string: 0, fret: 0 }),
@@ -976,6 +1029,7 @@ fn native_grace_chains_and_chords_share_one_written_column() -> TestResult {
     let note = |string, fret| -> Result<Note, fretforge::music::TuningError> {
         let fingering = Fingering { string, fret };
         Ok(Note {
+            spelling: None,
             id: Uuid::new_v4(),
             pitch: tuning.pitch_at(fingering)?,
             fingering: Some(fingering),
@@ -1246,6 +1300,7 @@ fn recorded(notes: &[(u32, u32, i16, u32)]) -> TestResult<(Song, Track)> {
     let mut track = song.tracks[0].clone();
     song.measures.truncate(1);
     song.measures[0] = Measure {
+        key: Default::default(),
         meter: Meter {
             beats: 4,
             denominator: 4,
@@ -1289,6 +1344,7 @@ fn recorded(notes: &[(u32, u32, i16, u32)]) -> TestResult<(Song, Track)> {
                 offset_ticks: from % 1920,
                 duration_ticks: to - from,
                 kind: EventKind::Chord(vec![Note {
+                    spelling: None,
                     id,
                     pitch: Pitch(pitch),
                     fingering: open.map(|open| Fingering {

@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is under way: step 1 of 3 is built. 010-E has not started. Each step needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is under way: steps 1 and 2 of 3 are built. 010-E has not started. Each step needs its own approval.
 
 ## Stages
 
@@ -8,7 +8,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-B:** techniques, tempo and time signature editing in the same undo history.
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
-- **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures. Step 3: writing on the staff.
+- **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff.
 - **010-E:** chord and scale libraries, and theory tools.
 
 Each stage needs its own approval.
@@ -92,7 +92,10 @@ Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals
 
 - **Choice:** Tablature (default), Tablature and notation, or Notation only. It is one saved preference for Practice and Composer. Drums and parts without strings keep their present view.
 - **Clefs:** treble with an 8 for guitars, plain treble for high instruments, bass with an 8 for basses. `Clef::for_tuning` decides from the tuning.
-- **Accidentals:** written against C major until step 2 adds keys. A sign lasts for its measure, and a tied note repeats none.
+- **Accidentals:** written against the key of the measure. A sign lasts for its measure, and a tied note repeats none. Double sharps and double flats are never chosen.
+- **Key signatures:** `Measure::key` holds the key of every measure, like its meter, so added and deleted measures need no special care. A change shows the new key. Naturals only appear when C major or A minor takes over. A change at the start of a line is not announced at the end of the line before.
+- **Changing a key:** click the clef or the key on the staff, or use the options menu. It covers the measures up to the next change, or the whole song. It never moves a note, and it is separate from the piano roll's key and scale.
+- **Single notes:** `J` switches between sharp and flat (`Note::spelling`). Tied notes switch together. Moving a note to another pitch lets the key decide again. Notes such as D have one name, and a message says so.
 - **Voices:** with two voices the first has its stems up and the others down.
 - **Lengths:** recorded MIDI is shown in rounded lengths (`src/engraving/rounded.rs`), in one voice. Playback and the saved song keep the exact one.
 - **Editing:** clicking a note on the staff selects it, and frets can be typed as usual. In notation only, an empty spot selects a beat but no string. Writing by clicking on the staff is step 3.
@@ -101,12 +104,12 @@ Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals
 
 ## How it fits the code
 
-- `src/notation.rs` names pitches and chooses clefs and accidentals. `src/ui/tab/staff.rs` places and paints the staff from the columns, beams and tuplets of `layout.rs`.
+- `src/music/key.rs` is the key itself. `src/notation.rs` names pitches and chooses clefs, key signs and accidentals. `src/ui/tab/staff.rs` places and paints the staff from the columns, beams and tuplets of `layout.rs`.
 
-- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `reshape.rs` paints, cuts, joins and connects them, `measures.rs` changes time signatures and moves connected data and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
+- `src/edit/` holds the rules without GUI code. `rhythm.rs` keeps measures full, `notes.rs` writes, moves and deletes, `clip.rs` copies and pastes, `technique.rs` and `grace.rs` add playing techniques, `roll.rs` moves notes freely for the piano roll, `reshape.rs` paints, cuts, joins and connects them, `measures.rs` changes time signatures and moves connected data, `keys.rs` changes keys and spellings, and `history.rs` holds undo and redo. Every edit runs `Project::validate` and is taken back if it fails.
 - An undo step stores only what changed. The history keeps at most 500 steps.
 - `Track::spare` holds the notes past the end, counted from the end of the song, so measures added or deleted earlier keep them in place. Files without such notes are the same as before. Older versions open files with them, but drop them when saving. There are no new dependencies.
-- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo and time signature boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
+- `src/ui/tab/composer.rs` owns the cursor, selection and keys of each open song. `bar.rs` is the toolbar, `neck.rs` the fretboard and its label, `techniques.rs` the techniques row and menus, `marks.rs` the tempo, time signature and key boxes, `roll.rs` the piano roll, `choices.rs` the position lists and `sound.rs` the note that is heard while writing.
 - The page uses the Practice score view through `Viewport::edit`. Practice never sets it, so it stays read-only.
 - `Audition::retime_later` follows an edit at once and prepares its sound 0.45 s after the last edit, or when playback starts.
 - `Places` in `practice_controls.rs` holds the loop, bookmarks and recording loop that move with the measures.

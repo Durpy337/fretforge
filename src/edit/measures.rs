@@ -554,6 +554,7 @@ impl<L: Local> History<L> {
                     at,
                     Measure {
                         meter: like.meter,
+                        key: like.key,
                         length_ticks: None,
                         section: None,
                         repeat_start: false,

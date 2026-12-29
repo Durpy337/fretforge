@@ -152,7 +152,17 @@ pub(super) fn convert(source: gp::Song, report: &mut Report) -> Result<Project, 
     report.warn(W::Metadata, "Page layout, lyrics, chord diagrams and engraving annotations are outside native format 2 import.");
     song.measures.clear();
     let mut starts = vec![0];
+    // Older files name the first key once for the song. It lasts until a measure has its own.
+    let mut song_key = Key::new(source.key.key.into(), source.key.is_minor).unwrap_or_default();
     for h in &source.measure_headers {
+        let written = &h.key_signature;
+        let key = match Key::new(written.key.into(), written.is_minor) {
+            Some(key) if key != Key::default() => {
+                song_key = Key::default();
+                key
+            }
+            _ => song_key,
+        };
         let meter = Meter {
             beats: u8::try_from(h.time_signature.numerator).unwrap_or(0),
             denominator: u8::try_from(h.time_signature.denominator.value).unwrap_or(0),
@@ -199,6 +209,7 @@ pub(super) fn convert(source: gp::Song, report: &mut Report) -> Result<Project, 
         }
         song.measures.push(Measure {
             meter,
+            key,
             section,
             length_ticks: None,
             navigation,
@@ -616,6 +627,7 @@ fn convert_track(
                         }
                     }
                     notes.push(Note {
+                        spelling: None,
                         id,
                         pitch: Pitch(pitch),
                         velocity: n.velocity.clamp(1, 127) as u8,

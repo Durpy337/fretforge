@@ -1037,3 +1037,28 @@ fn modern_zip_rejects_unsafe_entries_size_and_corrupt_score_data() {
         .is_err()
     );
 }
+
+#[test]
+fn gpif_key_signatures_reach_every_measure() -> Result {
+    use fretforge::music::Key;
+    let xml = fixture::study()
+        .replace(
+            "<MasterBar><Time>4/4</Time>",
+            "<MasterBar><Key><AccidentalCount>-2</AccidentalCount><Mode>Minor</Mode></Key><Time>4/4</Time>",
+        )
+        .replace(
+            "<MasterBar><Time>6/8</Time>",
+            "<MasterBar><Key><AccidentalCount>99</AccidentalCount><Mode>Major</Mode></Key><Time>6/8</Time>",
+        );
+    let song = import::import(&modern::gp8(&xml), None)?.project.song;
+    let sharps = -2;
+    assert_eq!(
+        song.measures[0].key,
+        Key {
+            sharps,
+            minor: true
+        }
+    );
+    assert_eq!(song.measures[1].key, Key::default(), "not a real key");
+    Ok(())
+}

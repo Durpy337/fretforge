@@ -5,6 +5,7 @@
 mod clip;
 mod grace;
 mod history;
+mod keys;
 mod measures;
 mod notes;
 mod reshape;
@@ -17,6 +18,7 @@ mod tests;
 pub use clip::Clip;
 pub use grace::{grace, written_ticks};
 pub use history::{Applied, History, Local};
+pub use keys::KeyRange;
 pub use measures::{Loss, Shift, sync_points};
 pub use notes::{Choice, choices, free_choices, suggest};
 pub use reshape::{chord_shape, chord_strings, row};

@@ -36,6 +36,7 @@ fn open_string_study() -> Project {
     song.measures[0].section = Some("Opening".into());
     song.measures[0].repeat_start = true;
     song.measures.push(Measure {
+        key: Default::default(),
         meter: Meter {
             beats: 7,
             denominator: 8,
@@ -189,6 +190,7 @@ fn preset_track(preset: InstrumentPreset) -> Track {
 
 fn note(pitch: i16, string: u32, fret: u16) -> Note {
     Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch: Pitch(pitch),
         fingering: Some(Fingering { string, fret }),

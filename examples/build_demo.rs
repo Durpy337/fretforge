@@ -26,6 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     song.attribution.source = "Original composition for the FretForge demonstration".into();
     song.measures = (0..20)
         .map(|index| Measure {
+            key: Default::default(),
             meter: if (4..8).contains(&index) {
                 Meter {
                     beats: 7,
@@ -306,6 +307,7 @@ fn make_note(
     let id = Uuid::from_u128(*next);
     *next += 1;
     Ok(Note {
+        spelling: None,
         id,
         pitch: tuning.pitch_at(fingering)?,
         fingering: Some(fingering),

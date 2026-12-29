@@ -49,6 +49,7 @@ pub(super) struct EditPoint {
 /// A mark above the staff that can be changed in Composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScoreMark {
+    Key(usize),
     Meter(usize),
     Tempo(Tick),
 }
@@ -723,6 +724,7 @@ impl Viewport {
                     crate::ui::design::tooltips::show(
                         &response,
                         match mark {
+                            ScoreMark::Key(_) => "Change the key signature",
                             ScoreMark::Meter(_) => "Change the time signature",
                             ScoreMark::Tempo(_) => "Change the tempo",
                         },

@@ -486,3 +486,27 @@ fn tempo_editor_changes_can_be_undone_here() {
     page.press(Key::Y, Modifiers::CTRL);
     assert_eq!(page.song().tempos, after);
 }
+
+#[test]
+fn the_key_is_changed_from_the_staff_and_notes_switch_their_name() {
+    let mut page = Page::new();
+    page.app.preferences.tablature.shows = crate::ui::tab::layout::Shows::Both;
+    page.frame(vec![]);
+    let at = page.mark(ScoreMark::Key(0));
+    page.click(at);
+    assert!(page.app.composer_box_open(), "C major can be clicked too");
+    page.key(Key::Escape);
+    assert!(!page.app.composer_box_open());
+
+    page.app.session.composer.string = 1;
+    page.key(Key::J);
+    assert!(page.app.session.composer.message.is_some(), "no note yet");
+    page.key(Key::Num4);
+    let spelling = |page: &Page| page.note(0, 0, 1).spelling;
+    page.key(Key::J);
+    assert_eq!(spelling(&page), Some(-1), "D flat");
+    page.key(Key::J);
+    assert_eq!(spelling(&page), None);
+    page.press(Key::Z, Modifiers::CTRL);
+    assert_eq!(spelling(&page), Some(-1));
+}

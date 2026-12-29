@@ -251,7 +251,7 @@ fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
     } else {
         "Show piano roll"
     };
-    [
+    let mut groups = [
         vec![(other, "", Command::Roll)],
         vec![
             ("Add note", "N", Command::Pitch),
@@ -259,6 +259,7 @@ fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
             ("Tie to previous note", "T", Command::Tie),
             ("Dotted", ".", Command::Dotted),
             ("Triplet", "/", Command::Triplet),
+            ("Switch sharp or flat", "J", Command::Respell),
         ],
         vec![
             ("Shorter", "+", Command::Length(current.shorter())),
@@ -286,8 +287,14 @@ fn options_menu(current: Length, on_roll: bool) -> [Vec<Row>; 6] {
         vec![
             ("Tempo\u{2026}", "", Command::Tempo),
             ("Time signature\u{2026}", "", Command::Meter),
+            ("Key signature\u{2026}", "", Command::Key),
         ],
-    ]
+    ];
+    if on_roll {
+        // Its rows are pitches, so there is no spelling to see.
+        groups[1].retain(|(_, _, command)| *command != Command::Respell);
+    }
+    groups
 }
 
 fn word_button(ui: &mut Ui, label: &str, width: f32) -> Response {

@@ -18,6 +18,10 @@
 - In **Composer**, the switch **Tab** is now called **Score**.
 - The note box (N) also takes frets. Type `4` for fret 4 on the cursor's string, or `4 A` for fret 4 on the A string.
 - On the piano roll, hold **Alt** and turn the mouse wheel to play the same notes on other strings. This works for a chord before you write it, and for notes that are there already. Alt+Up/Down does it from the keyboard.
+- Key signatures. In Composer, click the clef or the key on the staff, or choose **Key signature** in the options menu. Pick a major or minor key, from that measure to the next change or for the whole song.
+- The key decides whether a note is written as a sharp or a flat, and only notes outside the key get a sign. Note details use the same names.
+- **Switch sharp or flat** (J) writes a selected note under its other name, such as D♭ for C♯. The sound and the fret stay the same.
+- Keys are read from Guitar Pro and MIDI files, and written to exported MIDI files. Import a file again to get its key.
 - The Tool menu can keep the root of new chords on one string.
 - The light that runs around buttons on hover no longer appears on the measure bar of the piano roll or on the X of a song tab.
 

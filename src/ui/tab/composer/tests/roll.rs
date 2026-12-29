@@ -593,6 +593,7 @@ fn notes_of_other_parts_are_shown_but_never_touched() {
         offset_ticks: 480,
         duration_ticks: 480,
         kind: fretforge::music::EventKind::Chord(vec![fretforge::music::Note {
+            spelling: None,
             id: uuid::Uuid::new_v4(),
             pitch: Pitch(pitch),
             fingering: None,

@@ -35,6 +35,7 @@ fn polyphonic(count: usize) -> Song {
             kind: EventKind::Chord(
                 (0..count)
                     .map(|i| Note {
+                        spelling: None,
                         id: Uuid::new_v4(),
                         pitch: Pitch(40 + i as i16),
                         fingering: None,

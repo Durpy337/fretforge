@@ -151,7 +151,7 @@ pub(super) fn used_strings(
 }
 
 /// A note with everything tied to it. They share one pitch and one string.
-fn chain(track: &Track, id: Uuid) -> Vec<Uuid> {
+pub(super) fn chain(track: &Track, id: Uuid) -> Vec<Uuid> {
     let links: std::collections::HashMap<Uuid, Uuid> = track
         .events
         .iter()
@@ -229,6 +229,7 @@ fn write(
         .rfind(|event| Place::of(event) <= place && !event_notes(event).is_empty())
         .map_or(VELOCITY, |event| event_notes(event)[0].velocity);
     let note = Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch,
         fingering: None,

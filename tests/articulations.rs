@@ -57,6 +57,7 @@ fn study() -> (Project, Uuid) {
                 voice: 0,
                 duration_ticks: 240,
                 kind: EventKind::Chord(vec![Note {
+                    spelling: None,
                     id,
                     pitch: Pitch(pitch),
                     fingering: None,

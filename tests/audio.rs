@@ -126,6 +126,7 @@ fn event(
 }
 fn note(pitch: i16, articulations: Vec<Articulation>) -> Note {
     Note {
+        spelling: None,
         id: Uuid::new_v4(),
         pitch: Pitch(pitch),
         fingering: None,

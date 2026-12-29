@@ -45,6 +45,9 @@ pub(super) struct MeasureData {
     pub beat_ticks: u32,
     pub beam_ticks: u32,
     pub meter_changed: bool,
+    pub key: Key,
+    /// The previous key, if it was another one.
+    pub old_key: Option<Key>,
     pub initial_tempo: u32,
     /// Beats and note value of the time signature.
     pub meter: (String, String),
@@ -117,6 +120,7 @@ pub(super) struct NoteData {
     /// The note of the song that this one shows.
     pub source: Uuid,
     pub pitch: Pitch,
+    pub spelling: Option<i8>,
     /// Whether a tie leads to this note.
     pub tied: bool,
     /// Lines and spaces above the bottom line of the staff.
@@ -412,6 +416,7 @@ impl TabScore {
                             ));
                         }
                         let glyph = NoteData {
+                            spelling: note.spelling,
                             id: note.id,
                             source: sound.source,
                             pitch: note.pitch,
@@ -488,6 +493,12 @@ impl TabScore {
                     measure.meter.denominator.to_string(),
                 ),
                 section: measure.section.clone(),
+                key: measure.key,
+                old_key: match index.checked_sub(1) {
+                    Some(before) => Some(song.measures[before].key),
+                    None => Some(Key::default()),
+                }
+                .filter(|old| old.sharps != measure.key.sharps),
                 meter_changed: index == 0 || song.measures[index - 1].meter != measure.meter,
                 beam_ticks: measure.meter.beat_ticks().unwrap_or(480)
                     * if measure.meter.denominator >= 8
@@ -585,7 +596,7 @@ impl TabScore {
 
 /// Names the notes of a measure in playing order, so that accidentals are written once.
 fn write_staff(measure: &mut MeasureData, clef: Clef) {
-    let key = Key::default();
+    let key = measure.key;
     let mut signs = Accidentals::new(key);
     for column in &mut measure.columns {
         let mut notes: Vec<_> = column
@@ -596,7 +607,11 @@ fn write_staff(measure: &mut MeasureData, clef: Clef) {
         notes.sort_by_key(|note| (!note.grace, note.onset, note.pitch));
         // Two voices on one pitch need only one sign.
         for note in notes {
-            let name = key.name(note.pitch);
+            let name = key.spell(note.pitch, note.spelling);
+            // Details call the note what the staff calls it.
+            if let Some(rest) = note.description.strip_prefix(&note.pitch.to_string()) {
+                note.description = format!("{name}{rest}");
+            }
             note.step = Some(clef.step(name));
             note.sign = signs.sign(name, note.tied);
         }

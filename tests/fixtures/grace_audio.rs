@@ -49,6 +49,7 @@ pub fn phrase(ornament: Ornament) -> Song {
     song.title = "Short Ornament Study".into();
     song.tempos[0].milli_bpm = 152_000;
     let note = |id, key, articulations| Note {
+        spelling: None,
         id,
         pitch: Pitch(key),
         fingering: None,

@@ -10,7 +10,7 @@ use crate::{
         bank::Preset,
         sequence::{ScheduledNote, Sequence},
     },
-    music::{ChannelMessage, Meter, Song, TICKS_PER_QUARTER, Tick, Track},
+    music::{ChannelMessage, Key, Meter, Song, TICKS_PER_QUARTER, Tick, Track},
 };
 
 const DRUMS: u8 = 9;
@@ -251,6 +251,7 @@ fn conductor<'a>(song: &'a Song, sequence: &Sequence) -> Result<Vec<Timed<'a>>, 
         ));
     }
     let mut prev_meter = None;
+    let mut previous_key = Key::default();
     let mut last_partial = false;
     let mut previous_tempo = 0;
     for o in sequence.order.occurrences() {
@@ -264,6 +265,17 @@ fn conductor<'a>(song: &'a Song, sequence: &Sequence) -> Result<Vec<Timed<'a>>, 
             ));
         }
         prev_meter = Some(meter);
+        if measure.key != previous_key {
+            events.push((
+                o.expanded_start,
+                0,
+                TrackEventKind::Meta(MetaMessage::KeySignature(
+                    measure.key.sharps,
+                    measure.key.minor,
+                )),
+            ));
+            previous_key = measure.key;
+        }
         last_partial = measure.length_ticks.is_some();
         if let Some(section) = &measure.section {
             events.push((

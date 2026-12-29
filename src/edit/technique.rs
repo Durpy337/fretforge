@@ -279,7 +279,7 @@ pub enum Pick<'a> {
 }
 
 impl Pick<'_> {
-    fn notes(self, track: &Track) -> Result<BTreeSet<Uuid>> {
+    pub(super) fn notes(self, track: &Track) -> Result<BTreeSet<Uuid>> {
         let ids = match self {
             Self::Note(id) => find_note(track, id).map(|_| id).into_iter().collect(),
             Self::Notes(ids) => ids

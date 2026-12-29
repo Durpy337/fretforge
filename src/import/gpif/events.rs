@@ -485,6 +485,7 @@ fn materialize(
                 hammer_origin: link.hammer,
             });
             notes.push(Note {
+                spelling: None,
                 id,
                 pitch,
                 fingering,

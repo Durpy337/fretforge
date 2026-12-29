@@ -138,6 +138,9 @@ impl Song {
                     index + 1
                 ))
             })?;
+            require(measure.key.is_valid(), || {
+                format!("Invalid key signature in measure {}.", index + 1)
+            })?;
             require(measure.repeat_end.is_none_or(|passes| passes >= 2), || {
                 format!("Invalid repeat count in measure {}.", index + 1)
             })?;
@@ -234,6 +237,10 @@ impl Song {
                     "Chords must contain at least one note.".into()
                 })?;
                 for note in notes {
+                    require(
+                        note.spelling.is_none_or(|alter| (-2..=2).contains(&alter)),
+                        || "Invalid note spelling.".into(),
+                    )?;
                     index.add_id(note.id)?;
                     require((1..=127).contains(&note.velocity), || {
                         format!("Invalid velocity for note {}.", note.id)

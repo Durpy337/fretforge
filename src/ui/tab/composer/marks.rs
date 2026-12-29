@@ -1,8 +1,8 @@
-//! The tempo and time signature boxes, opened from their marks on the score.
+//! The tempo, time signature and key signature boxes, opened from their marks on the score.
 use eframe::egui::{Context, DragValue, Key, Rect, Ui};
 use fretforge::{
-    edit::Loss,
-    music::{Meter, Tick},
+    edit::{KeyRange, Loss},
+    music::{self, Meter, Tick},
 };
 
 use super::{FretForge, choices};
@@ -33,6 +33,11 @@ enum Kind {
         onward: bool,
         /// What would be lost, once that is known.
         loss: Option<Loss>,
+    },
+    Key {
+        measure: u32,
+        key: music::Key,
+        range: KeyRange,
     },
 }
 
@@ -66,6 +71,16 @@ impl FretForge {
                     tick,
                     text: (f64::from(speed) / 1000.0).to_string(),
                     shown: false,
+                }
+            }
+            ScoreMark::Key(measure) => {
+                let Some(bar) = song.measures.get(measure) else {
+                    return;
+                };
+                Kind::Key {
+                    measure: measure as u32,
+                    key: bar.key,
+                    range: KeyRange::NextChange,
                 }
             }
             ScoreMark::Meter(measure) => {
@@ -102,6 +117,7 @@ impl FretForge {
         let height = match &open.kind {
             Kind::Tempo { .. } => 176.0,
             Kind::Meter { .. } => 250.0,
+            Kind::Key { .. } => 330.0,
         };
         let answer = choices::panel_below(ctx, score, anchor, (WIDTH, height), |ui| {
             let answer = match &mut open.kind {
@@ -124,6 +140,11 @@ impl FretForge {
                     onward,
                     loss,
                 } => meter_fields(ui, *measure, meter, other, onward, loss),
+                Kind::Key {
+                    measure,
+                    key,
+                    range,
+                } => key_fields(ui, *measure, key, range),
             };
             if ui.input(|input| input.key_pressed(Key::Escape)) {
                 return Some(Answer::Cancel);
@@ -147,6 +168,16 @@ impl FretForge {
                         history.set_tempo(project, tick, speed)
                     });
                 }
+            }
+            Kind::Key {
+                measure,
+                key,
+                range,
+            } => {
+                let (measure, key, range) = (*measure, *key, *range);
+                self.edit(ctx, |history, project, _, _| {
+                    history.set_key(project, measure, key, range)
+                });
             }
             Kind::Meter {
                 measure,
@@ -276,6 +307,47 @@ fn meter_fields(
         return answers(ui, "Change anyway", true);
     }
     answers(ui, "Apply", true)
+}
+
+/// Keys from the most flats to the most sharps, five in a row.
+fn key_fields(
+    ui: &mut Ui,
+    measure: u32,
+    key: &mut music::Key,
+    range: &mut KeyRange,
+) -> Option<Answer> {
+    ui.label(Type::Button.text(format!("Key signature at measure {}", measure + 1)));
+    design::choices(ui, &mut key.minor, &[(false, "Major"), (true, "Minor")]);
+    let all: Vec<i8> = (-music::Key::MOST..=music::Key::MOST).collect();
+    for row in all.chunks(5) {
+        let names: Vec<_> = row
+            .iter()
+            .map(|&sharps| {
+                let minor = key.minor;
+                (sharps, music::Key { sharps, minor }.tonic())
+            })
+            .collect();
+        let options: Vec<_> = names.iter().map(|(key, name)| (*key, &**name)).collect();
+        design::choices(ui, &mut key.sharps, &options);
+    }
+    ui.label(Type::Secondary.text(summary(*key)));
+    let ranges = [
+        (KeyRange::NextChange, "Until next change"),
+        (KeyRange::WholeSong, "Whole song"),
+    ];
+    design::choices(ui, range, &ranges);
+    answers(ui, "Apply", true)
+}
+
+/// Such as "E minor: 1 sharp".
+fn summary(key: music::Key) -> String {
+    let signs = usize::from(key.sharps.unsigned_abs());
+    let signs = match key.sharps {
+        0 => "no sharps or flats".into(),
+        1.. => design::count(signs, "sharp"),
+        _ => design::count(signs, "flat"),
+    };
+    format!("{}: {signs}", key.title())
 }
 
 fn warning(loss: Loss) -> String {

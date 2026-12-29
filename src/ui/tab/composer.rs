@@ -234,6 +234,9 @@ enum Command {
     GraceKey,
     Tempo,
     Meter,
+    Key,
+    /// Writes the selected notes under their other name, such as D flat for C sharp.
+    Respell,
     /// Switches between tablature and piano roll.
     Roll,
     /// Repeats the notes selected on the piano roll right after themselves.
@@ -833,6 +836,8 @@ impl FretForge {
             // Only the piano roll has these.
             Command::Duplicate | Command::Glue | Command::Connect => {}
             Command::Meter => self.open_mark(ScoreMark::Meter(measure as usize), None),
+            Command::Key => self.open_mark(ScoreMark::Key(measure as usize), None),
+            Command::Respell => self.respell(ctx, view, place),
             Command::Copy | Command::Cut => {
                 let cut = command == Command::Cut;
                 let clip = self.edit(ctx, |history, project, view, _| {
@@ -876,6 +881,13 @@ impl FretForge {
                 }
             }
         }
+    }
+
+    fn respell(&mut self, ctx: &egui::Context, view: View, near: Place) {
+        let pick = self.pick(view).unwrap_or(Pick::Notes(&[]));
+        self.edit(ctx, |history, project, view, _| {
+            history.respell(project, view, near, pick)
+        });
     }
 
     fn marks<T>(&self, view: View, read: impl FnOnce(&techniques::Marks<'_>) -> T) -> Option<T> {
@@ -1409,6 +1421,7 @@ fn input_for(key: Key, modifiers: Modifiers, repeat: bool, on_button: bool) -> O
         Key::R => Input::Do(Command::Rest),
         Key::T => Input::Do(Command::Tie),
         Key::N => Input::Do(Command::Pitch),
+        Key::J if !repeat => Input::Do(Command::Respell),
         Key::Insert => Input::Do(Command::AddMeasure { before: false }),
         Key::Delete | Key::Backspace => Input::Do(Command::Delete),
         Key::Space => Input::Play,

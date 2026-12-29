@@ -17,6 +17,7 @@ pub fn comparison(preset: Preset, library: Option<String>) -> Song {
     let mut note = |key: i16, articulations: Vec<A>| {
         next_id += 1;
         Note {
+            spelling: None,
             id: Uuid::from_u128(next_id),
             pitch: Pitch(key),
             fingering: None,

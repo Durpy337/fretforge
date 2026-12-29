@@ -348,6 +348,83 @@ impl Viewport {
         painter.galley(rect.min + egui::vec2(6.0, 3.0), galley, palette.text);
     }
 
+    /// The measure and time under a point of the score as it was last drawn.
+    pub fn place_at(&self, at: Pos2) -> Option<(usize, Tick)> {
+        let (origin, _) = self.drawn.filter(|(_, clip)| clip.contains(at))?;
+        let layout = self.cache.layout.as_ref()?;
+        let local = at - origin.to_vec2();
+        let (Hit::Measure(measure) | Hit::Note { measure, .. } | Hit::Mark { measure, .. }) =
+            layout.hit(self.cache.score()?, local)?;
+        Some((measure, layout.seek_tick(measure, local.x)))
+    }
+
+    /// Shows the stretch that dragged notes would fill, with their frets by time and row.
+    pub fn paint_drop(
+        &self,
+        ui: &Ui,
+        (from, to): (Tick, Tick),
+        notes: &[(Tick, usize, u16)],
+        fits: bool,
+    ) {
+        let Some(((origin, clip), layout)) = self.drawn.zip(self.cache.layout.as_ref()) else {
+            return;
+        };
+        let p = crate::ui::design::Palette::of(ui);
+        let color = if fits { p.accent } else { p.warning };
+        let painter = ui.painter().with_clip_rect(clip);
+        let m = layout.metrics;
+        let tab = layout.options.shows != Shows::Notation;
+        let rows = self.cache.score().map_or(6, |score| score.strings.len());
+        let x_at = |measure: usize, tick: Tick| {
+            let (start, end) = (layout.starts[measure], layout.starts[measure + 1]);
+            layout.measures[measure].x_at(tick as f64, start, end, 6.0 * m.unit)
+        };
+        let mut last = None;
+        for index in 0..layout.measures.len() {
+            let (start, end) = (layout.starts[index], layout.starts[index + 1]);
+            if end <= from || start >= to {
+                continue;
+            }
+            let system = &layout.systems[layout.measures[index].system];
+            let (top, height) = if tab {
+                (system.staff, (rows.max(1) - 1) as f32 * m.gap)
+            } else {
+                (system.notes, 4.0 * m.staff_gap)
+            };
+            let top = system.top + top;
+            let left = x_at(index, from.max(start)) - 11.0 * m.unit;
+            let right = x_at(index, to.min(end)).max(left + 22.0 * m.unit);
+            let band = Rect::from_min_max(
+                origin + egui::vec2(left, top - 10.0 * m.unit),
+                origin + egui::vec2(right, top + height + 10.0 * m.unit),
+            );
+            let edge = egui::Stroke::new(1.0_f32, color);
+            let fill = color.gamma_multiply(0.14);
+            painter.rect(band, 4, fill, edge, egui::StrokeKind::Inside);
+            let inside = |note: &&(Tick, usize, u16)| (start..end).contains(&note.0);
+            for (tick, row, fret) in notes.iter().filter(inside).filter(|_| tab) {
+                let center = origin + egui::vec2(x_at(index, *tick), top + *row as f32 * m.gap);
+                // Quick notes may need more room than there is now. The first ones are shown.
+                if last.is_some_and(|(at, x): (Tick, f32)| {
+                    at != *tick && (center.x - x).abs() < 22.0 * m.unit
+                }) {
+                    continue;
+                }
+                last = Some((*tick, center.x));
+                let pill = Rect::from_center_size(center, egui::vec2(20.0, 16.0) * m.unit);
+                let round = pill.height() / 2.0;
+                painter.rect(pill, round, p.panel, edge, egui::StrokeKind::Inside);
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    fret,
+                    FontId::proportional(12.0 * m.unit),
+                    color,
+                );
+            }
+        }
+    }
+
     /// The first note head on the staff, and the distance between its lines.
     #[cfg(test)]
     pub fn first_head(&self) -> Option<(Pos2, f32)> {

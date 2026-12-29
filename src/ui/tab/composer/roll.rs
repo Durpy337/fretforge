@@ -665,6 +665,7 @@ impl FretForge {
 
         let tool = roll.tool;
         let ticks = roll.kept.unwrap_or(composer.length.ticks());
+        let held = self.composer.library.held(tuning);
         // Where a new note starts: the grid line before the pointer.
         let slot = |at: Pos2| {
             let tick = (scale.tick(at.x) as Tick).min(long[long.len() - 1] - 1);
@@ -915,6 +916,15 @@ impl FretForge {
             ids.is_some_and(|ids| ids.contains(&block.id()))
         };
 
+        // Notes from the panel start at the grid line before the pointer.
+        let dropping = pointer.filter(|at| notes.contains(*at)).map(slot);
+        let dropping = dropping.zip(held);
+        if let Some((start, _)) = &dropping
+            && !ui.input(|input| input.pointer.primary_down())
+        {
+            act = Some(Act::Drop(*start));
+        }
+
         #[cfg(test)]
         {
             roll.drawn = Some((scale, lane));
@@ -1132,6 +1142,45 @@ impl FretForge {
                     refused = Some(reason.clone());
                 }
                 None => {}
+            }
+        }
+        // The stretch they fill can be seen even if the rows are not in view.
+        if let Some((start, (notes_held, run))) = &dropping {
+            let count = if *run { notes_held.len() as Tick } else { 1 };
+            let to = start + Tick::from(ticks) * count;
+            let color = if *run && to > end {
+                p.warning
+            } else {
+                p.accent
+            };
+            let band = notes.with_min_x(scale.x(*start as f64));
+            let band = band.with_max_x(scale.x(to as f64).max(band.left() + 2.0));
+            painter.rect_filled(band, 0, color.gamma_multiply(0.12));
+            painter.vline(band.left(), notes.y_range(), Stroke::new(1.0_f32, color));
+        }
+        for (index, (start, position)) in dropping
+            .iter()
+            .flat_map(|(start, (notes, _))| notes.iter().map(move |note| (*start, note)))
+            .enumerate()
+        {
+            let run = dropping.as_ref().is_some_and(|(_, (_, run))| *run);
+            let start = start
+                + if run {
+                    Tick::from(ticks) * index as Tick
+                } else {
+                    0
+                };
+            let to = start + Tick::from(ticks);
+            if let Ok(pitch) = tuning.pitch_at(*position) {
+                let rect = Rect::from_min_max(
+                    pos2(scale.x(start as f64) + 0.5, scale.y(pitch.0) + 0.5),
+                    pos2(scale.x(to as f64) - 0.5, scale.y(pitch.0) + row - 0.5),
+                );
+                // A scale has to end with the song.
+                let color = if run && to > end { p.warning } else { p.accent };
+                let edge = Stroke::new(1.0_f32, color);
+                let fill = color.gamma_multiply(0.45);
+                painter.rect(rect, 3, fill, edge, StrokeKind::Inside);
             }
         }
         if roll.wheel.abs() >= WHEEL {
@@ -1682,6 +1731,10 @@ impl FretForge {
                 if let Some(ids) = painted.filter(|ids| !ids.is_empty()) {
                     self.pick_notes(view, ids);
                 }
+                self.session.composer.reveal = false;
+            }
+            Act::Drop(tick) => {
+                self.drop_held(ctx, view, Some(tick));
                 self.session.composer.reveal = false;
             }
             Act::Stamp(tick, pitch) => {
@@ -2322,6 +2375,8 @@ enum Act {
     Hold(Vec<Uuid>, bool),
     Mark(ScoreMark, Rect),
     Cursor(Place),
+    /// Something from the panel was let go here.
+    Drop(Tick),
     /// Right-click on a measure.
     Menu(u32, Pos2),
     Hear(i16),

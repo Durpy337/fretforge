@@ -2,8 +2,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use eframe::egui::{
-    self, Align2, FontId, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    WidgetInfo, WidgetType, pos2, vec2,
+    self, Align2, FontId, PointerButton, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use fretforge::{
     arrangement,
@@ -30,6 +30,8 @@ const WHOLE: f32 = 92.0;
 /// Height of a fret in the diagram of a scale position.
 const FRET: f32 = 20.0;
 const TILE: f32 = 104.0;
+/// Where the parts of the panel can go.
+const DRAG: &str = "Drag it into the song";
 /// Height of a chord of the key.
 const CHORD: f32 = 40.0;
 /// Height of the lines about the selected notes.
@@ -91,6 +93,8 @@ pub(super) struct Library {
     /// The chosen position, or else the one that starts on the root.
     pub position: Option<usize>,
     pub way: Way,
+    /// What is being dragged into the song.
+    pub held: Option<Tab>,
     positions: Option<Positions>,
 }
 
@@ -208,6 +212,17 @@ impl Library {
         let found = self.shapes.as_ref().map_or(&[][..], |(_, found)| found);
         self.shape = self.shape.min(found.len().saturating_sub(1));
         found
+    }
+
+    /// The notes that are being dragged, and whether they are played one after another.
+    pub fn held(&mut self, tuning: &Tuning) -> Option<(Vec<Fingering>, bool)> {
+        match self.held? {
+            Tab::Chords => {
+                let index = self.shape;
+                Some((self.shapes(tuning).get(index)?.clone(), false))
+            }
+            Tab::Scales => Some((self.way.along(&self.run(tuning)?), true)),
+        }
     }
 
     fn contents(&mut self, ui: &mut Ui, tuning: &Tuning, on_neck: bool) -> Option<Act> {
@@ -334,7 +349,11 @@ impl Library {
             Tab::Scales => {
                 // A diagram stands in for a hidden fretboard.
                 if let Some(run) = run.filter(|_| !on_neck) {
-                    position_diagram(ui, tuning, self.scale(), &run, self.left);
+                    let drawn = position_diagram(ui, tuning, self.scale(), &run, self.left);
+                    tooltips::show(&drawn, DRAG);
+                    if grip(&drawn) {
+                        self.held = Some(Tab::Scales);
+                    }
                 }
                 if on_neck {
                     ui.label(Type::Secondary.text("Its notes are marked on the fretboard below."));
@@ -360,13 +379,17 @@ impl Library {
         );
         let chords = key.chords();
         let mut picked = None;
+        let mut held = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             let count = chords.len() as f32;
             let width = (ui.available_width() - GAP * (count - 1.0)) / count;
             for on in chords {
                 let chosen = on.chord == self.chord();
-                if key_chord(ui, on, key, chosen, width).clicked() {
+                let button = key_chord(ui, on, key, chosen, width);
+                let dragged = button.drag_started_by(PointerButton::Primary);
+                held |= dragged;
+                if dragged || button.clicked() {
                     picked = Some(on.chord);
                 }
             }
@@ -376,7 +399,10 @@ impl Library {
             self.shape = 0;
             self.search.clear();
         }
-        picked.is_some()
+        if held {
+            self.held = Some(Tab::Chords);
+        }
+        picked.is_some() && !held
     }
 
     /// Steps along the neck and chooses the direction. Returns the chosen position.
@@ -391,6 +417,7 @@ impl Library {
         };
         let (low, high) = arrangement::span(&run);
         let mut next = index;
+        let mut held = false;
         ui.horizontal(|ui| {
             let step = |ui: &mut Ui, label, icon, enabled| {
                 let button = |ui: &mut Ui| toolbar::icon_control(ui, label, icon, None).clicked();
@@ -401,8 +428,14 @@ impl Library {
             }
             let gaps = 2.0 * ui.spacing().item_spacing.x;
             let room = (ui.available_width() - toolbar::HIT - WHOLE - gaps).max(0.0);
-            let (rect, label) =
-                ui.allocate_exact_size(vec2(room, toolbar::HIT), Sense::focusable_noninteractive());
+            let (rect, label) = ui.allocate_exact_size(
+                vec2(room, toolbar::HIT),
+                if whole {
+                    Sense::focusable_noninteractive()
+                } else {
+                    Sense::drag()
+                },
+            );
             let text = if whole {
                 "Every note".into()
             } else {
@@ -413,7 +446,8 @@ impl Library {
                 WidgetInfo::labeled(WidgetType::Label, true, format!("{text}, {place}"))
             });
             if !whole {
-                tooltips::show(&label, place);
+                tooltips::show(&label, format!("{place}\n{DRAG}"));
+                held |= grip(&label);
             }
             ui.painter().text(
                 rect.center(),
@@ -433,6 +467,9 @@ impl Library {
         });
         if next != index {
             self.position = Some(next);
+        }
+        if held {
+            self.held = Some(Tab::Scales);
         }
         self.whole = whole;
         if whole {
@@ -458,6 +495,7 @@ impl Library {
         let mut order = score::string_order(tuning.open_strings());
         order.reverse();
         let mut picked = None;
+        let mut held = false;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             // Many strings need wider diagrams.
@@ -467,7 +505,10 @@ impl Library {
                 ui.horizontal(|ui| {
                     for (column, shape) in tiles.iter().enumerate() {
                         let index = row * columns + column;
-                        if diagram(ui, &order, shape, (index == chosen, left), width).clicked() {
+                        let tile = diagram(ui, &order, shape, (index == chosen, left), width);
+                        let dragged = tile.drag_started_by(PointerButton::Primary);
+                        held |= dragged;
+                        if dragged || tile.clicked() {
                             picked = Some(index);
                         }
                     }
@@ -477,7 +518,10 @@ impl Library {
         if let Some(index) = picked {
             self.shape = index;
         }
-        picked.is_some()
+        if held {
+            self.held = Some(Tab::Chords);
+        }
+        picked.is_some() && !held
     }
 }
 
@@ -488,7 +532,7 @@ fn plain(title: &str) -> String {
 
 /// A small button with a chord and its place in the key.
 fn key_chord(ui: &mut Ui, on: KeyChord, key: Key, selected: bool, width: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CHORD), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CHORD), Sense::click_and_drag());
     let symbol = on.chord.symbol_in(key);
     response.widget_info(|| {
         let name = format!("{symbol}, {}", on.numeral);
@@ -532,7 +576,7 @@ fn key_chord(ui: &mut Ui, on: KeyChord, key: Key, selected: bool, width: f32) ->
         }
     }
     let notes = on.chord.notes_in(key).join("  ");
-    tooltips::show(&response, format!("{symbol}\n{notes}"));
+    tooltips::show(&response, format!("{symbol}\n{notes}\n{DRAG}"));
     response
 }
 
@@ -553,6 +597,14 @@ pub(super) fn describe(pitches: &[Pitch], key: Key) -> Option<(String, String)> 
         _ => named.unwrap_or_else(|| "No common chord".into()),
     };
     Some((title, music::note_names(&each, key).join("  ")))
+}
+
+/// Shows that something can be dragged. Returns whether a drag begins.
+fn grip(response: &Response) -> bool {
+    if response.hovered() {
+        response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    response.drag_started_by(PointerButton::Primary)
 }
 
 /// The frets of a shape from the lowest string up, such as `x 0 2 2 1 0`.
@@ -577,20 +629,26 @@ fn mirrored(board: Rect, along: f32, left: bool) -> f32 {
 }
 
 /// A position drawn like a chord diagram, with the roots filled in.
-fn position_diagram(ui: &mut Ui, tuning: &Tuning, scale: Scale, run: &[Fingering], left: bool) {
+fn position_diagram(
+    ui: &mut Ui,
+    tuning: &Tuning,
+    scale: Scale,
+    run: &[Fingering],
+    left: bool,
+) -> Response {
     let mut order = score::string_order(tuning.open_strings());
     order.reverse();
     let (low, high) = arrangement::span(run);
     let first = if high <= FRETS { 1 } else { low.max(1) };
     let rows = FRETS.max((high + 1).saturating_sub(first));
     let size = vec2(ui.available_width(), 44.0 + FRET * f32::from(rows));
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
     response.widget_info(|| {
         let text = format!("{}, frets {low} to {high}", scale.title());
         WidgetInfo::labeled(WidgetType::Image, true, text)
     });
     if !ui.is_rect_visible(rect) {
-        return;
+        return response;
     }
     let p = Palette::of(ui);
     let painter = ui.painter();
@@ -618,6 +676,7 @@ fn position_diagram(ui: &mut Ui, tuning: &Tuning, scale: Scale, run: &[Fingering
             painter.circle(pos2(x, y), size, fill, Stroke::new(1.6_f32, p.accent));
         }
     }
+    response
 }
 
 /// Two lines about the selected notes. They keep their place when nothing is selected.
@@ -672,7 +731,7 @@ fn diagram(
     (selected, left): (bool, bool),
     width: f32,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, TILE), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TILE), Sense::click_and_drag());
     let name = written(order, shape);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, &name));
     design::no_sweep(&response);
@@ -736,7 +795,7 @@ fn diagram(
             }
         }
     }
-    tooltips::show(&response, name);
+    tooltips::show(&response, format!("{name}\n{DRAG}"));
     response
 }
 
@@ -941,6 +1000,11 @@ impl FretForge {
 
     /// Writes the chosen shape at the cursor, in place of the notes that start there.
     pub(super) fn insert_chord(&mut self, ctx: &egui::Context, view: View) {
+        self.put_chord(ctx, view, None);
+    }
+
+    /// Like [`Self::insert_chord`]. The piano roll can write at another time than the cursor's.
+    fn put_chord(&mut self, ctx: &egui::Context, view: View, at: Option<Tick>) {
         let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
             return;
         };
@@ -956,6 +1020,7 @@ impl FretForge {
         let place = composer.place;
         let written = if composer.roll.on {
             let (tick, ticks) = composer.roll_cursor(&project.song);
+            let tick = at.unwrap_or(tick);
             let ids = self.edit(ctx, |history, project, view, _| {
                 history.stamp_shape(project, view, tick, ticks, &shape)
             });
@@ -982,8 +1047,119 @@ impl FretForge {
 }
 
 impl FretForge {
+    /// Writes what was dragged where it was let go.
+    pub(super) fn drop_held(&mut self, ctx: &egui::Context, view: View, at: Option<Tick>) {
+        let held = self.composer.library.held.take();
+        drop_focus(ctx);
+        match held {
+            Some(Tab::Chords) => self.put_chord(ctx, view, at),
+            Some(Tab::Scales) => self.put_scale(ctx, view, at),
+            None => {}
+        }
+    }
+
+    /// Shows where dragged notes would go on the score, and writes them once they are let go.
+    pub(super) fn drop_on_score(&mut self, ui: &Ui, view: View, strings: &[usize]) {
+        let Some(document) = &self.session.document else {
+            return;
+        };
+        let project = &document.project;
+        let (Ok(tuning), Ok(track)) = (view.tuning(project), view.track(project)) else {
+            return;
+        };
+        let Some((notes, run)) = self.composer.library.held(tuning) else {
+            return;
+        };
+        let composer = &mut self.session.composer;
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        let starts = edit::starts(&project.song);
+        let Some((measure, tick)) = pointer.and_then(|at| composer.viewport.place_at(at)) else {
+            return;
+        };
+        let Some(offset) = starts
+            .get(measure)
+            .and_then(|start| tick.checked_sub(*start))
+        else {
+            return;
+        };
+        let wanted = edit::Place::new(measure as u32, offset as u32);
+        let place = super::closest(project, track, wanted, composer.length.ticks());
+        let length = composer.length_at(track, place);
+        if !ui.input(|input| input.pointer.primary_down()) {
+            self.move_cursor(place, false);
+            self.drop_held(ui.ctx(), view, None);
+            // The page stays where the notes were let go.
+            self.session.composer.reveal = false;
+            return;
+        }
+        let from = starts[place.measure as usize] + Tick::from(place.offset);
+        let step = Tick::from(length.ticks());
+        let count = if run { notes.len() as Tick } else { 1 };
+        let end = *starts.last().unwrap_or(&0);
+        let shown: Vec<_> = notes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, at)| {
+                let row = strings.iter().position(|s| *s == at.string as usize)?;
+                let tick = from + if run { step * index as Tick } else { 0 };
+                (tick < end).then_some((tick, row, at.fret))
+            })
+            .collect();
+        let to = from + step * count;
+        // A chord that is too long for its measure is refused with a message, like Insert does.
+        let fits = !run || to <= end;
+        composer
+            .viewport
+            .paint_drop(ui, (from, to.min(end)), &shown, fits);
+    }
+
+    /// The name of what is being dragged, beside the pointer. Ends the drag when it is let go.
+    pub(super) fn show_held(&mut self, ctx: &egui::Context) {
+        let library = &mut self.composer.library;
+        let Some(held) = library.held else {
+            return;
+        };
+        let (down, at, stop) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            let stop = input.key_pressed(egui::Key::Escape);
+            (pointer.primary_down(), pointer.interact_pos(), stop)
+        });
+        if !down || stop {
+            library.held = None;
+            return;
+        }
+        let Some(at) = at else {
+            return;
+        };
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        let name = match held {
+            Tab::Chords => library.chord().symbol_in(library.key),
+            Tab::Scales => library.scale().title(),
+        };
+        let style = ctx.style();
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("held notes"));
+        let painter = ctx.layer_painter(layer);
+        let ink = style.visuals.strong_text_color();
+        let galley = painter.layout_no_wrap(name, Type::Button.font(), ink);
+        let size = galley.size() + vec2(16.0, 8.0);
+        let screen = ctx.content_rect();
+        let corner = (at + vec2(14.0, 14.0)).min(screen.max - size);
+        painter.rect(
+            Rect::from_min_size(corner, size),
+            spacing::CONTROL_RADIUS,
+            style.visuals.window_fill,
+            style.visuals.window_stroke,
+            StrokeKind::Inside,
+        );
+        painter.galley(corner + vec2(8.0, 4.0), galley, ink);
+    }
+
     /// Writes the chosen position as single notes from the cursor on.
     pub(super) fn insert_scale(&mut self, ctx: &egui::Context, view: View) {
+        self.put_scale(ctx, view, None);
+    }
+
+    fn put_scale(&mut self, ctx: &egui::Context, view: View, at: Option<Tick>) {
         let Some(project) = self.session.document.as_ref().map(|doc| &doc.project) else {
             return;
         };
@@ -999,6 +1175,7 @@ impl FretForge {
         let place = composer.place;
         if composer.roll.on {
             let (tick, ticks) = composer.roll_cursor(&project.song);
+            let tick = at.unwrap_or(tick);
             let ids = self.edit(ctx, |history, project, view, _| {
                 history.stamp_run(project, view, tick, ticks, &run)
             });

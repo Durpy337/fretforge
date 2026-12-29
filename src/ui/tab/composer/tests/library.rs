@@ -290,3 +290,116 @@ fn chords_and_intervals_are_named_on_the_score_and_the_piano_roll() {
     );
     assert_eq!(pick(&mut page, &[0]), None);
 }
+
+/// Presses at one point and moves to another, without letting go.
+fn drag(page: &mut Page, from: Pos2, to: Pos2) {
+    page.frame(vec![Event::PointerMoved(from)]);
+    page.frame(vec![button(from, true)]);
+    for step in 1..=4 {
+        let at = from + (to - from) * (step as f32 / 4.0);
+        page.frame(vec![Event::PointerMoved(at)]);
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// A point of the panel where a drag begins.
+fn handle(page: &mut Page, tab: Tab) -> Pos2 {
+    let nowhere = pos2(600.0, 20.0);
+    let found = (0..80)
+        .map(|step| pos2(1020.0, 100.0 + 5.0 * step as f32))
+        .find(|at| {
+            drag(page, *at, nowhere);
+            let held = page.app.composer.library.held;
+            page.frame(vec![button(nowhere, false)]);
+            held == Some(tab)
+        });
+    page.frame(vec![]);
+    found.unwrap()
+}
+
+/// A point of the score at the start of a measure.
+fn spot(page: &Page, measure: usize) -> Pos2 {
+    let viewport = &page.app.session.composer.viewport;
+    (0..240)
+        .flat_map(|x| (0..60).map(move |y| pos2(20.0 + 4.0 * x as f32, 80.0 + 8.0 * y as f32)))
+        .find(|at| {
+            let start = measure as u64 * 1920;
+            viewport.place_at(*at) == Some((measure, start))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_chord_is_dropped_on_the_score_in_one_step() {
+    let mut page = Page::library();
+    assert!(page.search("Am"));
+    let minor = [None, Some(0), Some(2), Some(2), Some(1), Some(0)];
+    let from = handle(&mut page, Tab::Chords);
+    assert!(page.search("Am"));
+    page.app.composer.library.shape = 0;
+    let from_key = page.app.composer.library.chord();
+    let before = page.app.session.document.as_ref().unwrap().project.clone();
+    let to = spot(&page, 2);
+    drag(&mut page, from, to);
+    assert!(page.app.composer.library.held.is_some());
+    // Nothing is written on the way, and letting go outside the score or Esc writes nothing.
+    page.press(Key::Escape, Modifiers::NONE);
+    page.frame(vec![button(to, false)]);
+    drag(&mut page, from, pos2(600.0, 5.0));
+    page.frame(vec![button(pos2(600.0, 5.0), false)]);
+    assert_eq!(page.app.session.document.as_ref().unwrap().project, before);
+    drag(&mut page, from, to);
+    let library = &mut page.app.composer.library;
+    (library.root, library.chord) = (from_key.root, from_key.kind);
+    library.shape = 0;
+    page.frame(vec![button(to, false)]);
+    page.frame(vec![]);
+    assert_eq!(page.held(2, 0), minor);
+    assert_eq!(page.app.session.composer.place, Place::new(2, 0));
+    assert_eq!(page.app.composer.library.held, None);
+    page.press(Key::Z, Modifiers::CTRL);
+    assert_eq!(page.app.session.document.as_ref().unwrap().project, before);
+}
+
+#[test]
+fn a_scale_position_is_dropped_on_the_score_and_the_piano_roll() {
+    let mut page = Page::library();
+    page.app.session.composer.length.value = 3;
+    assert!(page.search("A minor pentatonic"));
+    let run = chosen(&mut page);
+    let from = handle(&mut page, Tab::Scales);
+    let to = spot(&page, 1);
+    drag(&mut page, from, to);
+    page.frame(vec![button(to, false)]);
+    page.frame(vec![]);
+    assert_eq!(played(&page), run);
+    assert_eq!(page.fret(1, 0, run[0].string), Some(run[0].fret));
+    // Too late in the song, nothing is written.
+    let end = spot(&page, 3);
+    drag(&mut page, from, end);
+    page.frame(vec![button(end, false)]);
+    assert_eq!(played(&page), run);
+    page.press(Key::Z, Modifiers::CTRL);
+    assert_eq!(played(&page), []);
+
+    page.app.toggle_roll();
+    page.frame(vec![]);
+    page.frame(vec![]);
+    let (scale, _) = page.app.session.composer.roll.drawn.unwrap();
+    // A little after the beat, which the grid takes back to it.
+    let at = pos2(scale.x(2880.0) + 3.0, 300.0);
+    drag(&mut page, from, at);
+    page.frame(vec![button(at, false)]);
+    page.frame(vec![]);
+    assert_eq!(played(&page), run);
+    assert_eq!(page.fret(1, 960, run[0].string), Some(run[0].fret));
+    assert_eq!(page.app.session.composer.roll.picked.len(), run.len());
+}

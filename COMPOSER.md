@@ -1,6 +1,6 @@
 # Composer design (Milestone 010)
 
-Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is built. 010-E is under way: steps 1 to 3 of 4 are built. Each step needs its own approval.
+Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C combined, the rounded label and always-full measures. 010-D is built. 010-E is built.
 
 ## Stages
 
@@ -9,7 +9,7 @@ Status: 010-A, 010-B and 010-C are built. The user approved layouts A and C comb
 - **010-C:** piano roll.
 - **010-C2:** more piano roll tools, approved 2026-12-28 in three steps. All three are built: faster writing, ghost notes and scales, and chord stamps. Strum and humanize were declined.
 - **010-D:** standard notation, layout A, approved 2026-12-28. Step 1: reading (built). Step 2: key signatures (built). Step 3: writing on the staff (built).
-- **010-E:** chord and scale libraries, and theory tools. Layout A (side panel, with scales on the fretboard), approved 2026-12-29. Step 1: chord and scale panel (built). Step 2: scale positions, inserted as notes (built). Step 3: chords in the key, naming selected notes, and intervals (built). Step 4: drag and drop onto the score. Dragging saved phrases waits, because it needs a place to store them.
+- **010-E:** chord and scale libraries, and theory tools. Layout A (side panel, with scales on the fretboard), approved 2026-12-29. Step 1: chord and scale panel (built). Step 2: scale positions, inserted as notes (built). Step 3: chords in the key, naming selected notes, and intervals (built). Step 4: drag and drop onto the score and piano roll (built). Dragging saved phrases waits, because it needs a place to store them.
 
 Each stage needs its own approval.
 
@@ -52,6 +52,7 @@ Practice stays read-only. Saving keeps using the existing save commands, and imp
 - **Chords in the key:** `Key::chords` gives the three-note chord on each note of the key signature at the cursor. A minor key also gets the major chord on its fifth note, because songs use it so often. A root that belongs to the key is written like there, so D♭ major has G♭ and not F♯.
 - **Chord names:** `Named::find` in `src/music/harmony.rs` compares the notes with every chord type. Octaves don't matter, and a chord of four or more notes may lack its fifth. If two names fit, a complete chord wins, then the one with the lowest note as root. Another lowest note is written after a slash.
 - **What is named:** the selection, or the notes at the cursor on the score. Dead notes and the rest of a tied note don't count. Two pitches give an interval, and more give a chord. The panel shows it above its buttons, or the fretboard header does while the fretboard is open, because the panel is short then.
+- **Drag and drop:** shape tiles, chords of the key, the fret range and the scale diagram can be dragged. A drop does the same as Insert at that place. The score takes the closest beat and the length of the notes there. The piano roll takes the grid line before the pointer, and only the time counts, because the shape sets the pitches. `Library::held` says what is being dragged.
 - **Scale positions:** `scale_positions` in `src/arrangement/scales.rs` finds them for any tuning. There is one for each scale note on the lowest string. Of two notes a semitone apart only the lower one counts, because the other gives nearly the same pattern. In standard tuning this gives the five known patterns for major, minor and pentatonic scales. Each position rises without leaving a note out, and the one that starts on the root is chosen first.
 - **Inserting a position:** writes single notes from the cursor on, up, down, or up and back with the top note once, in the length the toolbar shows. It replaces the notes that start in that stretch and is one step for undo. Notes that cross a barline are tied, and triplets are written as groups where they fit. If the song is too short, nothing is written and a message says how many measures are missing. In the tab the cursor moves behind the new notes. On the piano roll they are selected.
 - **Hear:** needs the Synth and stopped playback, like every note preview.

@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E10.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E10-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E11.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E11-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -29,7 +29,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **Also pushed (2026-12-29):** 010-E step 3: chords in the key, chord names and intervals (`src/music/harmony.rs`, `Key::chords`, the panel).
 
-**In progress:** step 4 (drag and drop), approved 2026-12-29. Mutopia Project is skipped, so do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+**Pushed:** step 4 (drag and drop). It completes 010-E. **Next:** a release setup summary, when the user asks. Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 

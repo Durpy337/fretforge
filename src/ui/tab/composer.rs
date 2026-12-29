@@ -183,7 +183,12 @@ impl Composer {
         if self.roll.on {
             return self.roll_length();
         }
-        edit::event_at(track, self.place)
+        self.length_at(track, self.place)
+    }
+
+    /// The length of the notes at a place of the score, or the one chosen for new notes.
+    fn length_at(&self, track: &Track, place: Place) -> Length {
+        edit::event_at(track, place)
             .filter(|event| !notes(event).is_empty())
             .and_then(|event| {
                 if edit::in_tuplet(track, event) {
@@ -403,9 +408,11 @@ impl FretForge {
                 self.roll(&mut child, score, view);
             } else {
                 self.composer_score(&mut child, view, &strings);
+                self.drop_on_score(&child, view, &strings);
             }
             self.composer_lists(ui.ctx(), score, view);
         }
+        self.show_held(ui.ctx());
         let mut above = score;
         if self.session.composer.roll.on {
             above.max.y -= roll::lane_height(score);

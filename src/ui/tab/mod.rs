@@ -668,7 +668,7 @@ fn notation_settings(ui: &mut Ui, display: &mut Display, midi: bool) {
             ui,
             &mut display.readable_midi,
             "Readable MIDI rhythm",
-            "Group close MIDI attacks visually and mark estimated durations with ≈. Turn off for exact tick labels. Playback timing stays unchanged.",
+            "Write recorded MIDI in ordinary note lengths. Turn off to see the exact timing. Playback stays as recorded either way.",
         );
     }
     switch_row(

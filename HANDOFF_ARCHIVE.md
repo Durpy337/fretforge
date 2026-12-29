@@ -724,3 +724,7 @@ Formatting, locked check, strict Clippy and locked builds passed for both config
 Moved from the handoff on 2026-12-28 (010-C):
 
 - **Checks:** formatting, locked check, strict Clippy (debug and release) and tests passed, with and without default features (432 and 418 tests, 12 opt-ins skipped in each). Two tests make thousands of random edits, one of them on the piano roll with written and recorded parts, check that other notes stay as they were, and undo them all.
+
+Moved from the handoff on 2026-12-28 (010-D step 1):
+
+All checks passed (461 and 447 tests, 12 opt-ins skipped in each). Tried live: all three score views in both themes, bass and small windows, clicking a note head, typing a fret on it, and horizontal playback. The user tested the build on 2026-12-28 and reported that it works well. The Edge Sweep was then taken off the piano roll's measure bar and keys and the X of a song tab.

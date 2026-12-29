@@ -1,6 +1,8 @@
 //! Written event positions for tablature. Native events remain the playback source.
 use std::collections::HashMap;
 
+pub mod rounded;
+
 use crate::{
     music::{Articulation, EventKind, GraceTiming, Note, Tick, Track, WrittenValue},
     transport::Timeline,

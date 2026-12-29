@@ -122,12 +122,12 @@ impl Cache {
         {
             return true;
         }
-        self.score = TabScore::new(song, track, timeline).map(|mut score| {
-            if readable_midi {
-                score.use_readable_midi();
-            }
-            (key, score)
-        });
+        let read = if readable_midi {
+            TabScore::rounded
+        } else {
+            TabScore::new
+        };
+        self.score = read(song, track, timeline).map(|score| (key, score));
         self.layout = None;
         self.score.is_some()
     }
@@ -933,7 +933,11 @@ impl Viewport {
                     ..
                 } => (
                     (tick, Some(id)),
-                    layout.measures[measure].columns[column].tick,
+                    if score.is_rounded() {
+                        tick
+                    } else {
+                        layout.measures[measure].columns[column].tick
+                    },
                 ),
                 Hit::Measure(index) => {
                     if let Some(tick) = layout.anchor_hit(index, local, &self.anchors) {

@@ -28,7 +28,7 @@ Keeping original frets requires a complete source fingering and the same string 
 
 ## MIDI readability and measurements
 
-In readable MIDI mode, distinct overlapping attacks within 20 ticks can share a visual column inside a beat. Near-conventional gates can use a glyph marked ≈. Ambiguous gates display ≈ and keep the exact duration in the tooltip. The Display menu can restore exact tick labels and separate columns. It never quantizes the notes, changes their seek targets or infers tuplets. Guitar Pro notation is unaffected.
+In readable MIDI mode, `src/engraving/rounded.rs` writes a display copy of the part. Each beat gets the simplest division that explains its onsets: eighths, sixteenths, triplets or finer. Attacks within 40 ticks form one chord unless they need the same string. Lengths run to the next attack when the gap is short, and clear gaps become rests. The copy has one voice, so a note held under later ones is written shorter than it sounds. Playback, seek targets, glow, saved notes and export keep the recorded ticks, and the tooltip names them. The Display menu can restore exact tick labels and separate columns. Guitar Pro notation is unaffected.
 
 `tests/fingering_quality.rs` scores results on 14 original passages, project files and generated parts. Run it with `cargo test --release --locked --test fingering_quality -- --ignored --nocapture`, and set `SHOW_TABS=1` to print the tabs. The optimized build arranges a 7,200-note part in about 0.15 seconds. The figures below are from the solver before Milestone 009.
 

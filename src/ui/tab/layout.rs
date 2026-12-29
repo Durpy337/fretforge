@@ -1077,7 +1077,7 @@ impl Layout {
             {
                 let data = &score.measures[index].columns[column].events[g.event].notes[g.note];
                 return Some(Hit::Note {
-                    id: data.id,
+                    id: data.source,
                     tick: data.onset,
                     measure: index,
                     column,
@@ -1094,7 +1094,7 @@ impl Layout {
                 let g = &col.glyphs[head.glyph];
                 let data = &score.measures[index].columns[column].events[g.event].notes[g.note];
                 return Some(Hit::Note {
-                    id: data.id,
+                    id: data.source,
                     tick: data.onset,
                     measure: index,
                     column,

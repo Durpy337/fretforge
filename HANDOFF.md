@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D4.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D4-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D5.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-D5-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -25,9 +25,9 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **010-C2** is finished and pushed (`d970f0a`). Its notes are in the archive.
 
-**010-D (standard notation), step 1 (reading) is built, tried by the user and pushed.** Layout A, approved 2026-12-28 in three steps with a test app after each: reading, key signatures, writing on the staff. The same change holds two requests: frets in the note box (`4`, `4 A`), and `Alt`+wheel or `Alt+Up/Down` on the piano roll to play the same notes on other strings. Test app: `target/ui-menus/FretForge-010-D4.exe`. All checks passed (461 and 447 tests, 12 opt-ins skipped in each). Tried live: all three score views in both themes, bass and small windows, clicking a note head, typing a fret on it, and horizontal playback. The user tested the build on 2026-12-28 and reported that it works well. The Edge Sweep was then taken off the piano roll's measure bar and keys and the X of a song tab. Step 2 (key signatures) was offered, and waits for the user's go-ahead.
+**010-D (standard notation), step 1 (reading) is built, tried by the user and pushed.** Layout A, approved 2026-12-28 in three steps with a test app after each: reading, key signatures, writing on the staff. The same change holds two requests: frets in the note box (`4`, `4 A`), and `Alt`+wheel or `Alt+Up/Down` on the piano roll to play the same notes on other strings. Test app: `target/ui-menus/FretForge-010-D5.exe`. Its checks are in the archive. Step 2 (key signatures) was offered, and waits for the user's go-ahead.
 
-**MIDI import with frets** (requested 2026-12-28) is built and pushed. `arrangement::place_on_strings` runs in `Candidate::from_imported` for every melodic part, picks a tuning and writes the frets into the notes. Checked with a MIDI file from the user (11 channels, 3,751 melodic notes, 6 without a fret). Recorded parts may overlap on a string by up to 60 ticks (`string_free` in `src/music/validation.rs`), so older builds refuse such files. MIDI songs saved earlier keep their question marks until they are imported again. Open: hand-played MIDI has unreadable rhythm signs (`≈`, 64th flags, several voices), on the staff too. A rounded display with exact playback was offered.
+**MIDI import with frets** (requested 2026-12-28) is built and pushed. `arrangement::place_on_strings` runs in `Candidate::from_imported` for every melodic part, picks a tuning and writes the frets into the notes. Checked with a MIDI file from the user (11 channels, 3,751 melodic notes, 6 without a fret). Recorded parts may overlap on a string by up to 60 ticks (`string_free` in `src/music/validation.rs`), so older builds refuse such files. MIDI songs saved earlier keep their question marks until they are imported again. **Rounded rhythm** (approved 2026-12-28) is built and pushed. `src/engraving/rounded.rs` makes a display copy with ordinary note lengths in one voice, and `TabScore::rounded` shows it for recorded parts while **Readable MIDI rhythm** is on. Clicks, glow, playback, saving and export use the recorded timing. Notes held under later ones show as short. All checks passed (466 and 452 tests). Tried live with the same file: Practice, both score views, clicking a tied note and typing a fret on it.
 
 **Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
 

@@ -2,7 +2,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use fretforge::{
-    engraving::{Notation, Rhythm, grace_link},
+    engraving::{
+        Notation, Rhythm, grace_link,
+        rounded::{self, Played},
+    },
     music::{
         Articulation, EventKind, Note, Pitch, Song, Tick, Track, Tuplet, TupletRatio, WrittenValue,
     },
@@ -25,6 +28,8 @@ pub(super) struct TabScore {
     pub spans: Spans,
     pub note_count: usize,
     pub unresolved: usize,
+    /// In a rounded score, the note that stands for each recorded one.
+    first: HashMap<Uuid, Uuid>,
 }
 
 /// Strings from the top row of the tablature to the bottom one.
@@ -109,6 +114,8 @@ pub(super) enum HeadShape {
 
 pub(super) struct NoteData {
     pub id: Uuid,
+    /// The note of the song that this one shows.
+    pub source: Uuid,
     pub pitch: Pitch,
     /// Whether a tie leads to this note.
     pub tied: bool,
@@ -140,6 +147,35 @@ pub(super) struct Link {
 
 impl TabScore {
     pub fn new(song: &Song, track: &Track, timeline: &Timeline) -> Option<Self> {
+        Self::build(song, track, timeline, &HashMap::new())
+    }
+
+    /// Shows a recorded part in ordinary note lengths. Glow, clicks and details stay exact.
+    pub fn rounded(song: &Song, track: &Track, timeline: &Timeline) -> Option<Self> {
+        let rounded = rounded::round(song, track, timeline);
+        let mut score = Self::build(song, &rounded.track, timeline, &rounded.notes)?;
+        score.first = rounded.first;
+        for measure in &mut score.measures {
+            measure.readable_midi = true;
+        }
+        Some(score)
+    }
+
+    pub fn is_rounded(&self) -> bool {
+        !self.first.is_empty()
+    }
+
+    /// The written note that stands for a note of the song.
+    pub fn shown(&self, id: Uuid) -> Uuid {
+        self.first.get(&id).copied().unwrap_or(id)
+    }
+
+    fn build(
+        song: &Song,
+        track: &Track,
+        timeline: &Timeline,
+        played: &HashMap<Uuid, Played>,
+    ) -> Option<Self> {
         let tuning = track.instrument.tuning.as_ref();
         if tuning.is_none() && track.performance.is_none() {
             return None;
@@ -241,13 +277,19 @@ impl TabScore {
                 let estimate = track.performance.is_some();
                 if let EventKind::Chord(notes) = &event.kind {
                     for note in notes {
-                        note_count += 1;
-                        spans.push((onset, onset + Tick::from(event.duration_ticks), note.id));
+                        let sound = played.get(&note.id).copied().unwrap_or(Played {
+                            source: note.id,
+                            start: onset,
+                            end: onset + Tick::from(event.duration_ticks),
+                        });
+                        let attack = sound.source == note.id;
+                        note_count += usize::from(attack);
+                        spans.push((sound.start, sound.end, note.id));
                         let valid = note.fingering.filter(|f| {
                             tuning.and_then(|t| t.pitch_at(*f).ok()) == Some(note.pitch)
                         });
                         let row = valid.and_then(|f| rows.get(f.string as usize).copied());
-                        unresolved += usize::from(tuning.is_some() && row.is_none());
+                        unresolved += usize::from(attack && tuning.is_some() && row.is_none());
                         let normal_fret = valid.map(|f| f.fret.to_string());
                         let mut label = normal_fret.clone().unwrap_or_else(|| {
                             if percussion {
@@ -347,7 +389,11 @@ impl TabScore {
                             tuning.map(|tuning| tuning.open_strings().len()),
                         );
                         if track.performance.is_some() {
-                            description.push_str(&format!("\nMIDI onset: tick {onset}"));
+                            description.push_str(&format!("\nMIDI onset: tick {}", sound.start));
+                            if !played.is_empty() {
+                                let held = sound.end - sound.start;
+                                description.push_str(&format!(" · {held} ticks"));
+                            }
                         }
                         if incoming.contains_key(&note.id) {
                             description.push_str("\nTied continuation · no new attack");
@@ -367,6 +413,7 @@ impl TabScore {
                         }
                         let glyph = NoteData {
                             id: note.id,
+                            source: sound.source,
                             pitch: note.pitch,
                             tied: incoming.contains_key(&note.id),
                             step: None,
@@ -380,7 +427,7 @@ impl TabScore {
                             grace: grace.is_some(),
                             marks,
                             description,
-                            onset,
+                            onset: sound.start,
                         };
                         if grace.is_some() {
                             attachments[owner.measure]
@@ -531,24 +578,8 @@ impl TabScore {
             spans: Spans::new(spans),
             note_count,
             unresolved,
+            first: HashMap::new(),
         })
-    }
-
-    pub fn use_readable_midi(&mut self) {
-        for measure in &mut self.measures {
-            measure.readable_midi = true;
-            let mut grouped: Vec<ColumnData> = Vec::with_capacity(measure.columns.len());
-            for mut column in std::mem::take(&mut measure.columns) {
-                if let Some(previous) = grouped.last_mut()
-                    && can_group(previous, &column, measure.beat_ticks)
-                {
-                    previous.events.append(&mut column.events);
-                } else {
-                    grouped.push(column);
-                }
-            }
-            measure.columns = grouped;
-        }
     }
 }
 
@@ -570,34 +601,6 @@ fn write_staff(measure: &mut MeasureData, clef: Clef) {
             note.sign = signs.sign(name, note.tied);
         }
     }
-}
-
-fn can_group(a: &ColumnData, b: &ColumnData, beat: u32) -> bool {
-    let delay = b.offset - a.offset;
-    if delay > 20
-        || a.offset / beat != b.offset / beat
-        || b.tempo.is_some()
-        || a.events.is_empty()
-        || b.events.is_empty()
-        || a.events.iter().any(|e| e.duration <= delay)
-        || a.events
-            .iter()
-            .chain(&b.events)
-            .any(|e| e.notes.is_empty() || e.tuplet.is_some() || e.grace_only())
-    {
-        return false;
-    }
-    let left = a.events.iter().flat_map(|e| &e.notes);
-    let right = b.events.iter().flat_map(|e| &e.notes);
-    if left.clone().take(17).count() + right.clone().take(17).count() > 16 {
-        return false;
-    }
-    left.clone().all(|old| {
-        right.clone().all(|new| match (old.row, new.row) {
-            (Some(a), Some(b)) => a != b,
-            _ => old.label != new.label,
-        })
-    })
 }
 
 /// Beats count from 1. Offbeats use at most two decimals, such as beat 2.5.

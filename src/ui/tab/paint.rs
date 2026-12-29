@@ -151,8 +151,10 @@ impl Scene<'_> {
             }
         }
         let index = layout.measure_at(edit.tick as f64);
+        let shown = edit.note.map(|id| self.score.shown(id));
         // Grace notes are drawn beside the note they lead to, even across a barline.
-        let grace = edit.note.and_then(|id| {
+        // Notes of a recording can also be written a little away from where they sound.
+        let moved = shown.and_then(|id| {
             (index..layout.measures.len().min(index + 2)).find_map(|index| {
                 let geom = &layout.measures[index];
                 geom.columns.iter().enumerate().find_map(|(at, column)| {
@@ -160,21 +162,28 @@ impl Scene<'_> {
                     column
                         .glyphs
                         .iter()
-                        .find(|g| g.grace && source.events[g.event].notes[g.note].id == id)
-                        .map(|g| (index, geom.x + column.x + g.rect.center().x))
+                        .find(|g| {
+                            let note = &source.events[g.event].notes[g.note];
+                            note.source == id && (g.grace || self.score.is_rounded())
+                        })
+                        .map(|g| (index, geom.x + column.x + g.rect.center().x, g.grace))
                 })
             })
         });
-        let index = grace.map_or(index, |(index, _)| index);
+        let index = moved.map_or(index, |(index, ..)| index);
         let geom = layout.measures.get(index)?;
         let spec = &self.score.measures[index];
         let system = &layout.systems[geom.system];
-        let x = grace.map_or_else(
+        let x = moved.map_or_else(
             || geom.x_at(edit.tick as f64, spec.start, spec.end, 6.0 * m.unit),
-            |(_, x)| x,
+            |(_, x, _)| x,
         );
         let staff = system.top + system.staff;
-        let half = if grace.is_some() { 10.0 } else { 14.0 } * m.unit;
+        let half = if moved.is_some_and(|(.., grace)| grace) {
+            10.0
+        } else {
+            14.0
+        } * m.unit;
         ui.painter().rect_filled(
             Rect::from_min_max(
                 self.at(x - half, system.top + system.notes - 11.0 * m.unit),
@@ -192,7 +201,7 @@ impl Scene<'_> {
                 .find(|head| {
                     let glyph = &geom.columns[head.column].glyphs[head.glyph];
                     let note = &spec.columns[head.column].events[glyph.event].notes[glyph.note];
-                    Some(note.id) == edit.note
+                    Some(note.source) == shown
                 });
             let origin = self.at(geom.x, staff);
             return Some(head.map_or_else(
@@ -639,7 +648,9 @@ impl Scene<'_> {
                 notation.paint_head(head, painter, corner, gap, colors);
                 let hovered = matches!(overlay.hovered, Some(Hit::Note { measure, column, glyph, .. })
                     if (measure, column, glyph) == (index, head.column, head.glyph));
-                let selected = overlay.selected.is_some_and(|(_, id)| id == Some(note.id));
+                let selected = overlay
+                    .selected
+                    .is_some_and(|(_, id)| id == Some(note.source));
                 if selected || hovered {
                     let ring = staff::Staff::ring(head, corner, gap);
                     let width = if selected { 2.0 } else { 1.0_f32 };
@@ -785,7 +796,9 @@ impl Scene<'_> {
                 };
                 let hovered = matches!(overlay.hovered, Some(Hit::Note { measure, column, glyph, .. })
                     if measure == index && column == col_idx && glyph == glyph_index);
-                let selected = overlay.selected.is_some_and(|(_, id)| id == Some(note.id));
+                let selected = overlay
+                    .selected
+                    .is_some_and(|(_, id)| id == Some(note.source));
                 let bg = if beat.is_some_and(|range| range.contains(&x)) && note.row.is_some() {
                     palette.beat
                 } else if is_active && overlay.highlight_measure {

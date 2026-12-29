@@ -104,7 +104,7 @@ fn accidentals_are_written_once_in_a_measure() -> TestResult {
     Ok(())
 }
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn demo() -> Result<Project, fretforge::project::ProjectError> {
     Project::from_bytes(include_bytes!("../../../assets/copper-switchyard.ffsong"))
@@ -1239,42 +1239,181 @@ fn imported_midi_uses_pitch_lanes_and_keeps_unresolved_guitar_geometry() -> Test
     Ok(())
 }
 
-#[test]
-fn readable_midi_groups_display_only_and_distinguishes_ambiguous_gates() -> TestResult {
-    use fretforge::music::InstrumentPreset;
-    let track = midi_study::track(
-        &[
-            (30, &[0x90, 52, 80]),
-            (38, &[0x90, 57, 80]),
-            (43, &[0x80, 57, 0]),
-            (500, &[0x80, 52, 0]),
-        ],
-        600,
-    );
-    let file = midi_study::smf(0, 480, &[track]);
-    let song = fretforge::import::import(&file, None)?.project.song;
+/// Notes as start, end, pitch and string in ticks of a recorded 4/4 song.
+fn recorded(notes: &[(u32, u32, i16, u32)]) -> TestResult<(Song, Track)> {
+    use fretforge::music::{ChannelPerformance, Measure, Meter};
+    let mut song = demo()?.song;
     let mut track = song.tracks[0].clone();
-    track.instrument.tuning = Some(InstrumentPreset::Guitar6.tuning(false));
+    song.measures.truncate(1);
+    song.measures[0] = Measure {
+        meter: Meter {
+            beats: 4,
+            denominator: 4,
+        },
+        length_ticks: None,
+        section: None,
+        repeat_start: false,
+        repeat_end: None,
+        ending_passes: Vec::new(),
+        navigation: Vec::new(),
+        triplet_feel: None,
+    };
+    song.measures.push(song.measures[0].clone());
+    song.tempos.truncate(1);
+    track.articulation_spans.clear();
+    track.tuplets.clear();
+    track.performance = Some(ChannelPerformance {
+        source_channel: 0,
+        source_tracks: vec![0],
+        source_bank: 0,
+        events: Vec::new(),
+    });
+    track.events.clear();
+    for (index, &(start, end, pitch, string)) in notes.iter().enumerate() {
+        let open = track
+            .instrument
+            .tuning
+            .as_ref()
+            .map(|t| t.open_strings()[string as usize].0);
+        let mut tie = None;
+        // The importer splits notes at barlines, so later pieces come first here.
+        for (measure, from, to) in [(1, 1920, 3840), (0, 0, 1920)] {
+            let (from, to) = (start.max(from), end.min(to));
+            if from >= to {
+                continue;
+            }
+            let id = Uuid::new_v4();
+            track.events.push(Event {
+                measure,
+                voice: index as u16,
+                offset_ticks: from % 1920,
+                duration_ticks: to - from,
+                kind: EventKind::Chord(vec![Note {
+                    id,
+                    pitch: Pitch(pitch),
+                    fingering: open.map(|open| Fingering {
+                        string,
+                        fret: (pitch - open) as u16,
+                    }),
+                    velocity: 90,
+                    tie_to: tie,
+                    articulations: Vec::new(),
+                }]),
+            });
+            tie = Some(id);
+        }
+    }
+    song.tracks = vec![track.clone()];
+    Ok((song, track))
+}
+
+/// Every written place as measure, offset, length and labels.
+fn written(score: &TabScore) -> Vec<(usize, u32, u32, Vec<&str>)> {
+    let mut result = Vec::new();
+    for (index, measure) in score.measures.iter().enumerate() {
+        for column in &measure.columns {
+            for event in &column.events {
+                let labels = event.notes.iter().map(|n| n.label.as_str()).collect();
+                result.push((index, column.offset, event.duration, labels));
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn recorded_notes_are_written_in_ordinary_lengths() -> TestResult {
+    let (song, track) = recorded(&[
+        // A loose chord, two eighths played unevenly, and a note just before the barline.
+        (12, 470, 45, 1),
+        (25, 455, 52, 2),
+        (489, 700, 57, 3),
+        (731, 930, 59, 3),
+        (1903, 2390, 45, 1),
+    ])?;
+    let before = track.clone();
     let timeline = Timeline::new(&song);
-    let mut score = TabScore::new(&song, &track, &timeline).ok_or("missing MIDI view")?;
-    assert_eq!(score.measures[0].columns.len(), 3);
-    score.use_readable_midi();
-    assert_eq!(score.measures[0].columns.len(), 2);
-    let grouped = &score.measures[0].columns[1];
-    assert_eq!(grouped.offset, 30);
+    let score = TabScore::rounded(&song, &track, &timeline).ok_or("missing view")?;
+    assert_eq!(track, before);
     assert_eq!(
-        grouped
+        written(&score),
+        [
+            (0, 0, 480, vec!["5", "7"]),
+            (0, 480, 240, vec!["7"]),
+            (0, 720, 240, vec!["9"]),
+            (0, 960, 960, vec![]),
+            (1, 0, 480, vec!["5"]),
+            (1, 480, 480, vec![]),
+            (1, 960, 960, vec![]),
+        ]
+    );
+    assert_eq!(score.note_count, 5);
+    // The late note keeps its own sound and is found by either recorded piece.
+    let late = &score.measures[1].columns[0].events[0].notes[0];
+    assert_eq!(late.onset, 1903);
+    assert!(late.description.contains("tick 1903 · 487 ticks"));
+    for event in &track.events[track.events.len() - 2..] {
+        let fretforge::music::EventKind::Chord(notes) = &event.kind else {
+            return Err("missing note".into());
+        };
+        assert_eq!(score.shown(notes[0].id), late.source);
+    }
+    // The exact view is one switch away.
+    let exact = TabScore::new(&song, &track, &timeline).ok_or("missing view")?;
+    assert!(written(&exact).iter().any(|item| item.1 == 1903));
+    Ok(())
+}
+
+#[test]
+fn recorded_triplets_syncopation_and_quick_notes_stay_readable() -> TestResult {
+    let (song, track) = recorded(&[
+        (4, 150, 57, 3),
+        (165, 300, 59, 3),
+        (316, 470, 60, 3),
+        (715, 1190, 57, 3),
+        // A quick note on the same string just before the next beat.
+        (1424, 1438, 57, 3),
+        (1440, 1900, 59, 3),
+    ])?;
+    let score = TabScore::rounded(&song, &track, &Timeline::new(&song)).ok_or("missing view")?;
+    assert_eq!(score.measures[0].tuplets.len(), 1);
+    let first: Vec<_> = written(&score).into_iter().take(5).collect();
+    assert_eq!(
+        first,
+        [
+            (0, 0, 160, vec!["7"]),
+            (0, 160, 160, vec!["9"]),
+            (0, 320, 160, vec!["10"]),
+            (0, 480, 240, vec![]),
+            // Tied where the second half of the measure starts.
+            (0, 720, 240, vec!["7"]),
+        ]
+    );
+    for column in score.measures.iter().flat_map(|measure| &measure.columns) {
+        let mut rows: Vec<_> = column
             .events
             .iter()
-            .map(|e| (e.notes[0].onset, e.duration))
-            .collect::<Vec<_>>(),
-        [(30, 470), (38, 5)]
-    );
-    assert!(grouped.events[1].notes[0].description.contains("tick 38"));
+            .flat_map(|e| &e.notes)
+            .map(|n| n.row)
+            .collect();
+        let all = rows.len();
+        rows.sort_unstable();
+        rows.dedup();
+        assert_eq!(
+            rows.len(),
+            all,
+            "two notes on one string at {}",
+            column.offset
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn midi_values_close_to_a_length_are_named() {
     assert_eq!(super::score::nearby_midi_value(470), Some(480));
     assert_eq!(super::score::nearby_midi_value(1870), Some(1920));
     assert_eq!(super::score::nearby_midi_value(295), None);
     assert_eq!(super::score::nearby_midi_value(5), None);
-    Ok(())
 }
 use super::midi_study;

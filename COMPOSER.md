@@ -94,7 +94,7 @@ Built with layout A, approved on 2026-12-28. Drawing: `target/ui-menus/proposals
 - **Clefs:** treble with an 8 for guitars, plain treble for high instruments, bass with an 8 for basses. `Clef::for_tuning` decides from the tuning.
 - **Accidentals:** written against C major until step 2 adds keys. A sign lasts for its measure, and a tied note repeats none.
 - **Voices:** with two voices the first has its stems up and the others down.
-- **Lengths:** recorded MIDI notes show the nearest length that has a sign. Playback and the saved song keep the exact one.
+- **Lengths:** recorded MIDI is shown in rounded lengths (`src/engraving/rounded.rs`), in one voice. Playback and the saved song keep the exact one.
 - **Editing:** clicking a note on the staff selects it, and frets can be typed as usual. In notation only, an empty spot selects a beat but no string. Writing by clicking on the staff is step 3.
 - **Horizontal layout:** the clef is at the start of the song and scrolls away with it.
 - **Left out:** printing, MusicXML, piano and drum staffs, lyrics.

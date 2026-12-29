@@ -8,6 +8,7 @@
 - The tuning follows the lowest notes: standard first, then lower tunings, then a guitar or bass with more strings.
 - MIDI parts show the name of their instrument, such as Marimba, instead of a program number.
 - Notes that run a little into the next one, as in many exported files, can now share a string. Their recorded timing stays exact.
+- Recorded MIDI is now written in ordinary note lengths, on the tablature and on the staff. Notes played nearly together share one place, a note just before a barline moves to its beat, and gaps get rests. Playback, saving and export keep the recorded timing. Turn off **Readable MIDI rhythm** in the display options to see the exact timing.
 
 ### Milestone 010-D — Standard notation
 

@@ -635,7 +635,7 @@ impl FretForge {
                 ui.close();
             }
         }
-        ui.small(concat!("FretForge v", env!("CARGO_PKG_VERSION")));
+        ui.small(format!("FretForge v{}", crate::ui::version()));
     }
 
     fn transport_popup<'a>(

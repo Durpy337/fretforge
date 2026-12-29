@@ -4,6 +4,8 @@
 
 ### Window
 
+- FretForge has its own icon on the .exe file and in the taskbar, and the file shows its name and version in Windows.
+- Nightly builds show their date and commit next to the version in About.
 - The minimize, maximize and close buttons fill the corner of the window. With the window maximized, moving the pointer into the top right corner reaches the close button. Focus view does the same.
 - Their highlight stops above the line below the header.
 

@@ -446,7 +446,7 @@ impl FretForge {
                 ui.label(format!("{action}  ·  {keys}"));
             }
         } else {
-            ui.label(Type::Section.text(concat!("FretForge ", env!("CARGO_PKG_VERSION"))));
+            ui.label(Type::Section.text(format!("FretForge {}", super::version())));
             ui.label("Desktop workstation for guitar tablature and practice.");
         }
     }

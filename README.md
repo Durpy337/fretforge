@@ -143,6 +143,8 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 ## Build from source
 
+The `develop` branch has the newest work. `main` is for finished releases.
+
 You need [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer. On Windows, you also need the Microsoft C++ Build Tools.
 
 ```powershell

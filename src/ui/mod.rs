@@ -38,6 +38,22 @@ pub(crate) use video::identify_process;
 const PREFERENCES_KEY: &str = "preferences_v1";
 pub(crate) const APP_ID: &str = "FretForge";
 
+/// The version, followed by the date and commit in a nightly build.
+fn version() -> String {
+    match option_env!("FRETFORGE_NIGHTLY") {
+        Some(build) if !build.is_empty() => {
+            concat!(env!("CARGO_PKG_VERSION"), " nightly, ").to_owned() + build
+        }
+        _ => env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
+/// The icon in the taskbar. The one on the .exe file comes from `build.rs`.
+pub(crate) fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/fretforge.png"))
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum PlaybackSource {
     #[default]

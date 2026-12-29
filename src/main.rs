@@ -20,7 +20,8 @@ fn main() -> eframe::Result {
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1140.0, 720.0])
-                .with_min_inner_size([760.0, 500.0]),
+                .with_min_inner_size([760.0, 500.0])
+                .with_icon(ui::icon()),
             persistence_path: storage,
             ..Default::default()
         },

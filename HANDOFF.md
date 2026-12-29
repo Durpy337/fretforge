@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Branch `ui-modernization`. The latest pushed commit adds the Chords & scales panel and the Instrument and tuning window, and removes the Arrange page. `f3c2c63` before it adds staff writing, Songsterr-style tablature marks, the new demo song and the corner window buttons. `5c8272c` before it redesigns Find Songs, Import Song, Home and Library and the tablature marks. `701c308` before it removes Songsterr. `7eb9caa` before it adds key signatures. `0a5fd03` before it adds rounded rhythm. `d970f0a` completes 010-C2, `c9f034f` 010-C (piano roll), `133ae58` 010-A and 010-B (Composer), `a46f7b2` 009, `f04c282` 008-D.4 and `6d59a1e` 008-D.3-E (guitar sound). `9df7d8b` before it holds the Edge Sweep scope and button outlines, `ba83d8d` holds the Graphite Capsule fret numbers and the thinner, longer Edge Sweep, `5d0de92` holds 008-D.3-C (sync tools) and 008-D.3-D (themes, effects, startup logo), and `ec96ddb` holds 008-D.3-A, B and B2. All are untagged. The private GitHub repository `Durpy337/fretforge` (remote `origin`) is the backup. From 2026-12-27 the user wants approved commits pushed there too.
+- Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one. Commit history up to `c227ed1` is described in the archive.
 - `README.md` is the GitHub page. It lists finished and planned features, so update it when either changes.
 - FretForge is v0.1.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -23,17 +23,11 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 - Live checks and speed figures for 010-A to 010-C: archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**Built and pushed (2026-12-29):** 010-E step 2 of 4, **scale positions**. The Scales page steps along the neck, and Insert writes a position as notes going up, down or both. **Whole neck** keeps the full view from step 1. Code: `src/arrangement/scales.rs`, `write_run` and `stamp_run` in `src/edit/reshape.rs`, `src/ui/tab/composer/library.rs`. Rules are in [COMPOSER.md](COMPOSER.md). All checks passed for step 2. Not tried live: scales on the piano roll, Hear by ear.
-
-**Also pushed:** Practice's fretboard is docked like Composer's and replaces its window and toolbar button. It stays in the tablature column and follows synced videos like the lit tablature numbers. The logo glows on hover. `src/ui/tab/neck.rs` draws both. `Preferences::neck` has Left-handed and Flip strings.
-
-**Also pushed (2026-12-29):** 010-E step 3: chords in the key, chord names and intervals (`src/music/harmony.rs`, `Key::chords`, the panel).
-
-**Pushed:** step 4 (drag and drop). It completes 010-E. **Next:** a release setup summary, when the user asks. Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+**010-E is complete and pushed (2026-12-29):** chord and scale panel, scale positions, chords in the key and names, drag and drop. Practice's fretboard is docked like Composer's (`src/ui/tab/neck.rs`), and `Preferences::neck` has Left-handed and Flip strings. Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 
-**Release setup:** after 010, rename `ui-modernization` to `develop`, keep `main` for solid releases and add nightly builds. The plan is in [ROADMAP.md](ROADMAP.md). Present a summary first.
+**Release setup (approved 2026-12-29):** steps 1 and 2 are built: branches, the .exe icon and version details (`build.rs`, `assets/icon`), and nightly builds ([nightly.yml](.github/workflows/nightly.yml)). The build puts one zip on the `nightly` release and moves the `nightly` tag. A nightly build shows its date and commit in About. **Next:** step 3, release 0.1.0 on `main`, needs the user's go-ahead. The plan is in [ROADMAP.md](ROADMAP.md).
 
 **Improv Mode** is a later idea from the user (2026-12-27): highlight notes on the fretboard that fit the chords of a YouTube video. It is in [ROADMAP.md](ROADMAP.md). Research the chord source and present a summary first.
 

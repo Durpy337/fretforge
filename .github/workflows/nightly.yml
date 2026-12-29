@@ -1,0 +1,116 @@
+# Checks and builds `develop` each night when it has changed, and puts the app on the Nightly
+# release page. The "Run workflow" button on GitHub does the same at any time.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 9 * * *" # 09:00 UTC is 4 in the morning in US Central standard time.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly
+
+jobs:
+  changed:
+    name: Look for changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # The nightly tag names the commit of the build that is up now.
+            last=$(gh api "repos/$GH_REPO/git/matching-refs/tags/nightly" \
+              --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha')
+            # A commit that failed is not tried again each night.
+            failed=$(gh api "repos/$GH_REPO/actions/workflows/nightly.yml/runs?head_sha=$GITHUB_SHA" \
+              --jq '[.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')
+            if [ "$last" = "$GITHUB_SHA" ] || [ "$failed" -gt 0 ]; then build=false; fi
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Check, build and publish
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST: "1.100.1" # The version used on the development computer.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt
+          rustup default "$RUST"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: nightly-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+      - name: Check
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked --no-fail-fast
+      - name: Build
+        run: |
+          short=${GITHUB_SHA::7}
+          export FRETFORGE_NIGHTLY="$(date -u '+%b %-d'), $short"
+          cargo build --release --locked
+          name="FretForge-nightly-$(date -u +%F)-$short"
+          mkdir -p "out/$name/licenses"
+          cp target/release/fretforge.exe "out/$name/FretForge.exe"
+          cp README.md CHANGELOG.md "out/$name/"
+          cp assets/ui/*.txt assets/fretforge-compact-gm.LICENSE "out/$name/licenses/"
+          cp assets/libraries/README.md "out/$name/licenses/sound-libraries.md"
+          (cd out && 7z a -tzip "$name.zip" "$name")
+          echo "NAME=$name" >> "$GITHUB_ENV"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cat > notes.md <<EOF
+          The newest test build of FretForge $version for Windows, from commit $GITHUB_SHA.
+
+          Unzip it and start FretForge.exe. It uses the same settings and library as your other copies.
+          Nightly builds can have unfinished parts.
+          EOF
+          if ! gh release view nightly > /dev/null 2>&1; then
+            gh release create nightly --prerelease --title Nightly --target "$GITHUB_SHA" --notes-file notes.md
+          fi
+          # The new file goes up before the old one goes away.
+          gh release upload nightly "out/$NAME.zip" --clobber
+          gh release view nightly --json assets --jq '.assets[].name' | tr -d '\r' | while read -r old; do
+            if [ "$old" != "$NAME.zip" ]; then gh release delete-asset nightly "$old" --yes; fi
+          done
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release edit nightly --prerelease --title Nightly --notes-file notes.md

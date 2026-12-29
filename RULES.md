@@ -90,7 +90,7 @@ The repository's documentation must remain current throughout development.
 | `ui-shell-v0.1.0` | Modern design system and application shell |
 | `ui-practice-v0.1.0` | Modernized Practice interface |
 
-The `master` branch remains the pre-modernization baseline. At the time of this handoff, UI development takes place on `ui-modernization`. Confirm the current branch and new checkpoints before working.
+The `master` branch remains the pre-modernization baseline. Daily work takes place on `develop`. `main` holds solid releases only. Confirm the current branch and new checkpoints before working.
 
 ## 5. Verification and quality assurance
 

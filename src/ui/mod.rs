@@ -14,6 +14,7 @@ mod projects;
 mod reference;
 mod search;
 mod sessions;
+mod songs;
 mod splash;
 mod tab;
 mod tempo;
@@ -75,7 +76,9 @@ pub struct FretForge {
     window: window_chrome::Chrome,
     navigation: navigation::Rail,
     command: Option<Action>,
-    open_recent: Option<PathBuf>,
+    /// A song of the list to open, and the page to open it on.
+    open_recent: Option<(PathBuf, Option<Workspace>)>,
+    songs: songs::Songs,
     open_demo: bool,
     reference: reference::Session,
     allow_close: bool,
@@ -172,6 +175,7 @@ impl eframe::App for FretForge {
             &self.preferences.tablature,
         );
         self.session.last_workspace = Some(self.preferences.workspace);
+        self.songs.page_shown(self.preferences.workspace);
 
         egui::CentralPanel::default()
             .frame(
@@ -191,6 +195,16 @@ impl eframe::App for FretForge {
                     }
                     if self.score_page() {
                         self.composer(ui);
+                        return;
+                    }
+                    if self.preferences.workspace == Workspace::Library {
+                        // The list and the details scroll on their own.
+                        if !self.show_transport() && !self.notice.is_empty() {
+                            ui.label(&self.notice);
+                            ui.add_space(8.0);
+                        }
+                        self.workspace(ui);
+                        self.show_tempo_editor(ui);
                         return;
                     }
                     egui::ScrollArea::vertical()

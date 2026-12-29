@@ -229,3 +229,32 @@ The chosen layouts were S1B, S2A, S3A and S4. Steps use `section` with a `Mark` 
 - The key signature stands between the clef and the time signature. The clef and the key are one target, so C major can be clicked too.
 - The key box lists 15 keys in three rows, from the most flats to the most sharps, with Major and Minor above them.
 - Clefs come from the bundled Noto Music font. It has no sharps, rests or bass clef that work here, so `staff.rs` draws those.
+
+## Home and Library
+
+Approved 2026-12-29 as layout A.
+
+- Both use the two-line rows of Find Songs Online (`design::rich_row`, `design::rows`).
+- Home has one accent button, Practice, in the card of the song to continue with. The four start cards are outlined and equal. Below 640 logical pixels they stand in two rows.
+- Library gives 60% of the width to the list and the rest to the details. Below 640 logical pixels the details go under the list and keep room for their button.
+- The list and the details scroll on their own, so the search field always stays in view.
+- One press on a row in Library shows its details. A double click or **Open song** opens it. On Home, one press opens the song.
+- Times are relative, such as "2 days ago". Songs from before this change have no time until they are opened again.
+
+## Ties, legato and time signature on the tablature
+
+- A tied note inside a measure has no number. Its place still takes clicks, and hover, selection and the Composer cursor show the fret in brackets.
+- Ties hang below their string. Longer arcs are deeper, up to what fits between two strings. Every arc is thin at its ends and thicker in the middle, in the ink color.
+- Hammer-on and pull-off arcs run between the middles of two numbers and stand over them. With a number on the string above, or a bend, the arc goes below. With numbers on both sides it stays small, between the two frets.
+- The time signature is centered on the strings and up to 3.2 string spaces high. Parts with fewer than three strings keep it in the measure heading.
+
+## Find Songs Online and Import Song
+
+Approved 2026-12-29 as layout A.
+
+- Find Songs Online puts the search field and its accent button first, then the filters. A filter that narrows the results is tinted.
+- The list takes 60% of the width and the details panel the rest. Below 640 logical pixels the panel goes under the list. Rows have two lines: the title, then the artist, instruments and tuning.
+- Text stays inside the size of the window. Content that is taller or wider makes an egui window grow on every frame.
+- Import Song keeps one order in every step: title, content that scrolls, then a fixed row of buttons. Going back is on the left. Cancel and the accent button are on the right.
+- `design::chip` shows a short fact in a quiet label. It is never a control. In a wrapped row it moves to the next line whole.
+- A track card has a check box and an arrow that opens its details. Rare and technical facts stay folded, and the count of compatibility warnings always shows.

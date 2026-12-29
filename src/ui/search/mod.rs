@@ -3,18 +3,25 @@ mod table;
 
 use std::time::Duration;
 
-use eframe::egui::{self, ComboBox, Context, Key, Modifiers, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    self, ComboBox, Context, Key, Modifiers, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    UiBuilder, vec2,
+};
 use fretforge::{
     arrangement,
     import::{
-        catalog::{self, Coordinator, Event, Generation, Instrument, Order, Query, ScoreRequest},
+        catalog::{self, Coordinator, Event, Generation, Instrument, Query, ScoreRequest},
         sources::SourceId,
     },
     music::{InstrumentPreset, Pitch},
 };
 use serde::{Deserialize, Serialize};
 
-use table::{Row, TablePrefs, pitches};
+use super::design::{self, Action as Kind, Palette, Type, spacing};
+use table::{Row, Sorting, pitches};
+
+/// The narrowest window that still shows the list beside the details.
+const SIDE_BY_SIDE: f32 = 640.0;
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -23,10 +30,7 @@ pub(super) struct Preferences {
     instrument: Option<Instrument>,
     tuning: TuningFilter,
     custom_tuning: String,
-    strings: Option<usize>,
-    difficulty: Option<catalog::Difficulty>,
-    order: Order,
-    table: TablePrefs,
+    sorting: Sorting,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -79,10 +83,8 @@ impl Preferences {
             pattern: pattern.trim().into(),
             instrument: self.instrument,
             tuning,
-            string_count: self.strings,
-            difficulty: self.difficulty,
-            order: self.order,
             page_size: 25,
+            ..Query::default()
         };
         query.validate()?;
         Ok(query)
@@ -105,91 +107,87 @@ impl Preferences {
         self.instrument = None;
         self.tuning = TuningFilter::Any;
         self.custom_tuning.clear();
-        self.strings = None;
-        self.difficulty = None;
-        self.order = Order::Popularity;
+    }
+
+    fn filtered(&self) -> bool {
+        self.provider.is_some() || self.instrument.is_some() || self.tuning != TuningFilter::Any
     }
 
     fn filters(&mut self, ui: &mut Ui, coordinator: &Coordinator) {
         ui.horizontal_wrapped(|ui| {
-            let provider = coordinator.available().find(|id| {
-                Some(id.capability().key) == self.provider.as_deref()
-            });
+            let provider = coordinator
+                .available()
+                .find(|id| Some(id.capability().key) == self.provider.as_deref());
             let website = provider.map_or("All websites", |id| id.capability().name);
-            let response = ComboBox::from_id_salt("catalog_provider")
-                .selected_text(website)
-                .show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.provider, None, "All websites");
+            filter(
+                ui,
+                "Website",
+                website,
+                provider.is_some(),
+                "Website to search",
+                |ui| {
+                    design::option(ui, &mut self.provider, None, "All websites");
                     for id in coordinator.available() {
                         let source = id.capability();
-                        crate::ui::design::option(ui, &mut self.provider, Some(source.key.into()), source.name);
+                        design::option(
+                            ui,
+                            &mut self.provider,
+                            Some(source.key.into()),
+                            source.name,
+                        );
                     }
-                })
-                .response.on_hover_text("Catalog provider");
-            name_combo(&response, "Website", website);
-            let instruments = [Instrument::Guitar, Instrument::Bass, Instrument::Drums, Instrument::Other];
+                },
+            );
             let instrument = self.instrument.map_or("Any instrument", instrument_label);
-            let response = ComboBox::from_id_salt("catalog_instrument")
-                .selected_text(instrument)
-                .show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.instrument, None, "Any instrument");
-                    for instrument in instruments {
-                        crate::ui::design::option(ui, &mut self.instrument, Some(instrument), instrument_label(instrument));
+            filter(
+                ui,
+                "Instrument",
+                instrument,
+                self.instrument.is_some(),
+                "Instrument filter",
+                |ui| {
+                    design::option(ui, &mut self.instrument, None, "Any instrument");
+                    for instrument in [
+                        Instrument::Guitar,
+                        Instrument::Bass,
+                        Instrument::Drums,
+                        Instrument::Other,
+                    ] {
+                        design::option(
+                            ui,
+                            &mut self.instrument,
+                            Some(instrument),
+                            instrument_label(instrument),
+                        );
                     }
-                })
-                .response.on_hover_text("Instrument filter");
-            name_combo(&response, "Instrument", instrument);
+                },
+            );
             let tuning = self.tuning.label();
-            let response = ComboBox::from_id_salt("catalog_tuning").selected_text(&tuning)
-                .width(185.0).height(310.0).show_ui(ui, |ui| {
-                crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Any, "Any tuning");
-                crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Custom, "Custom tuning");
-                for profile in PROFILES {
-                    if self.strings.is_some_and(|count| profile.tuning(false).open_strings().len() != count) {
-                        continue;
-                    }
-                    ui.separator();
-                    ui.strong(profile.label());
-                    for (index, preset) in arrangement::presets(profile).iter().enumerate() {
-                        crate::ui::design::option(ui, &mut self.tuning, TuningFilter::Preset(profile, index), preset.name)
+            filter(
+                ui,
+                "Tuning",
+                &tuning,
+                self.tuning != TuningFilter::Any,
+                "Exact open-string pitches, lowest string first",
+                |ui| {
+                    design::option(ui, &mut self.tuning, TuningFilter::Any, "Any tuning");
+                    design::option(ui, &mut self.tuning, TuningFilter::Custom, "Custom tuning");
+                    for profile in PROFILES {
+                        ui.separator();
+                        ui.strong(profile.label());
+                        for (index, preset) in arrangement::presets(profile).iter().enumerate() {
+                            design::option(
+                                ui,
+                                &mut self.tuning,
+                                TuningFilter::Preset(profile, index),
+                                preset.name,
+                            )
                             .on_hover_text(pitches(preset.tuning(profile).open_strings()));
+                        }
                     }
-                }
-            }).response.on_hover_text("Exact open-string pitches, lowest string first");
-            name_combo(&response, "Tuning", &tuning);
-            let strings = self.strings.map_or_else(|| "Any strings".into(), |n| crate::ui::design::count(n, "string"));
-            let response = ComboBox::from_id_salt("catalog_strings")
-                .selected_text(&strings)
-                .height(270.0).show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.strings, None, "Any strings");
-                    let common_counts = [4, 5, 6, 7, 8];
-                    for strings in common_counts.into_iter().chain((1..=128).filter(|count| !common_counts.contains(count))) {
-                        crate::ui::design::option(ui, &mut self.strings, Some(strings), crate::ui::design::count(strings, "string"));
-                    }
-                })
-                .response.on_hover_text("String count filter");
-            name_combo(&response, "Strings", &strings);
-            let difficulty = self.difficulty.map_or("Any difficulty", difficulty_label);
-            let response = ComboBox::from_id_salt("catalog_difficulty")
-                .selected_text(difficulty)
-                .show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.difficulty, None, "Any difficulty");
-                    for difficulty in [catalog::Difficulty::Easy, catalog::Difficulty::Intermediate, catalog::Difficulty::Hard] {
-                        crate::ui::design::option(ui, &mut self.difficulty, Some(difficulty), difficulty_label(difficulty));
-                    }
-                })
-                .response.on_hover_text("Track difficulty filter");
-            name_combo(&response, "Difficulty", difficulty);
-            let order = match self.order { Order::Popularity => "Popularity", Order::LatestRevision => "Latest revision" };
-            let response = ComboBox::from_id_salt("catalog_order")
-                .selected_text(format!("Provider order · {order}"))
-                .show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.order, Order::Popularity, "Popularity");
-                    crate::ui::design::option(ui, &mut self.order, Order::LatestRevision, "Latest revision");
-                })
-                .response.on_hover_text("Order for providers that support this option. GuitarProTabs.org uses its published order. Click a table heading to sort loaded results.");
-            name_combo(&response, "Provider order", order);
-            if ui.button("Clear filters").clicked() {
+                },
+            );
+            if self.filtered() && design::action(ui, "Clear filters", Kind::Ghost).clicked() {
                 self.clear_filters();
             }
         });
@@ -211,12 +209,40 @@ impl Preferences {
     }
 }
 
-fn name_combo(response: &egui::Response, name: &str, value: &str) {
-    response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, response.enabled(), name);
-        info.current_text_value = Some(value.into());
-        info
+/// One filter list. It is tinted while it narrows the results.
+fn filter(
+    ui: &mut Ui,
+    name: &str,
+    value: &str,
+    active: bool,
+    help: &str,
+    options: impl FnOnce(&mut Ui),
+) {
+    ui.scope(|ui| {
+        if active {
+            let p = Palette::of(ui);
+            let state = &mut ui.visuals_mut().widgets.inactive;
+            state.weak_bg_fill = p.selected;
+            state.bg_stroke.color = p.accent;
+        }
+        let response = ComboBox::from_id_salt(("catalog filter", name))
+            .selected_text(value)
+            .width(130.0)
+            .height(310.0)
+            .show_ui(ui, |ui| {
+                // The tint belongs to the closed list only.
+                ui.reset_style();
+                ui.set_min_width(170.0);
+                options(ui);
+            })
+            .response
+            .on_hover_text(help);
+        response.widget_info(|| {
+            let mut info =
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, response.enabled(), name);
+            info.current_text_value = Some(value.into());
+            info
+        });
     });
 }
 
@@ -238,14 +264,6 @@ fn instrument_label(instrument: Instrument) -> &'static str {
         Instrument::Bass => "Bass",
         Instrument::Drums => "Drums",
         Instrument::Other => "Other instruments",
-    }
-}
-
-fn difficulty_label(difficulty: catalog::Difficulty) -> &'static str {
-    match difficulty {
-        catalog::Difficulty::Easy => "Easy",
-        catalog::Difficulty::Intermediate => "Intermediate",
-        catalog::Difficulty::Hard => "Hard",
     }
 }
 
@@ -346,14 +364,14 @@ impl Search {
         }
     }
 
-    fn update(&mut self, ctx: &Context, prefs: &TablePrefs) {
+    fn update(&mut self, ctx: &Context, sorting: Sorting) {
         let first_new_row = self.rows.len();
         while let Some(event) = self.coordinator.poll_event() {
             self.accept_event(event);
         }
         if first_new_row != self.rows.len() {
             self.order.extend(first_new_row..self.rows.len());
-            self.sort(prefs);
+            self.sort(sorting);
         }
         if self.coordinator.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -400,32 +418,37 @@ impl Search {
         }
     }
 
-    fn provider_controls(&mut self, ui: &mut Ui) {
+    /// Progress, errors and the next page of each searched website.
+    fn provider_controls(&mut self, ui: &mut Ui, centered: bool) {
         let Some(generation) = self.generation else {
             return;
         };
+        let several = self.providers.len() > 1;
         for row in &mut self.providers {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(row.source.capability().name);
+            let content = |ui: &mut Ui| {
+                if several {
+                    ui.label(Type::Button.text(row.source.capability().name));
+                }
+                let quiet = Palette::of(ui).secondary;
                 let idle = !self.coordinator.busy();
                 let queued = match &row.state {
                     ProviderState::Queued => {
-                        ui.label("Queued");
+                        ui.label(Type::Body.text("Queued").color(quiet));
                         false
                     }
                     ProviderState::Searching => {
-                        crate::ui::design::busy(ui);
-                        ui.label("Searching…");
+                        design::busy(ui);
+                        ui.label(Type::Body.text("Searching…").color(quiet));
                         false
                     }
                     ProviderState::Ready { more: true } => {
                         ui.add_enabled(idle, egui::Button::new("Load more"))
-                            .on_hover_text("Fetch this provider’s next page.")
+                            .on_hover_text("Fetch this website’s next page.")
                             .clicked()
                             && self.coordinator.next_for(generation, row.source)
                     }
                     ProviderState::Ready { more: false } => {
-                        ui.small("End of results");
+                        ui.label(Type::Secondary.text("End of results").color(quiet));
                         false
                     }
                     ProviderState::Failed { error, retry } => {
@@ -439,16 +462,21 @@ impl Search {
                     row.state = ProviderState::Queued;
                     ui.ctx().request_repaint();
                 }
-            });
+            };
+            if centered {
+                ui.vertical_centered(content);
+            } else {
+                ui.horizontal_wrapped(content);
+            }
         }
     }
 
     pub fn show(&mut self, ctx: &Context, prefs: &mut Preferences) -> Option<Action> {
-        self.update(ctx, &prefs.table);
+        self.update(ctx, prefs.sorting);
         if !self.open {
             return None;
         }
-        if !super::design::focus::popup_was_open(ctx)
+        if !design::focus::popup_was_open(ctx)
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
             ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("catalog_query")));
@@ -457,14 +485,19 @@ impl Search {
         }
         let region = ctx.content_rect().shrink(8.0);
         let width = (region.width() - 24.0).max(1.0);
+        // The title bar and the margins come on top of the size given to the window.
+        let chrome = 88.0;
+        let tallest = (region.height() - chrome).max(1.0);
+        let size = vec2(width.min(1050.0), tallest.min(620.0));
         let mut open = self.open;
-        let result = egui::Window::new("Find Songs Online")
+        let result = egui::Window::new(Type::Section.text("Find Songs Online"))
             .id(egui::Id::new("catalog_search_window"))
             .open(&mut open)
-            .default_size([width.min(1050.0), region.height().min(620.0)])
+            .default_size(size)
+            .default_pos(region.center() - (size + vec2(24.0, chrome)) / 2.0)
             .min_width(width.min(430.0))
-            .max_width(width)
-            .min_height(region.height().min(280.0))
+            .max_size([width, tallest])
+            .min_height(tallest.min(300.0))
             .constrain_to(region)
             .vscroll(true)
             .show(ctx, |ui| {
@@ -482,17 +515,32 @@ impl Search {
 
     fn content(&mut self, ui: &mut Ui, prefs: &mut Preferences) -> Option<Action> {
         let mut submit = false;
-        ui.horizontal_wrapped(|ui| {
-            let label = ui.label("Song or artist");
-            let edit = ui
-                .add(
-                    super::design::search(&mut self.pattern, "Search song titles or artists")
-                        .id(egui::Id::new("catalog_query"))
-                        .return_key(None)
-                        .char_limit(250)
-                        .desired_width((ui.available_width() - 158.0).clamp(120.0, 490.0)),
-                )
-                .labelled_by(label.id);
+        ui.add_space(spacing::SMALL);
+        ui.horizontal(|ui| {
+            let busy = self.generation.is_some() && self.coordinator.busy();
+            let button = 96.0;
+            let gap = ui.spacing().item_spacing.x;
+            let buttons = (button + gap) * if busy { 2.0 } else { 1.0 };
+            let edit = ui.add(
+                design::search(&mut self.pattern, "Song title or artist")
+                    .id(egui::Id::new("catalog_query"))
+                    .return_key(None)
+                    .char_limit(250)
+                    .margin(egui::Margin::symmetric(10, 4))
+                    .min_size(vec2(0.0, spacing::CONTROL))
+                    // The width leaves out the margins. A row wider than the window would widen it.
+                    .desired_width((ui.available_width() - buttons - 22.0).max(120.0)),
+            );
+            let text = self.pattern.clone();
+            edit.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(
+                    egui::WidgetType::TextEdit,
+                    edit.enabled(),
+                    "Song or artist",
+                );
+                info.current_text_value = Some(text.clone());
+                info
+            });
             if std::mem::take(&mut self.focus_query) {
                 edit.request_focus();
             }
@@ -516,14 +564,12 @@ impl Search {
                     });
                     pressed
                 });
-            submit |= ui
-                .button("Search")
-                .on_hover_text("Search the selected website. An empty query lists popular songs.")
+            submit |= design::action_sized(ui, "Search", Kind::Primary, button)
+                .on_hover_text(
+                    "Search the selected website. A tuning works without a title or artist.",
+                )
                 .clicked();
-            if self.generation.is_some()
-                && self.coordinator.busy()
-                && ui.button("Cancel search").clicked()
-            {
+            if busy && design::action_sized(ui, "Cancel", Kind::Secondary, button).clicked() {
                 self.cancel();
             }
         });
@@ -541,61 +587,136 @@ impl Search {
         if let Some(error) = &self.input_error {
             ui.colored_label(ui.visuals().error_fg_color, error.to_string());
         }
-        self.provider_controls(ui);
-        if self.cancelled {
-            ui.label("Search cancelled.");
-        }
-        if self.rows.is_empty() {
-            if self.completed
-                && self
-                    .providers
-                    .iter()
-                    .any(|row| matches!(row.state, ProviderState::Ready { .. }))
-            {
-                ui.label("No results match these filters on the loaded pages.");
-            }
-            return local_options(ui);
-        }
-
-        let mut action = None;
+        ui.add_space(spacing::SMALL);
+        // Content taller than the window would make it grow, so this errs on the small side.
+        let footer = spacing::CONTROL + spacing::DEFAULT * 4.0;
+        let height = (ui.clip_rect().bottom() - ui.cursor().min.y - footer).max(170.0);
+        let size = vec2(ui.available_width(), height);
+        let (body, _) = ui.allocate_exact_size(size, Sense::hover());
+        let mut action = if self.rows.is_empty() {
+            self.empty(&mut ui.new_child(UiBuilder::new().max_rect(body)));
+            None
+        } else {
+            self.results(ui, body, prefs)
+        };
+        ui.separator();
         ui.horizontal_wrapped(|ui| {
-            let count = self.rows.len();
-            ui.label(format!(
-                "{count} {}",
-                if count == 1 { "result" } else { "results" }
-            ));
-            if prefs.table.controls(ui) {
-                self.order.sort_unstable();
+            ui.label(
+                Type::Body
+                    .text("Already have a file?")
+                    .color(Palette::of(ui).secondary),
+            );
+            if ui.button("Import a local music file…").clicked() {
+                action = Some(Action::Local(SourceId::LocalMusic));
             }
         });
-        let remaining = ui.clip_rect().bottom() - ui.cursor().min.y;
-        let details_space = if self.selected.is_some() { 185.0 } else { 12.0 };
-        let height = (remaining - details_space).clamp(104.0, 420.0);
-        self.table(ui, &mut prefs.table, height);
-        if let Some(selected) = self.selected {
-            ui.separator();
-            action = self.details(ui, selected);
-        }
         action
+    }
+
+    /// The list and the details of the chosen song, side by side when there is room.
+    fn results(&mut self, ui: &mut Ui, body: Rect, prefs: &mut Preferences) -> Option<Action> {
+        let gap = spacing::MEDIUM;
+        let (list, details) = if body.width() >= SIDE_BY_SIDE {
+            let left = (body.width() * 0.6).floor();
+            (
+                Rect::from_min_size(body.min, vec2(left, body.height())),
+                Rect::from_min_max(body.min + vec2(left + gap, 0.0), body.max),
+            )
+        } else {
+            let top = (body.height() * 0.5).floor();
+            (
+                Rect::from_min_size(body.min, vec2(body.width(), top)),
+                Rect::from_min_max(body.min + vec2(0.0, top + gap), body.max),
+            )
+        };
+        let mut left = ui.new_child(UiBuilder::new().id_salt("song list").max_rect(list));
+        left.set_clip_rect(list.expand(2.0).intersect(ui.clip_rect()));
+        let footer = spacing::CONTROL + spacing::DEFAULT;
+        let height = left.available_height() - footer * self.providers.len().max(1) as f32;
+        self.table(&mut left, &mut prefs.sorting, height);
+        left.horizontal_wrapped(|ui| {
+            ui.label(
+                Type::Body
+                    .text(design::count(self.rows.len(), "result"))
+                    .color(Palette::of(ui).secondary),
+            );
+            self.provider_controls(ui, false);
+            self.cancelled_note(ui);
+        });
+
+        let p = Palette::of(ui);
+        ui.painter().rect(
+            details,
+            spacing::CONTROL_RADIUS,
+            p.card,
+            Stroke::new(spacing::BORDER, p.subtle_divider),
+            egui::StrokeKind::Inside,
+        );
+        let inner = details.shrink(spacing::LARGE.min(details.height() / 8.0));
+        let mut right = ui.new_child(UiBuilder::new().id_salt("song details").max_rect(inner));
+        right.set_clip_rect(inner.expand(2.0).intersect(ui.clip_rect()));
+        match self.selected {
+            Some(selected) => {
+                ScrollArea::vertical()
+                    .id_salt(("catalog details", selected))
+                    .auto_shrink([false, false])
+                    .show(&mut right, |ui| self.details(ui, selected))
+                    .inner
+            }
+            None => {
+                message(
+                    &mut right,
+                    "Select a song",
+                    "Its file details and tracks appear here.",
+                );
+                None
+            }
+        }
+    }
+
+    fn cancelled_note(&self, ui: &mut Ui) {
+        if self.cancelled {
+            ui.label(
+                Type::Body
+                    .text("Search cancelled.")
+                    .color(Palette::of(ui).secondary),
+            );
+        }
+    }
+
+    /// What fills the window while there are no songs to list.
+    fn empty(&mut self, ui: &mut Ui) {
+        let ready = |row: &ProviderRow| matches!(row.state, ProviderState::Ready { .. });
+        if self.completed && self.providers.iter().any(ready) {
+            message(
+                ui,
+                "No results",
+                "No songs match these filters on the loaded pages.",
+            );
+        } else if self.cancelled {
+            message(ui, "Search cancelled", "Press Search to try again.");
+        } else if self.generation.is_none() {
+            message(
+                ui,
+                "Find a song",
+                "Enter a title or an artist, or choose a tuning. Then press Search.",
+            );
+        } else {
+            message(ui, "", "");
+        }
+        self.provider_controls(ui, true);
     }
 }
 
-fn local_options(ui: &mut Ui) -> Option<Action> {
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Import a local music file…").clicked() {
-            return Some(Action::Local(SourceId::LocalMusic));
+fn message(ui: &mut Ui, title: &str, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() * 0.3).min(110.0));
+        if !title.is_empty() {
+            ui.label(Type::Section.text(title));
+            ui.label(Type::Body.text(text).color(Palette::of(ui).secondary));
         }
-        None
-    })
-    .inner
-}
-
-fn details_scroll(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    ScrollArea::vertical()
-        .id_salt("catalog_track_details")
-        .max_height(155.0)
-        .auto_shrink([false, true])
-        .show(ui, add_contents);
+        ui.add_space(spacing::DEFAULT);
+    });
 }
 
 #[cfg(test)]

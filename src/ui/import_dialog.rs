@@ -6,18 +6,22 @@ use std::{
     time::Duration,
 };
 
-use eframe::egui::{self, ComboBox, Context, Id, ScrollArea, Ui};
+use eframe::egui::{self, Align, Context, Frame, Id, Layout, ScrollArea, Stroke, Ui, vec2};
 use fretforge::import::{
-    WarningKind,
+    Report, WarningKind,
     catalog::{ScoreRequest, guitar_pro_tabs},
     online::{self, DirectUrl, Progress, SourceMatch},
     sources::{Availability, Input, MUSIC_EXTENSIONS, SOURCES, SourceId},
-    workflow::{Candidate, Completed, Selection, Worker},
+    workflow::{Candidate, Completed, Selection, TrackPreview, Worker},
+};
+use fretforge::{
+    arrangement,
+    music::{InstrumentPreset, Tuning},
 };
 use rfd::FileDialog;
 use uuid::Uuid;
 
-use super::design;
+use super::design::{self, Action as Kind, Icon, Mark, Palette, Type, spacing};
 use super::{projects::recent_label, tab::tuning::Settings};
 
 #[derive(Default)]
@@ -299,8 +303,9 @@ impl Dialog {
         if self.job.busy() {
             context.request_repaint_after(Duration::from_millis(40));
         }
-        let response =
-            egui::Modal::new(Id::new("unified_score_import")).show(context, |ui| self.content(ui));
+        let response = egui::Modal::new(Id::new("unified_score_import"))
+            .frame(Frame::popup(&context.style()).inner_margin(spacing::LARGE))
+            .show(context, |ui| self.content(ui));
         if response.should_close() {
             self.close();
             return None;
@@ -534,85 +539,124 @@ impl Dialog {
     fn content(&mut self, ui: &mut Ui) -> Command {
         let region = ui.ctx().content_rect();
         ui.set_width((region.width() - 60.0).clamp(260.0, 620.0));
-        ui.heading("Import Song");
         let mut command = Command::Wait;
-        ScrollArea::vertical().max_height((region.height() - 145.0).max(145.0))
-            .auto_shrink([false, true]).show(ui, |ui| {
-                if self.job.busy() {
-                    self.show_progress(ui);
-                } else if let Some(prepared) = &self.prepared {
-                    ui.label(egui::RichText::new(&prepared.project.song.title).strong());
-                ui.label(format!("{} ready", design::count(prepared.project.song.tracks.len(), "track")));
-                    if let Some((_, report)) = &prepared.guitar {
-                        ui.label(format!("{} assigned · {} unresolved", design::count(report.assigned, "note"), report.unresolved));
-                        if report.incompatible_passages + report.articulation_conflicts > 0 {
-                            ui.label(format!("{} · {} to review", design::count(report.incompatible_passages, "conflicting onset"), design::count(report.articulation_conflicts, "technique link")));
-                        }
-                        if !report.problem_measures.is_empty() {
-                            let measures = report.problem_measures.iter().take(16).map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ");
-                            ui.small(format!("Review measures {measures}{}", if report.problem_measures.len() > 16 { ", …" } else { "" }));
-                        }
-                        ui.small("Unresolved pitches remain audible. The original instrument and timing are preserved.");
-                    }
-                } else if let Some(candidate) = self.candidate.clone() {
-                    self.preview(ui, &candidate);
-                } else {
-                    command = self.select_source(ui);
-                }
-                if !self.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        ui.horizontal(|ui| {
+            ui.label(Type::Dialog.text("Import Song"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let close = design::icon_button(
+                    ui,
+                    Icon::Close,
+                    "Close import",
+                    "Close without importing",
+                    spacing::CONTROL,
+                    None,
+                );
+                if close.clicked() {
+                    command = Command::Cancel;
                 }
             });
+        });
         ui.separator();
+        ScrollArea::vertical()
+            .max_height((region.height() - 200.0).max(130.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let inner = if self.job.busy() {
+                    self.show_progress(ui);
+                    Command::Wait
+                } else if let Some(prepared) = &self.prepared {
+                    conversion(ui, prepared);
+                    Command::Wait
+                } else if let Some(candidate) = self.candidate.clone() {
+                    self.preview(ui, &candidate);
+                    Command::Wait
+                } else {
+                    self.select_source(ui)
+                };
+                if !matches!(inner, Command::Wait) {
+                    command = inner;
+                }
+            });
+        if !self.error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        }
+        ui.separator();
+        let chosen = self.footer(ui);
+        if matches!(chosen, Command::Wait) {
+            command
+        } else {
+            chosen
+        }
+    }
+
+    /// Going back is on the left. Leaving and going on are on the right.
+    fn footer(&self, ui: &mut Ui) -> Command {
+        let mut back = None;
+        let mut next = None;
+        if self.job.busy() {
+            if self.download.is_some() && !self.job.draining() {
+                back = Some(("Cancel download", Command::CancelDownload));
+            }
+        } else if let Some(prepared) = &self.prepared {
+            back = Some(("Edit selection", Command::Edit));
+            let tracks = design::count(prepared.project.song.tracks.len(), "track");
+            next = Some((format!("Import {tracks}"), Command::Import, true));
+        } else if self.candidate.is_some() {
+            let label = if matches!(self.source.capability().input, Input::File) {
+                "Choose another file"
+            } else {
+                "Choose another source"
+            };
+            back = Some((label, Command::Reset));
+            let label = if self.guitar.is_some() {
+                "Preview guitar conversion".into()
+            } else if self.selected.is_empty() {
+                "Import tracks".into()
+            } else {
+                format!("Import {}", design::count(self.selected.len(), "track"))
+            };
+            next = Some((label, Command::Prepare, !self.selected.is_empty()));
+        } else {
+            back = Some(("Find Songs Online", Command::FindSongs));
+            if self.source == SourceId::LocalMusic {
+                next = Some((
+                    "Continue to preview".into(),
+                    Command::Inspect,
+                    self.can_inspect(),
+                ));
+            }
+        }
+        let gap = ui.spacing().item_spacing.x;
+        let roomy = ui.available_width() >= 480.0;
+        let mut command = Command::Wait;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Cancel import").clicked() {
+            let (back_width, cancel_width, next_width) = if roomy {
+                (160.0, 96.0, 190.0)
+            } else {
+                let width = ui.available_width();
+                (width, width, width)
+            };
+            let start = ui.cursor().left();
+            let total = ui.available_width();
+            if let Some((label, action)) = back
+                && design::action_sized(ui, label, Kind::Secondary, back_width).clicked()
+            {
+                command = action;
+            }
+            if roomy {
+                let used = ui.cursor().left() - start;
+                let right = cancel_width + next.as_ref().map_or(0.0, |_| next_width + gap);
+                ui.add_space((total - used - right).max(0.0));
+            }
+            if design::action_sized(ui, "Cancel", Kind::Secondary, cancel_width).clicked() {
                 command = Command::Cancel;
             }
-            if self.job.busy() {
-                if self.download.is_some()
-                    && !self.job.draining()
-                    && ui.button("Cancel download").clicked()
-                {
-                    command = Command::CancelDownload;
-                }
-                return;
-            }
-            if self.prepared.is_some() {
-                if ui.button("Edit selection").clicked() {
-                    command = Command::Edit;
-                }
-                if ui.button("Import selected tracks").clicked() {
-                    command = Command::Import;
-                }
-            } else if self.candidate.is_some() {
-                let choose_another = if matches!(self.source.capability().input, Input::File) {
-                    "Choose another file"
-                } else {
-                    "Choose another source"
-                };
-                if ui.button(choose_another).clicked() {
-                    command = Command::Reset;
-                }
-                let label = if self.guitar.is_some() {
-                    "Preview guitar conversion"
-                } else {
-                    "Import selected tracks"
-                };
-                if ui
-                    .add_enabled(!self.selected.is_empty(), egui::Button::new(label))
-                    .clicked()
-                {
-                    command = Command::Prepare;
-                }
-            } else if ui.button("Find Songs Online").clicked() {
-                command = Command::FindSongs;
-            } else if matches!(self.source.capability().input, Input::File)
-                && self.source.capability().availability == Availability::Available
-                && ui
-                    .add_enabled(self.can_inspect(), egui::Button::new("Continue to preview"))
-                    .clicked()
-            {
-                command = Command::Inspect;
+            if let Some((label, action, enabled)) = next {
+                ui.add_enabled_ui(enabled, |ui| {
+                    if design::action_sized(ui, label, Kind::Primary, next_width).clicked() {
+                        command = action;
+                    }
+                });
             }
         });
         command
@@ -658,59 +702,58 @@ impl Dialog {
 
     fn select_source(&mut self, ui: &mut Ui) -> Command {
         let previous = self.source;
-        ComboBox::from_label("Import source")
-            .selected_text(previous.capability().name)
-            .show_ui(ui, |ui| {
-                for source in SOURCES {
-                    let label = match source.availability {
-                        Availability::Available => source.name.to_owned(),
-                        Availability::OpenProject => format!("{} (Open Project)", source.name),
-                        Availability::Planned => format!("{} (planned)", source.name),
-                    };
-                    crate::ui::design::option(ui, &mut self.source, source.id, label);
+        design::section(ui, Mark::None, "Import from", "", |ui| {
+            ui.spacing_mut().item_spacing.y = spacing::XS;
+            // Websites that are only planned are not offered.
+            for source in SOURCES {
+                let detail = match source.id {
+                    SourceId::LocalMusic => "Guitar Pro or MIDI",
+                    SourceId::NativeProject => ".ffsong",
+                    SourceId::DirectMusicUrl => "Web address of a file",
+                    SourceId::GuitarProTabs => "Web address of a tab",
+                    _ => continue,
+                };
+                let chosen = self.source == source.id;
+                if design::list_row(ui, chosen, source.name, detail, source.name).clicked() {
+                    self.source = source.id;
                 }
-            });
+            }
+        });
         if previous != self.source {
             self.error.clear();
             self.path = None;
             self.url.clear();
             self.arrangements.clear();
         }
-        ui.label(self.source.capability().limits);
-        match self.source.capability().availability {
-            Availability::Available if self.source == SourceId::DirectMusicUrl => {
-                self.url_input(ui)
-            }
-            Availability::Available if self.source == SourceId::GuitarProTabs => {
-                self.guitar_pro_tabs_input(ui)
-            }
-            Availability::Available => self.file_input(
-                ui,
-                "Browse music files…",
-                "Or drop a music file into this window.",
-            ),
-            Availability::OpenProject => {
-                if ui.button("Choose native project…").clicked() {
-                    Command::Native
-                } else {
-                    Command::Wait
+        let source = self.source.capability();
+        design::section(ui, Mark::None, source.name, "", |ui| {
+            ui.label(
+                Type::Secondary
+                    .text(source.limits)
+                    .color(Palette::of(ui).secondary),
+            );
+            match source.availability {
+                Availability::Available if self.source == SourceId::DirectMusicUrl => {
+                    self.url_input(ui)
                 }
-            }
-            Availability::Planned => {
-                let label = ui.label(if self.source.capability().input == Input::Repository {
-                    "Repository URL (unavailable)"
-                } else {
-                    "Source URL (unavailable)"
-                });
-                ui.add_enabled(false, egui::TextEdit::singleline(&mut String::new()))
-                    .labelled_by(label.id);
-                if ui.button("Use a local music file").clicked() {
-                    Command::Local
-                } else {
-                    Command::Wait
+                Availability::Available if self.source == SourceId::GuitarProTabs => {
+                    self.guitar_pro_tabs_input(ui)
                 }
+                Availability::Available => self.file_input(
+                    ui,
+                    "Browse music files…",
+                    "Or drop a music file into this window.",
+                ),
+                Availability::OpenProject => {
+                    if ui.button("Choose native project…").clicked() {
+                        Command::Native
+                    } else {
+                        Command::Wait
+                    }
+                }
+                Availability::Planned => Command::Wait,
             }
-        }
+        })
     }
 
     fn file_input(&self, ui: &mut Ui, button: &str, hint: &str) -> Command {
@@ -735,7 +778,7 @@ impl Dialog {
         let label = ui.label("Song or tab page URL");
         if ui
             .add(
-                egui::TextEdit::singleline(&mut self.url)
+                design::text_field(&mut self.url)
                     .desired_width(f32::INFINITY)
                     .char_limit(2048)
                     .hint_text("https://guitarprotabs.org/"),
@@ -755,8 +798,10 @@ impl Dialog {
             if !self.url.is_empty() && recognized.is_err() {
                 ui.small("Paste a public GuitarProTabs.org song or individual tab page.");
             }
+            let action = |ui: &mut Ui| design::action(ui, label, Kind::Primary);
             if ui
-                .add_enabled(recognized.is_ok(), egui::Button::new(label))
+                .add_enabled_ui(recognized.is_ok(), action)
+                .inner
                 .on_hover_text("Connect to GuitarProTabs.org only when selected.")
                 .clicked()
             {
@@ -781,7 +826,7 @@ impl Dialog {
         let label = ui.label("Music file URL");
         if ui
             .add(
-                egui::TextEdit::singleline(&mut self.url)
+                design::text_field(&mut self.url)
                     .desired_width(f32::INFINITY)
                     .char_limit(8192)
                     .hint_text("https://"),
@@ -815,11 +860,10 @@ impl Dialog {
         if matches!(identified, Ok(SourceMatch::Unknown)) {
             ui.small("Use this link only if it returns a music file.");
         }
+        let action = |ui: &mut Ui| design::action(ui, "Download to preview", Kind::Primary);
         if ui
-            .add_enabled(
-                !self.url.trim().is_empty(),
-                egui::Button::new("Download to preview"),
-            )
+            .add_enabled_ui(!self.url.trim().is_empty(), action)
+            .inner
             .on_hover_text("Connect to the server and check the score before importing it.")
             .clicked()
         {
@@ -833,141 +877,60 @@ impl Dialog {
         let song = &candidate.project().song;
         let preview = &candidate.preview;
         let report = candidate.report();
-        ui.heading(&song.title);
+        let quiet = Palette::of(ui).secondary;
+        ui.label(Type::Dialog.text(&song.title));
         if !song.artist.is_empty() {
-            ui.label(&song.artist);
+            ui.label(Type::Body.text(&song.artist).color(quiet));
         }
-        if let Some(name) = &candidate.provenance.filename {
-            ui.small(name);
-        }
-        if let Some(origin) = &candidate.provenance.origin {
-            ui.small(format!(
-                "{} · {origin}",
-                candidate.provenance.source.capability().name
-            ));
-        }
-        ui.label(candidate.format_name());
-        if let Some(version) = &report.version {
-            ui.small(format!("Source version · {version}"));
-        }
+        ui.add_space(spacing::SMALL);
         let seconds = preview.seconds.max(0.0).round() as u64;
-        ui.label(format!(
-            "{} · {} · {}:{:02}{}",
-            design::count(preview.tracks.len(), "track"),
-            design::count(report.measures, "measure"),
-            seconds / 60,
-            seconds % 60,
-            if preview.written_duration {
-                " written duration"
-            } else {
-                " authored duration"
-            }
-        ));
+        ui.horizontal_wrapped(|ui| {
+            design::chip(ui, design::count(preview.tracks.len(), "track"));
+            design::chip(ui, design::count(report.measures, "measure"));
+            design::chip(ui, format!("{}:{:02}", seconds / 60, seconds % 60)).on_hover_text(
+                if preview.written_duration {
+                    "Length as written"
+                } else {
+                    "Length given by the file"
+                },
+            );
+            design::chip(ui, tempo(preview.initial_tempo)).on_hover_text("Starting tempo");
+            let meter = &preview.initial_meter;
+            design::chip(ui, format!("{}/{}", meter.beats, meter.denominator))
+                .on_hover_text("Starting time signature");
+            design::chip(ui, candidate.format_name());
+        });
         if preview.unresolved_navigation {
-            ui.small("Duration may differ from the source playback because some navigation is unsupported.");
+            ui.label(
+                Type::Secondary
+                    .text("The length may differ, because some repeats or jumps are not supported.")
+                    .color(quiet),
+            );
         }
-        ui.small(format!(
-            "{:.1} BPM · {}/{} initial meter",
-            f64::from(preview.initial_tempo) / 1000.0,
-            preview.initial_meter.beats,
-            preview.initial_meter.denominator
-        ));
-        if let Some(midi) = &report.midi {
-            ui.small(format!(
-                "{} PPQ · {} MIDI channels",
-                midi.ppq, midi.channel_count
-            ));
-            if midi.default_tempo || midi.default_meter {
-                ui.small(match (midi.default_tempo, midi.default_meter) {
-                    (true, true) => "Default tempo and meter used",
-                    (true, false) => "Default tempo used",
-                    _ => "Default meter used",
-                });
-            }
-        }
-        if !song.contributors.is_empty() {
-            ui.collapsing("Contributors", |ui| {
-                for contributor in &song.contributors {
-                    ui.label(format!("{} · {}", contributor.name, contributor.role));
-                }
-            });
-        }
-        ui.separator();
+        ui.add_space(spacing::DEFAULT);
         if preview.tracks.is_empty() {
             ui.label("This file contains no instrument tracks.");
         } else {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(format!(
-                    "{} of {} selected",
-                    self.selected.len(),
-                    design::count(preview.tracks.len(), "track")
-                ));
-                if ui.button("Select all tracks").clicked() {
+                ui.label(Type::Section.text("Tracks to import"));
+                ui.label(
+                    Type::Body
+                        .text(format!(
+                            "{} of {}",
+                            self.selected.len(),
+                            preview.tracks.len()
+                        ))
+                        .color(quiet),
+                );
+                if design::action(ui, "Select all", Kind::Ghost).clicked() {
                     self.selected = candidate.all_tracks();
                 }
-                if ui.button("Deselect all tracks").clicked() {
+                if design::action(ui, "Select none", Kind::Ghost).clicked() {
                     self.selected.clear();
                 }
             });
             for (i, (track, info)) in song.tracks.iter().zip(&preview.tracks).enumerate() {
-                ui.push_id(track.id, |ui| {
-                    let mut included = self.selected.contains(&track.id);
-                    if crate::ui::design::flat(ui.checkbox(
-                        &mut included,
-                        format!("{} · {}", track.name, track.instrument.name),
-                    ))
-                    .changed()
-                    {
-                        if included {
-                            self.selected.insert(track.id);
-                        } else {
-                            self.selected.remove(&track.id);
-                        }
-                    }
-                    ui.collapsing("Track details", |ui| {
-                        ui.small(format!(
-                            "{}{}",
-                            design::count(info.notes, "note"),
-                            if info.percussion {
-                                " · percussion"
-                            } else {
-                                ""
-                            }
-                        ));
-                        if let Some(tuning) = &track.instrument.tuning {
-                            let pitches = tuning
-                                .open_strings()
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            ui.small(format!(
-                                "{} · {pitches}",
-                                design::count(tuning.open_strings().len(), "string")
-                            ));
-                        }
-                        if let Some(source) = report.tracks.get(i) {
-                            ui.small(format!("MIDI program {}", source.program));
-                            if report.midi.is_some()
-                                && let Some(channel) = source.source_id
-                            {
-                                ui.small(format!("MIDI channel {}", channel + 1));
-                            }
-                            if let Some(staff) = source.staff {
-                                ui.small(format!("Source staff {}", staff + 1));
-                            }
-                            if source.capo != 0 {
-                                ui.small(format!("Capo {}", source.capo));
-                            }
-                        }
-                        if info.can_arrange && info.unresolved > 0 {
-                            ui.small(format!(
-                                "{} pitches without guitar fingerings",
-                                info.unresolved
-                            ));
-                        }
-                    });
-                });
+                ui.push_id(track.id, |ui| self.track_card(ui, report, i, track, info));
             }
         }
         if self.guitar.is_some_and(|id| !self.selected.contains(&id)) {
@@ -978,17 +941,17 @@ impl Dialog {
             .iter()
             .any(|track| track.can_arrange && self.selected.contains(&track.id))
         {
-            let label = self
-                .guitar
-                .and_then(|id| song.tracks.iter().find(|track| track.id == id))
-                .map_or("Keep original view", |track| track.name.as_str());
-            ComboBox::from_label("Guitar arrangement")
-                .selected_text(label)
-                .show_ui(ui, |ui| {
-                    crate::ui::design::option(ui, &mut self.guitar, None, "Keep original view");
+            ui.add_space(spacing::SMALL);
+            design::section(ui, Mark::None, "Guitar arrangement", "", |ui| {
+                let label = self
+                    .guitar
+                    .and_then(|id| song.tracks.iter().find(|track| track.id == id))
+                    .map_or("Keep original view", |track| track.name.as_str());
+                design::combo(ui, "Arrange for guitar", label, |ui| {
+                    design::option(ui, &mut self.guitar, None, "Keep original view");
                     for (track, info) in song.tracks.iter().zip(&preview.tracks) {
                         if info.can_arrange && self.selected.contains(&info.id) {
-                            crate::ui::design::option(
+                            design::option(
                                 ui,
                                 &mut self.guitar,
                                 Some(info.id),
@@ -997,46 +960,321 @@ impl Dialog {
                         }
                     }
                 });
-            if self.guitar.is_some() {
-                self.tuning.show(ui);
-                ui.small("Creates a pitch-preserving alternate. You can also arrange the track later in Practice.");
-            }
+                if self.guitar.is_some() {
+                    self.tuning.show(ui);
+                    ui.label(
+                        Type::Secondary
+                            .text(
+                                "Adds a guitar version with the same pitches. You can also \
+                                 arrange the track later in Practice.",
+                            )
+                            .color(quiet),
+                    );
+                }
+            });
         }
-        ui.separator();
-        if report.warnings.is_empty() {
-            ui.label("No compatibility warnings.");
+        ui.add_space(spacing::SMALL);
+        file_details(ui, candidate);
+        warnings(ui, report);
+    }
+
+    fn track_card(
+        &mut self,
+        ui: &mut Ui,
+        report: &Report,
+        index: usize,
+        track: &fretforge::music::Track,
+        info: &TrackPreview,
+    ) {
+        let p = Palette::of(ui);
+        let mut included = self.selected.contains(&track.id);
+        let id = ui.make_persistent_id("track details");
+        let mut details =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        let edge = if included {
+            p.outline
         } else {
-            ui.label(format!(
-                "{} compatibility warnings in the source",
-                report.warnings.len()
-            ));
-            if let Some(warning) = report.warnings.first() {
-                ui.small(&warning.message);
-            }
+            p.subtle_divider
+        };
+        Frame::new()
+            .fill(p.card)
+            .stroke(Stroke::new(spacing::BORDER, edge))
+            .corner_radius(spacing::CONTROL_RADIUS)
+            .inner_margin(egui::Margin::symmetric(
+                spacing::MEDIUM as i8,
+                spacing::COMPACT as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    // The button on the right keeps its room however long the name is.
+                    let room = ui.available_width() - spacing::CONTROL - spacing::DEFAULT;
+                    ui.allocate_ui_with_layout(
+                        vec2(room, spacing::CONTROL),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(room);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.spacing_mut().interact_size.y = 20.0;
+                            if design::checkbox(ui, &mut included, &track.name).changed() {
+                                if included {
+                                    self.selected.insert(track.id);
+                                } else {
+                                    self.selected.remove(&track.id);
+                                }
+                            }
+                            ui.horizontal(|ui| {
+                                let mark = ui.spacing().icon_width + ui.spacing().icon_spacing;
+                                ui.add_space(mark - ui.spacing().item_spacing.x);
+                                let text = Type::Secondary
+                                    .text(track_summary(track, info))
+                                    .color(p.secondary);
+                                ui.add(egui::Label::new(text).truncate().selectable(false));
+                            });
+                        },
+                    );
+                    let open = details.is_open();
+                    let icon = if open { Icon::Collapse } else { Icon::Expand };
+                    let name = format!("Details of {}", track.name);
+                    let width = spacing::CONTROL;
+                    if design::icon_button(ui, icon, &name, "Track details", width, Some(open))
+                        .clicked()
+                    {
+                        details.toggle(ui);
+                    }
+                });
+                details.show_body_unindented(ui, |ui| {
+                    ui.add_space(spacing::SMALL);
+                    track_facts(ui, report, index, track, info);
+                });
+            });
+        details.store(ui.ctx());
+    }
+}
+
+/// The result of a guitar conversion, shown before it is imported.
+fn conversion(ui: &mut Ui, prepared: &Completed) {
+    let quiet = Palette::of(ui).secondary;
+    ui.label(Type::Dialog.text(&prepared.project.song.title));
+    ui.add_space(spacing::SMALL);
+    ui.horizontal_wrapped(|ui| {
+        let tracks = design::count(prepared.project.song.tracks.len(), "track");
+        design::chip(ui, format!("{tracks} ready"));
+        if let Some((_, report)) = &prepared.guitar {
+            let notes = design::count(report.assigned, "note");
+            design::chip(ui, format!("{notes} assigned"));
+            design::chip(ui, format!("{} unresolved", report.unresolved));
         }
-        ui.collapsing("Compatibility details", |ui| {
+    });
+    let Some((_, report)) = &prepared.guitar else {
+        return;
+    };
+    ui.add_space(spacing::SMALL);
+    if report.incompatible_passages + report.articulation_conflicts > 0 {
+        ui.label(format!(
+            "{} · {} to review",
+            design::count(report.incompatible_passages, "conflicting onset"),
+            design::count(report.articulation_conflicts, "technique link")
+        ));
+    }
+    if !report.problem_measures.is_empty() {
+        let measures = report
+            .problem_measures
+            .iter()
+            .take(16)
+            .map(|i| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = if report.problem_measures.len() > 16 {
+            ", …"
+        } else {
+            ""
+        };
+        ui.label(format!("Review measures {measures}{more}"));
+    }
+    ui.label(
+        Type::Secondary
+            .text(
+                "Unresolved pitches remain audible. The original instrument and timing are \
+                 preserved.",
+            )
+            .color(quiet),
+    );
+}
+
+/// Writes a tempo without needless decimals, such as 120 BPM or 92.5 BPM.
+pub(super) fn tempo(milli_bpm: u32) -> String {
+    let tenths = (milli_bpm + 50) / 100;
+    if tenths.is_multiple_of(10) {
+        format!("{} BPM", tenths / 10)
+    } else {
+        format!("{}.{} BPM", tenths / 10, tenths % 10)
+    }
+}
+
+/// The name of a common tuning, or its pitches from the lowest string.
+pub(super) fn tuning_name(tuning: &Tuning) -> String {
+    let open = tuning.open_strings();
+    InstrumentPreset::ALL
+        .into_iter()
+        .flat_map(|profile| {
+            arrangement::presets(profile)
+                .iter()
+                .map(move |preset| (profile, preset))
+        })
+        .find(|(profile, preset)| preset.tuning(*profile).open_strings() == open)
+        .map_or_else(|| pitches(tuning), |(_, preset)| preset.name.into())
+}
+
+fn pitches(tuning: &Tuning) -> String {
+    tuning
+        .open_strings()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn track_summary(track: &fretforge::music::Track, info: &TrackPreview) -> String {
+    let instrument = &track.instrument;
+    let mut parts = Vec::new();
+    if instrument.name != track.name {
+        parts.push(instrument.name.clone());
+    }
+    if info.percussion {
+        parts.push("Percussion".into());
+    } else if let Some(tuning) = &instrument.tuning {
+        parts.push(design::count(tuning.open_strings().len(), "string"));
+        parts.push(tuning_name(tuning));
+    }
+    if parts.is_empty() {
+        parts.push(design::count(info.notes, "note"));
+    }
+    parts.join(" · ")
+}
+
+fn track_facts(
+    ui: &mut Ui,
+    report: &Report,
+    index: usize,
+    track: &fretforge::music::Track,
+    info: &TrackPreview,
+) {
+    design::fact(ui, "Notes", &info.notes.to_string());
+    if let Some(tuning) = &track.instrument.tuning {
+        design::fact(ui, "Open strings", &pitches(tuning));
+    }
+    if let Some(source) = report.tracks.get(index) {
+        if source.capo != 0 {
+            design::fact(ui, "Capo", &source.capo.to_string());
+        }
+        design::fact(ui, "MIDI program", &source.program.to_string());
+        if report.midi.is_some()
+            && let Some(channel) = source.source_id
+        {
+            design::fact(ui, "MIDI channel", &(channel + 1).to_string());
+        }
+        if let Some(staff) = source.staff {
+            design::fact(ui, "Source staff", &(staff + 1).to_string());
+        }
+    }
+    if info.can_arrange && info.unresolved > 0 {
+        design::fact(
+            ui,
+            "Pitches without guitar fingerings",
+            &info.unresolved.to_string(),
+        );
+    }
+}
+
+/// Where the file came from and who made it.
+fn file_details(ui: &mut Ui, candidate: &Candidate) {
+    let song = &candidate.project().song;
+    let report = candidate.report();
+    let title = if song.contributors.is_empty() {
+        "File details"
+    } else {
+        "File details and contributors"
+    };
+    egui::CollapsingHeader::new(Type::Body.text(title))
+        .id_salt("file details")
+        .show(ui, |ui| {
+            if let Some(name) = &candidate.provenance.filename {
+                design::fact(ui, "File", name);
+            }
+            if let Some(origin) = &candidate.provenance.origin {
+                design::fact(ui, "Source", candidate.provenance.source.capability().name);
+                ui.label(
+                    Type::Secondary
+                        .text(origin)
+                        .color(Palette::of(ui).secondary),
+                );
+            }
+            if let Some(version) = &report.version {
+                design::fact(ui, "Source version", version);
+            }
+            if let Some(container) = report.container {
+                design::fact(ui, "Container", &format!("{container:?}"));
+            }
+            if let Some(midi) = &report.midi {
+                design::fact(ui, "MIDI resolution", &format!("{} PPQ", midi.ppq));
+                design::fact(ui, "MIDI channels", &midi.channel_count.to_string());
+                let missing = match (midi.default_tempo, midi.default_meter) {
+                    (true, true) => Some("tempo and time signature"),
+                    (true, false) => Some("tempo"),
+                    (false, true) => Some("time signature"),
+                    _ => None,
+                };
+                if let Some(missing) = missing {
+                    ui.label(format!(
+                        "The file gives no {missing}, so the default is used."
+                    ));
+                }
+            }
+            if report.skipped_files > 0 {
+                design::fact(
+                    ui,
+                    "Embedded files skipped",
+                    &report.skipped_files.to_string(),
+                );
+            }
+            for contributor in &song.contributors {
+                design::fact(ui, &contributor.role, &contributor.name);
+            }
             if ui.button("Copy compatibility report").clicked() {
                 ui.ctx().copy_text(candidate.compatibility_text());
             }
-            if let Some(container) = report.container {
-                ui.small(format!("Container · {container:?}"));
-            }
-            if report.skipped_files > 0 {
-                ui.small(format!("{} embedded files skipped", report.skipped_files));
-            }
+        });
+}
+
+/// What the file contains that FretForge cannot show exactly.
+fn warnings(ui: &mut Ui, report: &Report) {
+    let p = Palette::of(ui);
+    if report.warnings.is_empty() {
+        ui.label(
+            Type::Body
+                .text("No compatibility warnings.")
+                .color(p.secondary),
+        );
+        return;
+    }
+    let things = design::count(report.warnings.len(), "thing");
+    let title = format!("{things} may differ from the original");
+    egui::CollapsingHeader::new(Type::Body.text(title).color(p.warning))
+        .id_salt("compatibility warnings")
+        .show(ui, |ui| {
             for warning in &report.warnings {
-                ui.small(format!(
-                    "{} · {} ({})",
-                    warning_name(warning.kind),
-                    warning.message,
-                    warning.occurrences
-                ));
+                ui.label(Type::Button.text(match warning.occurrences {
+                    1 => warning_name(warning.kind).to_owned(),
+                    times => format!("{} ({times} times)", warning_name(warning.kind)),
+                }));
+                ui.label(Type::Body.text(&warning.message));
                 for location in &warning.examples {
-                    ui.small(location);
+                    ui.label(Type::Secondary.text(location).color(p.secondary));
                 }
+                ui.add_space(spacing::SMALL);
             }
         });
-    }
 }
 
 fn warning_name(kind: WarningKind) -> &'static str {
@@ -1086,6 +1324,7 @@ mod tests {
     #[test]
     fn direct_url_input_is_inert_until_confirmation_and_blocks_unsafe_links() {
         let ctx = Context::default();
+        design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
         let mut dialog = Dialog::default();
         dialog.open(None);
         dialog.source = SourceId::DirectMusicUrl;
@@ -1111,6 +1350,64 @@ mod tests {
         assert!(!dialog.job.busy());
         dialog.close();
         assert!(dialog.url.is_empty());
+    }
+
+    #[test]
+    fn every_step_names_its_actions_and_planned_websites_are_not_offered() {
+        let ctx = Context::default();
+        design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        ctx.enable_accesskit();
+        let names = |dialog: &mut Dialog| {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    dialog.content(ui);
+                });
+            });
+            let update = output.platform_output.accesskit_update.unwrap();
+            update
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let mut dialog = Dialog::default();
+        dialog.open(None);
+        let first = names(&mut dialog);
+        for name in [
+            "Local music file",
+            "GuitarProTabs.org",
+            "Continue to preview",
+        ] {
+            assert!(first.iter().any(|label| label == name), "{name}");
+        }
+        for source in SOURCES {
+            if source.availability == Availability::Planned {
+                assert!(!first.iter().any(|label| label.contains(source.name)));
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("harbor.gp");
+        std::fs::write(&path, SCORE).unwrap();
+        dialog.path = Some(path);
+        dialog.inspect();
+        assert!(finish_job(&mut dialog, &ctx).is_none());
+        let count = design::count(dialog.selected.len(), "track");
+        assert!(names(&mut dialog).contains(&format!("Import {count}")));
+        dialog.selected.clear();
+        assert!(names(&mut dialog).contains(&"Import tracks".to_owned()));
+    }
+
+    #[test]
+    fn facts_are_written_plainly() {
+        assert_eq!(tempo(120_000), "120 BPM");
+        assert_eq!(tempo(92_500), "92.5 BPM");
+        assert_eq!(tempo(99_990), "100 BPM");
+        let guitar = InstrumentPreset::Guitar6.tuning(false);
+        let standard = arrangement::presets(InstrumentPreset::Guitar6)[0].name;
+        assert_eq!(tuning_name(&guitar), standard);
+        let open = Tuning::new(vec![fretforge::music::Pitch(41)], 24).unwrap();
+        assert_eq!(tuning_name(&open), "F2");
     }
 
     #[test]

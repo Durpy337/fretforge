@@ -10,6 +10,7 @@ mod look;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod motion;
 mod palette;
+mod rows;
 pub(crate) mod slider;
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) mod spacing;
@@ -25,16 +26,17 @@ use eframe::egui::{self, Context, Margin, Stroke, Visuals, vec2};
 
 use super::preferences::Theme;
 pub(crate) use controls::{
-    Action, Chrome, Mark, action, action_sized, button_row, card, checkbox, choices, chrome,
+    Action, Chrome, Mark, action, action_sized, button_row, card, checkbox, chip, choices, chrome,
     chrome_button, color_button, combo, consume_keyboard_activation, dirty_dot, fact, field_row,
     group, icon_button, list_row, option, outlined, page, search, section, share, swatch,
-    switch_row, tab_surface, text_field, tile, wide_button,
+    switch_row, tab_surface, text_field, text_in, tile, wide_button,
 };
 #[cfg(debug_assertions)]
 pub(crate) use controls::{Status, badge, dark_light, numeric, segments, switch};
 pub(crate) use icons::{BRAND, Icon, brand};
 pub(crate) use look::{Gradients, Look, Preset};
 pub(crate) use palette::Palette;
+pub(crate) use rows::{ROW_HEIGHT, rich_row, rows, two_lines};
 pub(crate) use slider::{Unit, named_slider, slider};
 pub(crate) use surface::{
     edge_sweep, flat, gradient, no_sweep, paint_canvas, paint_dock, paint_header, sweep_inset,

@@ -664,6 +664,10 @@ impl Viewport {
                     position: pos.filter(|_| self.preview_playback.is_none()),
                     hovered,
                     selected: self.selected,
+                    edited: self
+                        .edit
+                        .and_then(|edit| edit.note)
+                        .map(|id| score.shown(id)),
                     sync_selection: self.sync_selection.map(|tick| {
                         let palette = crate::ui::design::Palette::of(ui);
                         (

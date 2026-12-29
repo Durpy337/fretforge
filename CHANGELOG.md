@@ -2,8 +2,30 @@
 
 ## 0.1.0 (unreleased)
 
+### Home and Library
+
+- **Home** starts with the open song, or the last one, with **Practice** and **Compose** buttons. Below it are four ways to start a song, your recent songs, and the practice piece.
+- **Library** lists your songs with title, artist, tracks, tuning and when each was last opened. Search them, or sort by last opened, title or artist. A side panel shows the details of the chosen song.
+- **Show in folder** opens the song's folder. **Remove from list** takes a song off the list and leaves its file alone.
+- Songs whose file is missing or damaged stay in the list with a warning until you remove them.
+- The list remembers 200 songs instead of 12. Open Recent in the app menu still shows the last 12.
+- A song opened from Home or Library is shown in Practice at once.
+- The details of the current song moved from Home to the Library panel. Closing a song is in the app menu and on its tab.
+
+### Tablature
+
+- Tied notes look like printed tablature. The fret is written once, and an arc on each string leads to every place where the note goes on. A tie into a new measure shows the fret in brackets once. Point at a tied note, or select it, to see its fret.
+- During playback the written fret stays lit until the last tied note ends.
+- Hammer-ons and pull-offs have a wide arc from number to number, with a clear H or P. In a chord the letter is written once, and the lowest string has its arc below.
+- The time signature stands large on the strings at the start and wherever it changes. In Composer, click it to change it.
+
 ### Online import
 
+- **Find Songs Online** has a new layout: one large search field, a readable list, and a side panel with the chosen song's details, tracks and one **Preview and import** button.
+- Results show their download count and can be sorted by it.
+- **Import Song** shows the title, the key facts and the tracks first. File details, contributors and compatibility warnings fold open below. The button names how many tracks it imports.
+- The import source list no longer shows websites that do not work yet.
+- Removed the difficulty and string count filters, the provider order menu, and the column menu and column resizing. The first three had no use without Songsterr.
 - Removed Songsterr from Find Songs Online and Import Song, with its JSON import. Its rules do not allow tools to fetch tabs, so its results could not be imported. Projects imported earlier still open, and Guitar Pro or MIDI files downloaded from any website still import.
 
 ### MIDI import

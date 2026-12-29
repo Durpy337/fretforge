@@ -151,6 +151,8 @@ pub(super) struct Measure {
     pub notation: Option<Staff>,
     /// Room before the first beat for a clef and a time signature.
     pub lead: f32,
+    /// Line distance of a time signature on the tablature, where there is one.
+    pub tab_meter: Option<f32>,
     marks: usize,
     unresolved: usize,
     voices: usize,
@@ -241,7 +243,12 @@ pub(super) struct LinkGeometry {
     pub endpoints: Option<(Rect, Rect)>,
     /// Note heads of a tie, relative to the notation above the tablature.
     pub heads: Option<(Rect, Rect)>,
+    /// The arc of a hammer-on or pull-off hangs under the numbers instead of standing over them.
     pub below: bool,
+    /// The arc spans from number to number. Without room above or below, it stays between them.
+    pub clear: bool,
+    /// Whether the arc carries its letter. A chord has it once, on its top string.
+    pub named: bool,
 }
 
 pub(super) struct Layout {
@@ -632,7 +639,9 @@ fn engrave(
                 } else {
                     m.fret_font
                 };
-                let w = if stylized && note.harmonic {
+                let w = if note.continued {
+                    width("00", font) + 7.0 * m.unit
+                } else if stylized && note.harmonic {
                     width(text, font) + 13.0 * m.unit
                 } else {
                     // One and two digits share a width, so every fret number looks the same.
@@ -862,6 +871,7 @@ fn engrave(
         tuplets,
         notation,
         lead: 0.0,
+        tab_meter: None,
         marks: max_marks,
         unresolved: max_unresolved,
         voices: if written {
@@ -889,6 +899,11 @@ fn engrave(
     }
     if written && measure.meter_changed {
         result.make_room(staff::METER_ROOM * m.staff_gap);
+    } else if measure.meter_changed && staff_height >= 2.0 * m.gap {
+        // With fewer than three strings it stays in the heading.
+        let gap = (staff_height / 4.0).min(0.8 * m.gap);
+        result.make_room(staff::METER_ROOM * gap);
+        result.tab_meter = Some(gap);
     }
     result
 }
@@ -969,7 +984,9 @@ fn link_lanes(
 ) -> Vec<LinkGeometry> {
     let mut positions = HashMap::new();
     let mut heads = HashMap::new();
-    for (measure, source) in measures.iter().zip(&score.measures) {
+    // Strings with a fret number, for each beat.
+    let mut numbers = HashSet::new();
+    for (index, (measure, source)) in measures.iter().zip(&score.measures).enumerate() {
         for head in measure
             .notation
             .iter()
@@ -981,13 +998,20 @@ fn link_lanes(
             let size = vec2(1.3, 1.0) * m.staff_gap * head.scale;
             heads.insert(note.id, Rect::from_center_size(head.center, size));
         }
-        for (column, data) in measure.columns.iter().zip(&source.columns) {
+        for (beat, (column, data)) in measure.columns.iter().zip(&source.columns).enumerate() {
             for glyph in &column.glyphs {
                 let note = &data.events[glyph.event].notes[glyph.note];
+                let mut rect = glyph.rect.translate(vec2(column.x, 0.0));
+                if note.continued && !glyph.on_staff {
+                    // Without a number to avoid, arcs meet at the beat.
+                    rect = Rect::from_center_size(rect.center(), vec2(0.0, rect.height()));
+                } else if let Some(row) = note.row {
+                    numbers.insert((index, beat, row));
+                }
                 positions.insert(
                     note.id,
                     (
-                        glyph.rect.translate(vec2(column.x, 0.0)),
+                        (rect, (index, beat, note.row)),
                         note.marks.iter().any(|mark| mark.symbol.is_bend()),
                     ),
                 );
@@ -1009,9 +1033,25 @@ fn link_lanes(
         let position_pair = link
             .endpoints
             .and_then(|(a, b)| Some((*positions.get(&a)?, *positions.get(&b)?)));
-        let endpoints = position_pair.map(|((a, _), (b, _))| (a, b));
-        let below = matches!(link.mark.symbol, Symbol::Hammer | Symbol::Pull)
-            && position_pair.is_some_and(|((_, bend), _)| bend);
+        let endpoints = position_pair.map(|(((a, _), _), ((b, _), _))| (a, b));
+        let legato = matches!(link.mark.symbol, Symbol::Hammer | Symbol::Pull);
+        let (mut below, mut clear) = (false, false);
+        if let Some((((_, from), bend), ((_, to), _))) = position_pair.filter(|_| legato) {
+            let taken = |(measure, beat, row): (usize, usize, Option<usize>), above: bool| {
+                row.is_none_or(|row| {
+                    let next = if above {
+                        row.checked_sub(1)
+                    } else {
+                        Some(row + 1)
+                    };
+                    next.is_some_and(|row| numbers.contains(&(measure, beat, row)))
+                })
+            };
+            let over = !bend && !taken(from, true) && !taken(to, true);
+            let under = !taken(from, false) && !taken(to, false);
+            clear = options.shows != Shows::Notation && (over || under);
+            below = bend || (clear && !over);
+        }
         while let Some(&Reverse((end, lane))) = active.peek() {
             if end >= link.start {
                 break;
@@ -1045,7 +1085,23 @@ fn link_lanes(
                 .filter(|_| link.mark.symbol == Symbol::Tie)
                 .and_then(|(a, b)| Some((*heads.get(&a)?, *heads.get(&b)?))),
             below,
+            clear,
+            named: true,
         });
+    }
+    let source = |link: &LinkGeometry| &score.links[link.index];
+    for chord in links.chunk_by_mut(|a, b| source(a).start == source(b).start) {
+        for symbol in [Symbol::Hammer, Symbol::Pull] {
+            let mut arcs: Vec<_> = chord
+                .iter_mut()
+                .filter(|link| source(link).mark.symbol == symbol && link.endpoints.is_some())
+                .collect();
+            let height = |link: &LinkGeometry| link.endpoints.map_or(0.0, |(from, _)| from.top());
+            arcs.sort_by(|a, b| height(a).total_cmp(&height(b)));
+            for link in arcs.into_iter().skip(1) {
+                link.named = false;
+            }
+        }
     }
     links
 }

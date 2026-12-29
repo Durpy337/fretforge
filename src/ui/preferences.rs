@@ -71,7 +71,11 @@ pub struct Preferences {
     pub reduced_motion: bool,
     pub instrument: super::new_song::InstrumentConfiguration,
     pub practice_instrument: Option<super::tab::tuning::Settings>,
+    /// Songs that were opened or saved, the latest first.
     pub recent_projects: Vec<std::path::PathBuf>,
+    /// When each of them was last opened or saved, in seconds since 1970.
+    pub last_opened: std::collections::HashMap<std::path::PathBuf, u64>,
+    pub(super) song_order: super::songs::Order,
     pub tablature: super::tab::Display,
     /// Whether Composer shows its fretboard.
     pub composer_fretboard: bool,
@@ -117,6 +121,8 @@ impl Default for Preferences {
             instrument: Default::default(),
             practice_instrument: None,
             recent_projects: Vec::new(),
+            last_opened: Default::default(),
+            song_order: Default::default(),
             tablature: Default::default(),
             composer_fretboard: false,
             audio: Default::default(),

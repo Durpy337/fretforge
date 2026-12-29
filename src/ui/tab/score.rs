@@ -123,6 +123,8 @@ pub(super) struct NoteData {
     pub spelling: Option<i8>,
     /// Whether a tie leads to this note.
     pub tied: bool,
+    /// A tied note inside its measure. The tablature shows the tie without repeating the fret.
+    pub continued: bool,
     /// Lines and spaces above the bottom line of the staff.
     pub step: Option<i32>,
     /// The accidental that is written before the note.
@@ -223,6 +225,8 @@ impl TabScore {
         let mut ticks = HashMap::new();
         let mut pending = Vec::new();
         let mut spans = Vec::new();
+        // The note whose fret stays lit while a tied note without a number sounds.
+        let mut shown = HashMap::new();
         let mut note_count = 0;
         let mut unresolved = 0;
         let mut tempos = song.tempos.iter().peekable();
@@ -314,6 +318,18 @@ impl TabScore {
                         let tied = incoming
                             .get(&note.id)
                             .is_some_and(|&measure| measure != index);
+                        let continued = row.is_some()
+                            && incoming
+                                .get(&note.id)
+                                .is_some_and(|&measure| measure == index);
+                        let mut fret = note.id;
+                        if continued && let Some(&first) = shown.get(&note.id) {
+                            fret = first;
+                            spans.push((sound.start, sound.end, first));
+                        }
+                        if let Some(target) = note.tie_to {
+                            shown.insert(target, fret);
+                        }
                         let ghost = note.articulations.contains(&Articulation::GhostNote);
                         let mut marks = Vec::new();
                         for articulation in &note.articulations {
@@ -351,7 +367,7 @@ impl TabScore {
                                 }
                             }
                         }
-                        if (ghost || tied) && row.is_some() {
+                        if (ghost || tied || continued) && row.is_some() {
                             label = format!("({label})");
                         }
                         if let Some(target) = note.tie_to {
@@ -421,6 +437,7 @@ impl TabScore {
                             source: sound.source,
                             pitch: note.pitch,
                             tied: incoming.contains_key(&note.id),
+                            continued,
                             step: None,
                             sign: None,
                             shape,

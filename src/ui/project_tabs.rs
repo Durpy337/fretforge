@@ -94,21 +94,26 @@ impl FretForge {
                     .session(id)
                     .and_then(|s| s.document.as_ref())
                     .and_then(|d| d.path.as_ref())
+                    && let Err(error) = reveal(path)
                 {
-                    let mut select = std::ffi::OsString::from("/select,");
-                    select.push(path);
-                    if let Err(error) = std::process::Command::new("explorer.exe")
-                        .arg(select)
-                        .spawn()
-                    {
-                        self.notice = format!("Could not open File Explorer: {error}");
-                    }
+                    self.notice = format!("Could not open File Explorer: {error}");
                 }
             }
             TabCommand::Move(id, boundary) => self.reorder_tab(id, boundary),
             TabCommand::New => self.command = Some(Action::New),
         }
     }
+}
+
+/// Selects a file in File Explorer.
+#[cfg(windows)]
+pub(super) fn reveal(path: &std::path::Path) -> std::io::Result<()> {
+    let mut select = std::ffi::OsString::from("/select,");
+    select.push(path);
+    std::process::Command::new("explorer.exe")
+        .arg(select)
+        .spawn()
+        .map(drop)
 }
 
 const GAP: f32 = 3.0;

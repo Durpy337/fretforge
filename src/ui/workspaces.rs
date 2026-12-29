@@ -1,11 +1,10 @@
-use eframe::egui::{RichText, Ui};
+use eframe::egui::Ui;
 use fretforge::music::Track;
 
 use super::{
     Action, FretForge,
-    design::{self, Type, card},
+    design::{self, card},
     preferences::{Theme, Workspace},
-    projects::recent_label,
 };
 
 impl FretForge {
@@ -15,10 +14,7 @@ impl FretForge {
         ui.add_space(8.0);
         match workspace {
             Workspace::Home => self.home(ui),
-            Workspace::Library => {
-                self.action_button(ui, Action::FindSongs);
-                self.recent(ui);
-            }
+            Workspace::Library => self.library(ui),
             Workspace::Community => card(ui, |ui| {
                 ui.strong("Community repositories");
                 ui.label("Browsing and adding community repositories is not yet implemented.");
@@ -72,90 +68,6 @@ impl FretForge {
                     self.session.video.diagnostic_settings(ui);
                 });
             }),
-        }
-    }
-
-    fn home(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            ui.label(Type::Section.text("Start a song"));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for action in [Action::New, Action::Import, Action::FindSongs, Action::Open] {
-                    self.action_button(ui, action);
-                }
-            });
-        });
-        card(ui, |ui| {
-            ui.strong("Copper Switchyard");
-            ui.label("Original practice piece for seven-string guitar, six-string rhythm guitar, and bass.");
-            if ui.button("Open Original Demo").clicked() {
-                self.open_demo = true;
-            }
-        });
-        card(ui, |ui| {
-            ui.strong("Current project");
-            self.score_summary(ui);
-            if let Some(project) = self.project() {
-                let song = &project.song;
-                if !song.artist.is_empty() {
-                    ui.label(format!("Artist · {}", song.artist));
-                }
-                if !song.album.is_empty() {
-                    ui.label(format!("Album · {}", song.album));
-                }
-                if !song.description.is_empty() {
-                    ui.label(&song.description);
-                }
-                for contributor in &song.contributors {
-                    ui.label(format!("{} · {}", contributor.role, contributor.name));
-                }
-                ui.label(super::design::count(
-                    project.recordings.len(),
-                    "associated recording",
-                ));
-                self.action_button(ui, Action::Close);
-            }
-        });
-        self.recent(ui);
-    }
-
-    fn recent(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            ui.strong("Recent projects");
-            if self.preferences.recent_projects.is_empty() {
-                ui.label("Open or save a project to add it here.");
-            }
-            for path in &self.preferences.recent_projects {
-                if ui
-                    .button(recent_label(path))
-                    .on_hover_text(path.display().to_string())
-                    .clicked()
-                {
-                    self.open_recent = Some(path.clone());
-                }
-            }
-        });
-    }
-
-    fn score_summary(&self, ui: &mut Ui) {
-        let Some(project) = self.project() else {
-            ui.label("No project open");
-            return;
-        };
-        let song = &project.song;
-        ui.label(RichText::new(&song.title).size(21.0));
-        ui.label(format!(
-            "{} · {}",
-            super::design::count(song.tracks.len(), "track"),
-            super::design::count(song.measures.len(), "measure")
-        ));
-        if let (Some(tempo), Some(measure)) = (song.tempos.first(), song.measures.first()) {
-            ui.label(format!(
-                "Starts at {} BPM · {}/{}",
-                f64::from(tempo.milli_bpm) / 1000.0,
-                measure.meter.beats,
-                measure.meter.denominator
-            ));
         }
     }
 

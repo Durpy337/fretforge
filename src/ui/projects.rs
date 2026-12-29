@@ -352,8 +352,8 @@ impl FretForge {
                 self.run_action(action, context, frame);
                 context.request_repaint();
             }
-            if let Some(path) = self.open_recent.take() {
-                self.request_transition(Transition::Open(path), context);
+            if let Some((path, page)) = self.open_recent.take() {
+                self.open_song(path, page, context);
             }
             if std::mem::take(&mut self.open_demo) {
                 self.request_transition(Transition::Demo, context);
@@ -418,7 +418,7 @@ impl FretForge {
                     .set_title("Open FretForge Project")
                     .pick_file()
                 {
-                    self.request_transition(Transition::Open(path), context);
+                    self.open_song(path, None, context);
                 }
             }
             Action::Save => {
@@ -670,9 +670,6 @@ impl FretForge {
                     self.notice = "Project opened.".into();
                 }
                 Err(ProjectError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                    self.preferences
-                        .recent_projects
-                        .retain(|recent| *recent != path);
                     self.notice = format!("Project file could not be found: {}", path.display());
                 }
                 Err(error) => self.notice = format!("Could not open {}: {error}", path.display()),
@@ -921,14 +918,6 @@ fn file_dialog(frame: &eframe::Frame) -> FileDialog {
     FileDialog::new()
         .set_parent(frame)
         .add_filter("FretForge Song", &["ffsong"])
-}
-
-impl super::Preferences {
-    pub(super) fn remember(&mut self, path: PathBuf) {
-        self.recent_projects.retain(|recent| *recent != path);
-        self.recent_projects.insert(0, path);
-        self.recent_projects.truncate(12);
-    }
 }
 
 pub(super) fn recent_label(path: &Path) -> String {
@@ -1339,7 +1328,8 @@ mod tests {
         app.request_transition(Transition::Open(missing), &context);
         assert!(app.notice.contains("could not be found"));
         assert_eq!(app.project().map(|project| project.id), Some(id));
-        assert_eq!(app.preferences.recent_projects.first(), Some(&copy));
+        // The Library marks it as missing until the user removes it.
+        assert_eq!(app.preferences.recent_projects.len(), 3);
 
         app.request_transition(
             Transition::Create(

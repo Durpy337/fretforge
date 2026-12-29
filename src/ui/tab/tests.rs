@@ -1473,3 +1473,222 @@ fn midi_values_close_to_a_length_are_named() {
     assert_eq!(super::score::nearby_midi_value(5), None);
 }
 use super::midi_study;
+
+/// Chords as (string, fret) with the technique that leads to the next chord on those strings.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    Attack,
+    Tie,
+    Slur,
+}
+
+fn marks_study() -> Result<Project, Box<dyn std::error::Error>> {
+    use Next::*;
+    use fretforge::music::TransitionTechnique as Technique;
+    type Beat = (&'static [(u32, u16)], Next);
+    let low: Beat = (&[(1, 7), (2, 9), (3, 9)], Tie);
+    let measures: [&[Beat]; 5] = [
+        &[
+            low,
+            low,
+            low,
+            (low.0, Attack),
+            (&[(1, 3), (2, 5), (3, 5)], Tie),
+            (&[(1, 3), (2, 5), (3, 5)], Attack),
+            (&[(1, 5), (2, 7), (3, 7)], Tie),
+            (&[(1, 5), (2, 7), (3, 7)], Attack),
+        ],
+        &[
+            (&[(1, 12)], Slur),
+            (&[(1, 14)], Attack),
+            (&[(2, 12)], Slur),
+            (&[(2, 14)], Slur),
+            (&[(2, 12)], Attack),
+            (&[(2, 5)], Attack),
+            (&[(0, 5), (1, 5)], Slur),
+            (&[(0, 7), (1, 7)], Attack),
+        ],
+        &[
+            (&[(1, 5), (2, 5), (3, 5)], Slur),
+            (&[(1, 7), (2, 7), (3, 7)], Attack),
+            (&[(5, 12)], Slur),
+            (&[(5, 15)], Slur),
+            (&[(5, 12)], Attack),
+            (&[(4, 15)], Tie),
+            (&[(4, 15)], Tie),
+            (&[(4, 15)], Tie),
+        ],
+        &[
+            (&[(4, 15)], Tie),
+            (&[(4, 15)], Slur),
+            (&[(4, 12)], Attack),
+            (&[(3, 14)], Attack),
+            (&[(3, 12)], Attack),
+            (&[(2, 14)], Attack),
+        ],
+        &[
+            (&[(1, 7)], Attack),
+            (&[(1, 5)], Attack),
+            (&[(0, 8)], Attack),
+            (&[(0, 7)], Attack),
+            (&[(0, 5)], Attack),
+            (&[(0, 3)], Attack),
+        ],
+    ];
+    let tuning = fretforge::music::InstrumentPreset::Guitar6.tuning(false);
+    let (mut song, mut track) = fixture(tuning.clone())?;
+    track.events.clear();
+    song.title = "Tie study".into();
+    let blank = song.measures[0].clone();
+    song.measures = vec![blank; measures.len()];
+    for measure in &mut song.measures[3..] {
+        measure.meter.beats = 3;
+    }
+    for (measure, beats) in measures.iter().enumerate() {
+        for (index, (chord, _)) in beats.iter().enumerate() {
+            let notes = chord.iter().map(|&(string, fret)| {
+                let fingering = Fingering { string, fret };
+                Ok(Note {
+                    spelling: None,
+                    id: Uuid::new_v4(),
+                    pitch: tuning.pitch_at(fingering)?,
+                    fingering: Some(fingering),
+                    velocity: 90,
+                    tie_to: None,
+                    articulations: Vec::new(),
+                })
+            });
+            track.events.push(Event {
+                measure: measure as u32,
+                voice: 0,
+                offset_ticks: index as u32 * 240,
+                duration_ticks: 240,
+                kind: EventKind::Chord(
+                    notes.collect::<Result<_, fretforge::music::TuningError>>()?,
+                ),
+            });
+        }
+    }
+    let kinds = measures.iter().flat_map(|beats| beats.iter());
+    for (index, (_, next)) in kinds.enumerate() {
+        let Some([event, after]) = track.events.get_mut(index..index + 2) else {
+            break;
+        };
+        let (EventKind::Chord(notes), EventKind::Chord(targets)) = (&mut event.kind, &after.kind)
+        else {
+            unreachable!()
+        };
+        for note in notes {
+            let string = |note: &Note| note.fingering.map(|f| f.string);
+            let target = targets.iter().find(|other| string(other) == string(note));
+            match (next, target) {
+                (Tie, Some(target)) => note.tie_to = Some(target.id),
+                (Slur, Some(target)) => note.articulations.push(Articulation::Transition {
+                    technique: if target.pitch > note.pitch {
+                        Technique::HammerOn
+                    } else {
+                        Technique::PullOff
+                    },
+                    target: target.id,
+                }),
+                _ => {}
+            }
+        }
+    }
+    song.tracks = vec![track];
+    let project = Project::new(song);
+    project.song.validate()?;
+    Ok(project)
+}
+
+#[test]
+fn ties_and_slurs_are_drawn_like_printed_tablature() -> TestResult {
+    use super::symbols::Symbol;
+    let project = marks_study()?;
+    let song = &project.song;
+    let timeline = Timeline::new(song);
+    let score = TabScore::new(song, &song.tracks[0], &timeline).ok_or("score")?;
+    let layout = Layout::new(&score, options(2000.0, Mode::Horizontal), measure_text);
+    let note = |measure: usize, column: usize| &score.measures[measure].columns[column].events[0];
+    // Only the first chord of a tie has numbers. A new measure repeats them in brackets.
+    let first = &note(0, 0).notes[0];
+    assert!(!first.continued);
+    assert!((1..4).all(|column| note(0, column).notes.iter().all(|note| note.continued)));
+    assert!(!note(0, 4).notes[0].continued);
+    assert_eq!(note(3, 0).notes[0].label, "(15)");
+    assert!(!note(3, 0).notes[0].continued && note(3, 1).notes[0].continued);
+
+    // A tied note without a number can still be pointed at and selected.
+    let geometry = &layout.measures[0].columns[2];
+    let glyph = &geometry.glyphs[0];
+    let system = &layout.systems[0];
+    let at = pos2(
+        layout.measures[0].x + geometry.x + glyph.rect.center().x,
+        system.top + system.staff + glyph.rect.center().y,
+    );
+    let wanted = note(0, 2).notes[glyph.note].source;
+    assert!(matches!(layout.hit(&score, at), Some(Hit::Note { id, .. }) if id == wanted));
+
+    // The number stays lit until the last tied note ends.
+    let mut glow = super::glow::Glow::default();
+    let frame = super::glow::Frame {
+        tick: Some(900.0),
+        milli_bpm: 120_000,
+        jump: false,
+        now: 0.0,
+        fade: true,
+    };
+    assert!(glow.advance(&score.spans, frame).contains_key(&first.id));
+
+    let slur = |measure: usize, column: usize, index: usize| {
+        let id = note(measure, column).notes[index].id;
+        let geometry = layout.links.iter().find(|geometry| {
+            let ends = score.links[geometry.index].endpoints;
+            ends.is_some_and(|(from, _)| from == id)
+        });
+        geometry.map(|geometry| (geometry.clear, geometry.below))
+    };
+    let row = |measure: usize, column: usize, index: usize| {
+        note(measure, column).notes[index].row.unwrap_or_default()
+    };
+    // One string arches over. Of two, the lower one hangs under. A middle one stays between.
+    assert_eq!(slur(1, 0, 0), Some((true, false)));
+    for index in 0..2 {
+        let lower = row(1, 6, index) == 5;
+        assert_eq!(slur(1, 6, index), Some((true, lower)));
+    }
+    for index in 0..3 {
+        let expected = match row(2, 0, index) {
+            2 => (true, false),
+            3 => (false, false),
+            _ => (true, true),
+        };
+        assert_eq!(slur(2, 0, index), Some(expected));
+    }
+    // A chord names its hammer-on once: two chords, two single arcs, a pull-off after each pair.
+    let named = |symbol| {
+        let of = |geometry: &&super::layout::LinkGeometry| {
+            geometry.named && score.links[geometry.index].mark.symbol == symbol
+        };
+        layout.links.iter().filter(of).count()
+    };
+    assert_eq!((named(Symbol::Hammer), named(Symbol::Pull)), (5, 3));
+
+    // The time signature stands on the strings at the start and where it changes.
+    let shown: Vec<_> = layout
+        .measures
+        .iter()
+        .map(|m| m.tab_meter.is_some())
+        .collect();
+    assert_eq!(shown, [true, false, false, true, false]);
+    for measure in &layout.measures {
+        let room = measure.tab_meter.map_or(0.0, |gap| 2.1 * gap);
+        assert!(
+            measure.columns[0]
+                .glyphs
+                .iter()
+                .all(|glyph| { measure.columns[0].x + glyph.rect.left() >= room })
+        );
+    }
+    Ok(())
+}

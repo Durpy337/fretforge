@@ -21,6 +21,8 @@ pub(super) struct Overlay<'a> {
     pub position: Option<Position>,
     pub hovered: Option<Hit>,
     pub selected: Option<(Tick, Option<Uuid>)>,
+    /// The note under the Composer's cursor, which has a box of its own.
+    pub edited: Option<Uuid>,
     pub sync_selection: Option<(Tick, Color32)>,
     pub recording_position: Option<f64>,
     pub anchors: &'a [(usize, Tick)],
@@ -556,6 +558,9 @@ impl Scene<'_> {
         for (col, source) in measure.columns.iter().zip(&data.columns) {
             for g in &col.glyphs {
                 let note = &source.events[g.event].notes[g.note];
+                if note.continued && !g.on_staff {
+                    continue;
+                }
                 let Some(&level) = overlay.glow.get(&note.id) else {
                     continue;
                 };
@@ -661,6 +666,16 @@ impl Scene<'_> {
                 }
             }
         }
+        if let Some(gap) = measure.tab_meter {
+            let meter = (&*data.meter.0, &*data.meter.1);
+            staff::paint_meter(
+                painter,
+                self.tab_meter_at(system, index, gap),
+                meter,
+                gap,
+                palette.ink,
+            );
+        }
         if !data.ending_passes.is_empty() {
             let y = system.top + 5.0 * m.unit;
             let a = self.at(left, y);
@@ -688,8 +703,7 @@ impl Scene<'_> {
             }
         }
         let heading_top = system.top + system.ending_space;
-        // The staff has a time signature of its own.
-        let heading = if measure.notation.is_none() && self.meter_shown(index, system_start) {
+        let heading = if self.meter_shown(index, system_start) {
             &data.heading
         } else {
             &data.heading_short
@@ -801,6 +815,25 @@ impl Scene<'_> {
                 let selected = overlay
                     .selected
                     .is_some_and(|(_, id)| id == Some(note.source));
+                if note.continued {
+                    // The tie says it all. Pointing at the note or selecting it shows its fret.
+                    let edited = overlay.edited == Some(note.source);
+                    if selected || hovered || edited {
+                        palette.capsule(painter, rect, 0.0);
+                        let size = m.fret_font * 0.83;
+                        centered_fret(painter, rect, &note.label, size, palette.secondary);
+                        let width = if selected { 2.1 } else { 1.0_f32 };
+                        if !edited {
+                            painter.rect_stroke(
+                                rect.expand(1.0),
+                                chip_radius(rect) + 1.0,
+                                Stroke::new(width, palette.accent),
+                                StrokeKind::Outside,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 let bg = if beat.is_some_and(|range| range.contains(&x)) && note.row.is_some() {
                     palette.beat
                 } else if is_active && overlay.highlight_measure {
@@ -966,19 +999,10 @@ impl Scene<'_> {
                     eframe::egui::pos2(right, y),
                     Symbol::Tie,
                     false,
-                    false,
+                    (false, false),
                     u,
                 );
-                let screen = |p: Pos2| p + self.origin.to_vec2();
-                let control = points.control.unwrap_or(points.from);
-                painter.add(
-                    eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
-                        [screen(points.from), screen(control), screen(points.to)],
-                        false,
-                        Color32::TRANSPARENT,
-                        Stroke::new(1.3 * u, palette.ink),
-                    ),
-                );
+                self.arc(painter, points, palette.ink);
             }
         }
     }
@@ -1028,10 +1052,21 @@ impl Scene<'_> {
         ))
     }
 
+    /// Where a time signature on the tablature starts. It is centered on the strings.
+    fn tab_meter_at(&self, system: &System, measure: usize, gap: f32) -> Pos2 {
+        let middle = system.top + system.staff + self.layout.staff_height / 2.0;
+        self.at(self.layout.measures[measure].x, middle - 2.0 * gap)
+    }
+
+    /// Whether the heading names the time signature. A staff has its own, and so do the strings
+    /// where it changes.
     fn meter_shown(&self, measure: usize, system_start: bool) -> bool {
-        !self.layout.options.changes_only
-            || system_start
-            || self.score.measures[measure].meter_changed
+        let geometry = &self.layout.measures[measure];
+        geometry.notation.is_none()
+            && geometry.tab_meter.is_none()
+            && (!self.layout.options.changes_only
+                || system_start
+                || self.score.measures[measure].meter_changed)
     }
 
     fn tempo_shown(&self, measure: usize, column: usize, system_start: bool) -> Option<u32> {
@@ -1073,6 +1108,13 @@ impl Scene<'_> {
                 {
                     return Some((ScoreMark::Key(index), rect));
                 }
+                if let Some(gap) = geometry.tab_meter {
+                    let corner = self.tab_meter_at(system, index, gap);
+                    let rect = staff::meter_rect(corner, gap).expand(3.0);
+                    if rect.contains(at) {
+                        return Some((ScoreMark::Meter(index), rect));
+                    }
+                }
                 if geometry.notation.is_some() && self.score.measures[index].meter_changed {
                     let x = self.meter_x(index, index == system.range.start);
                     let corner = self.at(x, system.top + system.notes);
@@ -1091,8 +1133,7 @@ impl Scene<'_> {
                 let start = index == system.range.start;
                 let left = layout.measures[index].x;
                 let data = &self.score.measures[index];
-                if layout.measures[index].notation.is_none()
-                    && self.meter_shown(index, start)
+                if self.meter_shown(index, start)
                     && let Some(meter) = data.heading.split("   ").nth(1)
                 {
                     let lead = size(format!("{}   ", index + 1)).x;
@@ -1196,6 +1237,7 @@ impl Scene<'_> {
             to_next,
             label_width,
             path: _,
+            named: _,
         } = segment;
         let unit = self.layout.metrics.unit;
         let stroke = Stroke::new(1.3 * unit, palette.accent);
@@ -1261,7 +1303,13 @@ impl Scene<'_> {
         if path.slide {
             painter.line_segment([screen(path.from), screen(path.to)], stroke);
         }
-        if let Some(control) = path.control {
+        let arc = matches!(
+            segment.mark.symbol,
+            Symbol::Tie | Symbol::Hammer | Symbol::Pull
+        );
+        if arc {
+            self.arc(painter, path, palette.ink);
+        } else if let Some(control) = path.control {
             painter.add(
                 eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
                     [screen(path.from), screen(control), screen(path.to)],
@@ -1271,7 +1319,8 @@ impl Scene<'_> {
                 ),
             );
         }
-        if matches!(segment.mark.symbol, Symbol::Hammer | Symbol::Pull)
+        if segment.named
+            && matches!(segment.mark.symbol, Symbol::Hammer | Symbol::Pull)
             && path.to.x - path.from.x >= 7.0 * unit
         {
             let (offset, align) = if path.below {
@@ -1283,15 +1332,38 @@ impl Scene<'_> {
                 screen(path.middle() + vec2(0.0, offset * unit)),
                 align,
                 segment.mark.symbol.info().0,
-                FontId::proportional(8.0 * unit),
-                palette.accent,
+                FontId::proportional(9.0 * unit),
+                palette.ink,
             );
+        }
+        if arc {
+            // An open arc at the edge of a line already says that it goes on.
+            return;
         }
         if segment.from_previous {
             self.continuation(painter, path.from.x, path.from.y, -1.0, stroke);
         }
         if segment.to_next {
             self.continuation(painter, path.to.x, path.to.y, 1.0, stroke);
+        }
+    }
+
+    /// An arc as printed music has it: thin at its ends and thicker in the middle.
+    fn arc(&self, painter: &Painter, path: NoteLink, color: Color32) {
+        let unit = self.layout.metrics.unit;
+        let Some(control) = path.control else { return };
+        let screen = |p: Pos2| p + self.origin.to_vec2();
+        let swell = if control.y > path.from.y { 2.0 } else { -2.0 } * unit;
+        for depth in [0.0, swell] {
+            let points = [path.from, control + vec2(0.0, depth), path.to].map(screen);
+            painter.add(
+                eframe::egui::epaint::QuadraticBezierShape::from_points_stroke(
+                    points,
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new(unit, color),
+                ),
+            );
         }
     }
 
@@ -1387,29 +1459,40 @@ impl Scene<'_> {
             if let Some((a, b)) = geom.endpoints {
                 let staff = system.top + system.staff;
                 let x0 = if from_previous {
-                    self.layout.gutter + 4.0 * u
+                    // After the clef or time signature of the line.
+                    let lead = self.layout.measures[system.range.start].lead;
+                    self.layout.gutter + lead + 4.0 * u
                 } else {
                     self.layout.measures[self.layout.measure_at(link.start as f64)].x
-                        + a.right()
-                        + u
+                        + if geom.clear {
+                            a.center().x + 2.0 * u
+                        } else {
+                            a.right() + u
+                        }
                 };
                 let x1 = if to_next {
                     system.width - 5.0 * u
                 } else {
-                    self.layout.measures[self.layout.measure_at(link.end as f64)].x + b.left() - u
+                    self.layout.measures[self.layout.measure_at(link.end as f64)].x
+                        + if geom.clear {
+                            b.center().x - 2.0 * u
+                        } else {
+                            b.left() - u
+                        }
                 };
-                let a_y = if from_previous {
-                    b.center().y
-                } else {
-                    a.center().y
+                let edge = |rect: Rect| match (geom.clear, geom.below) {
+                    (false, _) => rect.center().y,
+                    (true, false) => rect.top(),
+                    (true, true) => rect.bottom(),
                 };
-                let b_y = if to_next { a.center().y } else { b.center().y };
+                let a_y = edge(if from_previous { b } else { a });
+                let b_y = edge(if to_next { a } else { b });
                 let path = NoteLink::new(
                     eframe::egui::pos2(x0, staff + a_y),
                     eframe::egui::pos2(x1, staff + b_y),
                     link.mark.symbol,
                     link.descending,
-                    geom.below,
+                    (geom.below, geom.clear),
                     u,
                 );
                 return (x1 > x0).then_some(Segment {
@@ -1423,6 +1506,7 @@ impl Scene<'_> {
                     to_next,
                     label_width: geom.label_width,
                     path: Some(path),
+                    named: geom.named,
                 });
             }
             let x0 = if from_previous {
@@ -1446,6 +1530,7 @@ impl Scene<'_> {
                 to_next,
                 label_width: geom.label_width,
                 path: None,
+                named: true,
             })
         })
     }
@@ -1462,6 +1547,7 @@ pub(super) struct Segment<'a> {
     pub to_next: bool,
     pub label_width: f32,
     pub path: Option<NoteLink>,
+    pub named: bool,
 }
 
 fn paint_anchored_mark(
@@ -1558,14 +1644,19 @@ impl NoteLink {
         mut to: Pos2,
         symbol: Symbol,
         descending: bool,
-        below: bool,
+        (below, clear): (bool, bool),
         unit: f32,
     ) -> Self {
         let slide = matches!(symbol, Symbol::LegatoSlide | Symbol::ShiftSlide);
         let arch = match symbol {
             Symbol::ShiftSlide => 0.0,
             Symbol::LegatoSlide => -7.0,
-            Symbol::Tie => 8.0,
+            // Longer arcs are deeper, up to what fits between two strings.
+            Symbol::Tie => ((to.x - from.x) / unit * 0.3).clamp(7.0, 12.0),
+            _ if clear => {
+                let depth = ((to.x - from.x) / unit * 0.3).clamp(8.0, 13.0);
+                if below { depth } else { -depth }
+            }
             _ if below => 6.0,
             _ => -8.0,
         };
@@ -1574,7 +1665,9 @@ impl NoteLink {
             from.y += rise;
             to.y -= rise;
         } else {
-            let inset = if symbol == Symbol::Tie || below {
+            let inset = if clear {
+                0.0
+            } else if symbol == Symbol::Tie || below {
                 3.0
             } else {
                 -3.0

@@ -276,14 +276,40 @@ fn paint_switch(ui: &Ui, center: eframe::egui::Pos2, checked: bool, enabled: boo
 
 /// Left-aligned, vertically centered text that is shortened instead of overflowing.
 fn row_text(ui: &Ui, rect: Rect, text: &str, ink: Color32, width: f32) {
-    let galley = WidgetText::from(Type::Body.text(text).color(ink)).into_galley(
+    let rect = Rect::from_min_size(rect.min, vec2(width, rect.height()));
+    text_in(ui, rect, Type::Body, text, ink);
+}
+
+/// Text that fills `rect` from the left on one line and is shortened instead of overflowing.
+pub(crate) fn text_in(ui: &Ui, rect: Rect, kind: Type, text: &str, ink: Color32) {
+    let galley = WidgetText::from(kind.text(text).color(ink)).into_galley(
         ui,
         Some(eframe::egui::TextWrapMode::Truncate),
-        width.max(0.0),
-        Type::Body.font(),
+        rect.width().max(0.0),
+        kind.font(),
     );
     let top = rect.left_center() - vec2(0.0, galley.size().y / 2.0);
     ui.painter().galley(top, galley, ink);
+}
+
+/// A short fact in a quiet rounded label. It is not a control. In a wrapped row it moves to the
+/// next line whole.
+pub(crate) fn chip(ui: &mut Ui, text: impl Into<String>) -> Response {
+    let p = Palette::of(ui);
+    let text = text.into();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.clone(), Type::Secondary.font(), p.text);
+    let size = vec2(galley.size().x + spacing::DEFAULT * 2.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+    if ui.is_rect_visible(rect) {
+        ui.painter()
+            .rect_filled(rect, spacing::SMALL_RADIUS, p.raised);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, p.text);
+    }
+    response
 }
 
 /// A label on the left with its control on the right.
@@ -714,7 +740,7 @@ pub(crate) fn wide_button(ui: &mut Ui, label: &str, width: f32) -> Response {
     )
 }
 
-fn focus(ui: &Ui, rect: Rect) {
+pub(super) fn focus(ui: &Ui, rect: Rect) {
     ui.painter().rect_stroke(
         rect,
         spacing::CONTROL_RADIUS,

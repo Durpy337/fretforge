@@ -369,7 +369,7 @@ impl FretForge {
         }
         ui.separator();
         group(ui, "Recent projects");
-        for path in &self.preferences.recent_projects {
+        for path in self.preferences.recent_projects.iter().take(12) {
             let response = ui.add(
                 egui::Button::new(recent_label(path))
                     .truncate()
@@ -381,7 +381,7 @@ impl FretForge {
             design::no_sweep(&response);
             design::tooltips::show(&response, path.display().to_string());
             if response.clicked() {
-                self.open_recent = Some(path.clone());
+                self.open_recent = Some((path.clone(), None));
                 self.header.menu = None;
             }
         }

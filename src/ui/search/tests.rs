@@ -59,7 +59,6 @@ fn presets_and_custom_tunings_preserve_native_string_order() {
     ] {
         let prefs = Preferences {
             instrument: Some(Instrument::Guitar),
-            strings: Some(strings),
             tuning: TuningFilter::Preset(profile, 0),
             ..Preferences::default()
         };
@@ -76,15 +75,12 @@ fn presets_and_custom_tunings_preserve_native_string_order() {
     let mut prefs = Preferences {
         tuning: TuningFilter::Custom,
         custom_tuning: "E2, 45 G4 E4".into(),
-        strings: Some(4),
         ..Preferences::default()
     };
     assert_eq!(
         prefs.query("").unwrap().tuning,
         Some(vec![Pitch(40), Pitch(45), Pitch(67), Pitch(64)])
     );
-    prefs.strings = Some(6);
-    assert!(prefs.query("").is_err());
     prefs.custom_tuning = "invalid".into();
     assert!(prefs.query("").is_err());
 }
@@ -95,10 +91,7 @@ fn provider_filter_and_preferences_are_local() {
     let mut prefs = Preferences {
         provider: Some("guitar-pro-tabs".into()),
         instrument: Some(Instrument::Guitar),
-        strings: Some(7),
-        difficulty: Some(catalog::Difficulty::Hard),
         tuning: TuningFilter::Preset(InstrumentPreset::Guitar7, 3),
-        order: Order::LatestRevision,
         ..Preferences::default()
     };
     let encoded = serde_json::to_string(&prefs).unwrap();
@@ -108,10 +101,16 @@ fn provider_filter_and_preferences_are_local() {
     prefs.provider = Some("songsterr".into());
     assert_eq!(prefs.sources(&coordinator), [SourceId::GuitarProTabs]);
     assert_eq!(decoded.query("").unwrap().tuning.unwrap()[0], Pitch(33));
-    assert_eq!(decoded.query("").unwrap().order, Order::LatestRevision);
+    // Settings saved by earlier versions still load, without the filters that are gone.
+    let old = r#"{"instrument":"Guitar","strings":7,"difficulty":"Hard","order":"LatestRevision",
+        "table":{"visible":[true],"widths":[60.0],"sort":"Difficulty","descending":true}}"#;
+    let old: Preferences = serde_json::from_str(old).unwrap();
+    let query = old.query("").unwrap();
+    assert_eq!(query.instrument, Some(Instrument::Guitar));
+    assert!(query.string_count.is_none() && query.difficulty.is_none());
     prefs.clear_filters();
     assert_eq!(prefs.query("").unwrap().instrument, None);
-    assert_eq!(prefs.query("").unwrap().string_count, None);
+    assert!(!prefs.filtered());
 }
 
 #[test]
@@ -177,6 +176,7 @@ fn search_open_and_close_leave_project_and_transport_intact() {
 
     let mut app = FretForge::default();
     let ctx = Context::default();
+    super::super::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
     let project = Project::new(Song::blank());
     let project_id = project.id;
     app.request_transition(Transition::Derived(Box::new(project), None), &ctx);
@@ -204,6 +204,7 @@ fn search_open_and_close_leave_project_and_transport_intact() {
 #[test]
 fn enter_keeps_catalog_query_focused_for_the_next_typing_pass() {
     let ctx = Context::default();
+    super::super::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
     let mut search = Search::with_coordinator(Coordinator::with_providers([]));
     let mut prefs = Preferences::default();
     search.open();

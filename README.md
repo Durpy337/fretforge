@@ -17,7 +17,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 
 - Wrapped and horizontal layouts, with zoom from 60% to 200%.
 - Any number of strings, with standard, drop and custom tunings and capo.
-- Bends, slides, hammer-ons, pull-offs, vibrato, palm mutes, harmonics, grace notes and other techniques. Markings can be full, simplified or hidden.
+- Ties, bends, slides, hammer-ons, pull-offs, vibrato, palm mutes, harmonics, grace notes and other techniques. Markings can be full, simplified or hidden.
 - Rhythm notation, tuplets, repeats, alternate endings, and tempo and meter changes.
 - Standard notation above the tablature, or on its own, for guitar and bass parts, with key signatures.
 - A moving playback cursor, automatic scrolling, and sounding notes that light up.
@@ -89,7 +89,8 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 - Several songs open at once in tabs. Each keeps its own position, track, tuning, mixer and unsaved changes, and only one plays at a time.
 - New Song setup with instrument, tuning, tempo and time signature.
 - A tempo editor.
-- Recent projects, and a warning before unsaved work is closed.
+- A Library of your songs with search, sorting and details, and a Home page to continue where you left off.
+- A warning before unsaved work is closed.
 - An original demo song, *Copper Switchyard*.
 
 ### Appearance and accessibility

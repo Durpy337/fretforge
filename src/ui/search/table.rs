@@ -1,186 +1,104 @@
-//! Cached row presentation and a virtualized result table.
+//! The virtualized result list and the details of the chosen song.
 use std::cmp::Ordering;
 
-use eframe::egui::{
-    self, Button, CursorIcon, Key, Label, Modifiers, ScrollArea, Sense, TextWrapMode, Ui,
-};
+use eframe::egui::{self, Rect, Sense, Stroke, Ui, vec2};
 use fretforge::{
-    import::{
-        catalog::{ResultItem, Track},
-        providers::ImportAvailability,
-    },
+    import::catalog::{ResultItem, Track},
     music::Pitch,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Search, details_scroll, difficulty_label, instrument_label, local_options};
+use super::{Action, Search, instrument_label};
+use crate::ui::design::{self, Palette, ROW_HEIGHT, Type, spacing};
 
 const UNKNOWN: &str = "Unknown";
-const ROW_HEIGHT: f32 = 25.0;
+const HEADER_HEIGHT: f32 = 26.0;
+const FORMAT_WIDTH: f32 = 64.0;
+const DOWNLOADS_WIDTH: f32 = 96.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) enum Column {
     Song,
-    Artist,
-    Website,
-    Instrument,
-    Tuning,
-    Strings,
-    Difficulty,
-    Import,
+    Format,
+    Downloads,
 }
 
 impl Column {
-    const ALL: [Self; 8] = [
-        Self::Song,
-        Self::Artist,
-        Self::Website,
-        Self::Instrument,
-        Self::Tuning,
-        Self::Strings,
-        Self::Difficulty,
-        Self::Import,
-    ];
+    const ALL: [Self; 3] = [Self::Song, Self::Format, Self::Downloads];
 
     fn label(self) -> &'static str {
         match self {
             Self::Song => "Song",
-            Self::Artist => "Artist",
-            Self::Website => "Website",
-            Self::Instrument => "Instrument",
-            Self::Tuning => "Tuning",
-            Self::Strings => "Strings",
-            Self::Difficulty => "Difficulty",
-            Self::Import => "Import availability",
+            Self::Format => "Format",
+            Self::Downloads => "Downloads",
         }
     }
 }
 
-#[derive(Deserialize, Serialize)]
+/// The heading that orders the loaded results. Without one they keep the website's order.
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default)]
-pub(super) struct TablePrefs {
-    visible: [bool; 8],
-    widths: [f32; 8],
-    sort: Option<Column>,
+pub(super) struct Sorting {
+    column: Option<Column>,
     descending: bool,
 }
 
-impl Default for TablePrefs {
-    fn default() -> Self {
-        Self {
-            visible: [true; 8],
-            widths: [186.0, 143.0, 101.0, 125.0, 119.0, 60.0, 111.0, 132.0],
-            sort: None,
-            descending: false,
-        }
-    }
-}
-
-impl TablePrefs {
-    fn columns(&self) -> impl Iterator<Item = Column> + '_ {
-        Column::ALL
-            .into_iter()
-            .filter(|&column| column == Column::Song || self.visible[column as usize])
-    }
-
-    fn width(&self, column: Column) -> f32 {
-        let width = self.widths[column as usize];
-        if width.is_finite() {
-            width.clamp(60.0, 420.0)
+impl Sorting {
+    /// Each heading goes through its two directions and back to the website's order. Downloads
+    /// start with the most.
+    fn press(&mut self, column: Column) {
+        let first = column == Column::Downloads;
+        *self = if self.column != Some(column) {
+            Self {
+                column: Some(column),
+                descending: first,
+            }
+        } else if self.descending == first {
+            Self {
+                column: Some(column),
+                descending: !first,
+            }
         } else {
-            Self::default().widths[column as usize]
-        }
-    }
-
-    fn set_sort(&mut self, column: Column) {
-        self.descending = self.sort == Some(column) && !self.descending;
-        self.sort = Some(column);
-    }
-
-    pub fn controls(&mut self, ui: &mut Ui) -> bool {
-        ui.menu_button("Columns", |ui| {
-            for column in Column::ALL.into_iter().skip(1) {
-                crate::ui::design::flat(
-                    ui.checkbox(&mut self.visible[column as usize], column.label()),
-                );
-            }
-            if self.sort.is_some() && ui.button("Use provider order").clicked() {
-                self.sort = None;
-                self.descending = false;
-                ui.close();
-                return true;
-            }
-            if ui.button("Restore column sizes and visibility").clicked() {
-                self.widths = Self::default().widths;
-                self.visible = Self::default().visible;
-                ui.close();
-            }
-            false
-        })
-        .inner
-        .unwrap_or(false)
+            Self::default()
+        };
     }
 }
 
 pub(super) struct Row {
     item: ResultItem,
-    cells: [Option<String>; 8],
-    strings: Option<usize>,
-    difficulty: Option<u8>,
+    retrievable: bool,
+    /// Artist, instrument and tuning, as far as the website gives them.
+    detail: String,
+    format: Option<String>,
 }
 
 impl Row {
     pub fn new(item: ResultItem, retrievable: bool) -> Self {
         let track = representative(&item);
-        let strings = track.and_then(|track| track.metadata.string_count);
-        let difficulty = track.and_then(|track| track.rating).or_else(|| {
-            track
-                .and_then(|track| track.difficulty)
-                .map(|level| match level {
-                    fretforge::import::catalog::Difficulty::Easy => 1,
-                    fretforge::import::catalog::Difficulty::Intermediate => 3,
-                    fretforge::import::catalog::Difficulty::Hard => 6,
-                })
-        });
-        let cells = [
-            item.title.clone(),
-            item.artist.clone(),
-            Some(item.provider_name().into()),
-            track
-                .and_then(track_instrument)
-                .map(str::to_owned)
-                .or_else(|| {
-                    (!item.instrument_families.is_empty())
-                        .then(|| item.instrument_families.join(", "))
-                }),
-            track.and_then(tuning),
-            strings.map(|count| count.to_string()),
-            track.and_then(track_difficulty),
-            Some(
-                import_label(
-                    if matches!(
-                        item.import,
-                        ImportAvailability::LiveScore | ImportAvailability::CheckDownload
-                    ) && !retrievable
-                    {
-                        ImportAvailability::Unavailable
-                    } else {
-                        item.import
-                    },
-                )
-                .into(),
-            ),
-        ];
+        let instrument = track
+            .and_then(track_instrument)
+            .map(str::to_owned)
+            .or_else(|| {
+                (!item.instrument_families.is_empty()).then(|| item.instrument_families.join(", "))
+            });
+        let artist = item.artist.as_deref().unwrap_or("Unknown artist");
+        let detail = [Some(artist.to_owned()), instrument, track.and_then(tuning)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
         Self {
+            retrievable,
+            detail,
+            format: item
+                .format
+                .map(|format| format!("{format:?}").to_uppercase()),
             item,
-            cells,
-            strings,
-            difficulty,
         }
     }
 
-    fn cell(&self, column: Column) -> &str {
-        self.cells[column as usize].as_deref().unwrap_or(UNKNOWN)
+    fn title(&self) -> &str {
+        self.item.title.as_deref().unwrap_or("Untitled")
     }
 }
 
@@ -190,16 +108,6 @@ fn representative(item: &ResultItem) -> Option<&Track> {
         .filter(|index| item.matching_tracks.contains(index))
         .or_else(|| item.matching_tracks.first().copied())
         .and_then(|index| tracks.get(index))
-}
-
-fn import_label(availability: ImportAvailability) -> &'static str {
-    match availability {
-        ImportAvailability::Unavailable => "Unavailable",
-        ImportAvailability::Unknown => UNKNOWN,
-        ImportAvailability::LocalFile => "Local file",
-        ImportAvailability::LiveScore => "Available",
-        ImportAvailability::CheckDownload => "Check download",
-    }
 }
 
 fn track_instrument(track: &Track) -> Option<&str> {
@@ -225,304 +133,284 @@ fn tuning(track: &Track) -> Option<String> {
         .or_else(|| track.metadata.tuning.as_deref().map(pitches))
 }
 
-fn track_difficulty(track: &Track) -> Option<String> {
-    match (track.difficulty, track.rating) {
-        (Some(level), Some(rating)) => Some(format!("{} ({rating})", difficulty_label(level))),
-        (Some(level), None) => Some(difficulty_label(level).into()),
-        (None, Some(rating)) => Some(rating.to_string()),
-        (None, None) => None,
+/// Writes a count with separators, such as 12,040.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
     }
+    text
 }
 
-fn cmp_known<T: Ord>(left: Option<&T>, right: Option<&T>, descending: bool) -> Ordering {
+fn cmp_known<T: Ord>(left: Option<T>, right: Option<T>, descending: bool) -> Ordering {
     match (left, right) {
-        (Some(left), Some(right)) if descending => right.cmp(left),
-        (Some(left), Some(right)) => left.cmp(right),
+        (Some(left), Some(right)) if descending => right.cmp(&left),
+        (Some(left), Some(right)) => left.cmp(&right),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         _ => Ordering::Equal,
     }
 }
 
+/// Splits a row into its song, format and downloads areas.
+fn cells(rect: Rect) -> [Rect; 3] {
+    let inner = rect.shrink2(vec2(spacing::MEDIUM, 0.0));
+    let downloads = inner.right() - DOWNLOADS_WIDTH;
+    let format = downloads - FORMAT_WIDTH;
+    let cell = |left: f32, right: f32| {
+        Rect::from_x_y_ranges(left..=(right - spacing::DEFAULT).max(left), inner.y_range())
+    };
+    [
+        cell(inner.left(), format),
+        cell(format, downloads),
+        cell(downloads, inner.right() + spacing::DEFAULT),
+    ]
+}
+
+fn focus_ring(ui: &Ui, rect: Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        spacing::SMALL_RADIUS,
+        Stroke::new(spacing::FOCUS, Palette::of(ui).accent),
+        egui::StrokeKind::Inside,
+    );
+}
+
 impl Search {
-    pub(super) fn sort(&mut self, prefs: &TablePrefs) {
-        let Some(column) = prefs.sort else { return };
-        let keys: Vec<_> = self
+    pub(super) fn sort(&mut self, sorting: Sorting) {
+        let Some(column) = sorting.column else {
+            self.order.sort_unstable();
+            return;
+        };
+        let down = sorting.descending;
+        let titles: Vec<_> = self
             .rows
             .iter()
-            .map(|row| {
-                row.cells[column as usize]
-                    .as_ref()
-                    .map(|s| s.to_lowercase())
-            })
+            .map(|row| row.item.title.as_ref().map(|title| title.to_lowercase()))
             .collect();
         self.order.sort_by(|&left, &right| {
-            let result = match column {
-                Column::Strings => cmp_known(
-                    self.rows[left].strings.as_ref(),
-                    self.rows[right].strings.as_ref(),
-                    prefs.descending,
-                ),
-                Column::Difficulty => cmp_known(
-                    self.rows[left].difficulty.as_ref(),
-                    self.rows[right].difficulty.as_ref(),
-                    prefs.descending,
-                ),
-                _ => cmp_known(keys[left].as_ref(), keys[right].as_ref(), prefs.descending),
-            };
-            result.then_with(|| left.cmp(&right))
+            let (a, b) = (&self.rows[left], &self.rows[right]);
+            match column {
+                Column::Song => cmp_known(titles[left].as_ref(), titles[right].as_ref(), down),
+                Column::Format => cmp_known(a.format.as_ref(), b.format.as_ref(), down),
+                Column::Downloads => cmp_known(a.item.downloads, b.item.downloads, down),
+            }
+            .then_with(|| left.cmp(&right))
         });
     }
 
-    pub(super) fn table(&mut self, ui: &mut Ui, prefs: &mut TablePrefs, height: f32) {
-        let columns: Vec<_> = prefs.columns().collect();
-        let mut sort = None;
-        let hint =
-            "Select to inspect this song. Use the up and down arrows to move between results.";
-        let reset_scroll = std::mem::take(&mut self.reset_scroll);
-        super::super::design::overlay_scroll(ui);
-        let horizontal = ScrollArea::horizontal()
-            .id_salt("catalog_columns")
-            .max_width(ui.available_width())
-            .auto_shrink([false, true]);
-        let horizontal = if reset_scroll {
-            horizontal.horizontal_scroll_offset(0.0)
-        } else {
-            horizontal
-        };
-        horizontal.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.horizontal(|ui| {
-                for column in &columns {
-                    let width = prefs.width(*column);
-                    let label = if prefs.sort == Some(*column) {
-                        format!(
-                            "{} {}",
-                            column.label(),
-                            if prefs.descending { "↓" } else { "↑" }
-                        )
-                    } else {
-                        column.label().into()
-                    };
-                    if ui
-                        .add_sized([width - 7.0, ROW_HEIGHT], Button::new(label).truncate())
-                        .on_hover_text(format!("Sort by {}", column.label()))
-                        .clicked()
-                    {
-                        sort = Some(*column);
-                    }
-                    let (rect, edge) =
-                        ui.allocate_exact_size(egui::vec2(7.0, ROW_HEIGHT), Sense::drag());
-                    let edge = edge.on_hover_cursor(CursorIcon::ResizeHorizontal);
-                    let stroke = ui.style().interact(&edge).fg_stroke;
-                    ui.painter().vline(rect.center().x, rect.y_range(), stroke);
-                    if edge.dragged() {
-                        prefs.widths[*column as usize] =
-                            (width + edge.drag_delta().x).clamp(60.0, 420.0);
-                    }
-                }
+    fn headings(&mut self, ui: &mut Ui, sorting: &mut Sorting) {
+        let p = Palette::of(ui);
+        let size = vec2(ui.available_width(), HEADER_HEIGHT);
+        let (rect, area) = ui.allocate_exact_size(size, Sense::hover());
+        let mut pressed = None;
+        for (column, cell) in Column::ALL.into_iter().zip(cells(rect)) {
+            let label = column.label();
+            let active = sorting.column == Some(column);
+            let response = ui.interact(cell, area.id.with(label), Sense::click());
+            response.widget_info(|| {
+                let name = format!("Sort by {}", label.to_lowercase());
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    response.enabled(),
+                    active,
+                    name,
+                )
             });
-            let vertical = ScrollArea::vertical()
-                .id_salt("catalog_rows")
-                .max_height(height)
-                .auto_shrink([false, true]);
-            let vertical = if reset_scroll {
-                vertical.vertical_scroll_offset(0.0)
-            } else {
-                vertical
+            design::no_sweep(&response);
+            let text = match (active, sorting.descending) {
+                (false, _) => label.to_owned(),
+                (true, true) => format!("{label} ↓"),
+                (true, false) => format!("{label} ↑"),
             };
-            vertical.show_rows(ui, ROW_HEIGHT, self.order.len(), |ui, rows| {
-                let row_stride = ROW_HEIGHT + ui.spacing().item_spacing.y;
-                let first_row_y = ui.cursor().min.y - rows.start as f32 * row_stride;
-                for index in rows {
-                    let row_index = self.order[index];
-                    let row = &self.rows[row_index];
-                    ui.push_id(row_index, |ui| {
-                        ui.horizontal(|ui| {
-                            for &column in &columns {
-                                let text = row.cell(column);
-                                let size = [prefs.width(column), ROW_HEIGHT];
-                                if column == Column::Song {
-                                    let response = ui
-                                        .add_sized(
-                                            size,
-                                            Button::selectable(
-                                                self.selected == Some(row_index),
-                                                text,
-                                            )
-                                            .wrap_mode(TextWrapMode::Truncate),
-                                        )
-                                        .on_hover_text(format!("{text}\n{hint}"));
-                                    crate::ui::design::no_sweep(&response);
-                                    if response.clicked() {
-                                        self.selected = Some(row_index);
-                                    }
-                                    if self.focus_row == Some(index) {
-                                        response.request_focus();
-                                        self.focus_row = None;
-                                    } else if response.has_focus() {
-                                        let next = ui.input_mut(|input| {
-                                            if input.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                                                index.checked_sub(1)
-                                            } else if input
-                                                .consume_key(Modifiers::NONE, Key::ArrowDown)
-                                            {
-                                                Some(index + 1)
-                                            } else {
-                                                None
-                                            }
-                                        });
-                                        if let Some(next) =
-                                            next.filter(|&next| next < self.order.len())
-                                        {
-                                            self.focus_row = Some(next);
-                                            self.selected = Some(self.order[next]);
-                                            ui.ctx().request_repaint();
-                                        }
-                                    }
-                                } else {
-                                    ui.add_sized(
-                                        size,
-                                        Label::new(text).truncate().selectable(false),
-                                    )
-                                    .on_hover_text(text);
-                                }
-                            }
-                        });
-                    });
-                }
-                if let Some(index) = self.focus_row {
-                    let target = egui::Rect::from_min_size(
-                        egui::pos2(
-                            ui.min_rect().left(),
-                            first_row_y + index as f32 * row_stride,
-                        ),
-                        egui::vec2(1.0, ROW_HEIGHT),
-                    );
-                    ui.scroll_to_rect(target, None);
-                }
-            });
-        });
-        if let Some(column) = sort {
-            prefs.set_sort(column);
-            self.sort(prefs);
+            let ink = if active || response.hovered() {
+                p.text
+            } else {
+                p.secondary
+            };
+            design::text_in(ui, cell, Type::Secondary, &text, ink);
+            if response.has_focus() {
+                focus_ring(ui, cell.expand2(vec2(spacing::SMALL, 0.0)));
+            }
+            if response
+                .on_hover_text("Press again to reverse the order, then to restore the website’s.")
+                .clicked()
+            {
+                pressed = Some(column);
+            }
+        }
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom(),
+            Stroke::new(spacing::BORDER, p.subtle_divider),
+        );
+        if let Some(column) = pressed {
+            sorting.press(column);
+            self.sort(*sorting);
+        }
+    }
+
+    fn row(&self, ui: &mut Ui, index: usize) -> egui::Response {
+        let row = &self.rows[index];
+        let downloads = row.item.downloads.map(grouped);
+        let format = row.format.as_deref();
+        let mut name = format!("{}, {}", row.title(), row.detail);
+        for (value, noun) in [(format, "format"), (downloads.as_deref(), "downloads")] {
+            name.push_str(&format!(", {} {noun}", value.unwrap_or("unknown")));
+        }
+        design::rich_row(ui, self.selected == Some(index), &name, |ui, rect| {
+            let p = Palette::of(ui);
+            let [song, kind, count] = cells(rect);
+            design::two_lines(ui, song, row.title(), &row.detail);
+            for (cell, value) in [(kind, format), (count, downloads.as_deref())] {
+                let ink = if value.is_some() { p.text } else { p.secondary };
+                design::text_in(ui, cell, Type::Secondary, value.unwrap_or(UNKNOWN), ink);
+            }
+        })
+    }
+
+    pub(super) fn table(&mut self, ui: &mut Ui, sorting: &mut Sorting, height: f32) {
+        self.headings(ui, sorting);
+        let height = (height - HEADER_HEIGHT - ui.spacing().item_spacing.y).max(ROW_HEIGHT);
+        let mut focus = self.focus_row.take();
+        let reset = std::mem::take(&mut self.reset_scroll);
+        let picked = design::rows(
+            ui,
+            "catalog_rows",
+            height,
+            self.order.len(),
+            &mut focus,
+            reset,
+            |ui, index| {
+                let row = self.order[index];
+                ui.push_id(row, |ui| self.row(ui, row)).inner
+            },
+        );
+        self.focus_row = focus;
+        if let Some(index) = picked {
+            self.selected = Some(self.order[index]);
         }
     }
 
     pub(super) fn details(&self, ui: &mut Ui, index: usize) -> Option<Action> {
         let row = self.rows.get(index)?;
         let item = &row.item;
+        let p = Palette::of(ui);
+        ui.label(Type::Section.text(row.title()));
+        let artist = item.artist.as_deref().unwrap_or("Unknown artist");
+        ui.label(Type::Body.text(artist).color(p.secondary));
+        ui.add_space(spacing::SMALL);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(row.cell(Column::Song));
-            if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
-                ui.small(format!("File {}", item.source_id));
+            design::chip(ui, row.format.as_deref().unwrap_or("Unknown format"));
+            design::chip(ui, item.provider_name());
+            if let Some(downloads) = item.downloads {
+                let noun = if downloads == 1 {
+                    "download"
+                } else {
+                    "downloads"
+                };
+                design::chip(ui, format!("{} {noun}", grouped(downloads)));
             }
             if let Some(revision) = &item.revision {
-                ui.label(format!("Revision {revision}"));
-            } else {
-                ui.small("Revision unknown");
-            }
-            if let Some(downloads) = item.downloads {
-                ui.small(format!("{downloads} downloads"));
-            }
-            if let Some(format) = item.format {
-                ui.small(format!("{format:?}").to_uppercase());
-            }
-            if let Some(recording) = &item.recording {
-                ui.small(if recording.available {
-                    "Recording available"
-                } else {
-                    "Recording unavailable"
-                });
+                design::chip(ui, format!("Revision {revision}"));
             }
         });
-
-        let mut command = ui
-            .horizontal_wrapped(|ui| {
-                crate::ui::browser::open_link_button(
-                    ui,
-                    item.external_url(item.source_url.as_ref()),
-                    "Open Source Page",
-                    "Open this public song page in the default browser.",
-                );
-                if self.coordinator.can_retrieve(item) {
-                    let label = if item.import == ImportAvailability::CheckDownload {
-                        "Check download and preview…"
-                    } else {
-                        "Import to preview…"
-                    };
-                    if ui.button(label).clicked() {
-                        return self
-                            .coordinator
-                            .score_request(item)
-                            .map(|request| Action::Retrieve(Box::new(request)));
-                    }
-                } else {
-                    ui.label("Direct import unavailable");
-                }
-                None
-            })
-            .inner;
-        if command.is_none() {
-            command = local_options(ui);
+        ui.add_space(spacing::DEFAULT);
+        let mut action = None;
+        let width = ui.available_width();
+        if row.retrievable {
+            let button =
+                design::action_sized(ui, "Preview and import…", design::Action::Primary, width);
+            if button
+                .on_hover_text("Download this file and check it before importing.")
+                .clicked()
+            {
+                action = self
+                    .coordinator
+                    .score_request(item)
+                    .map(|request| Action::Retrieve(Box::new(request)));
+            }
+        } else {
+            ui.label(
+                Type::Body
+                    .text("Direct import unavailable")
+                    .color(p.secondary),
+            );
+        }
+        if let Some(link) = item.external_url(item.source_url.as_ref())
+            && design::action_sized(ui, "Open web page", design::Action::Secondary, width)
+                .on_hover_text("Open this song’s public page in the default browser.")
+                .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(link.as_str()));
+        }
+        ui.add_space(spacing::DEFAULT);
+        let quiet = |ui: &mut Ui, text: &str| {
+            ui.label(Type::Secondary.text(text).color(p.secondary));
+        };
+        if !item.instrument_families.is_empty() {
+            ui.label(Type::Button.text("Instruments"));
+            quiet(ui, &item.instrument_families.join(", "));
         }
         match item.tracks.as_deref() {
-            None => {
-                ui.small("Individual track details are unknown.");
-            }
-            Some([]) => {
-                ui.small("No instrument tracks listed.");
-            }
-            Some(tracks) => details_scroll(ui, |ui| {
-                if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
-                    ui.small("Parts listed in this tuning collection");
-                }
+            None => quiet(ui, "The website does not list each track."),
+            Some([]) => quiet(ui, "No instrument tracks listed."),
+            Some(tracks) => {
+                ui.add_space(spacing::DEFAULT);
+                ui.label(Type::Button.text(
+                    if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
+                        "Parts in this tuning"
+                    } else {
+                        "Tracks"
+                    },
+                ));
                 for (index, track) in tracks.iter().enumerate() {
-                    ui.push_id(track.source_index, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            let title = track.metadata.name.as_deref().unwrap_or("Unnamed track");
-                            ui.strong(format!("{} · {title}", track.source_index + 1));
-                            if let Some(instrument) = track_instrument(track) {
-                                ui.label(instrument);
-                            }
-                            if let Some(count) = track.metadata.string_count {
-                                ui.label(crate::ui::design::count(count, "string"));
-                            }
-                            if let Some(tuning) = &track.metadata.tuning {
-                                if let Some(name) = track.tuning_name {
-                                    ui.label(name);
-                                }
-                                ui.label(pitches(tuning)).on_hover_text(
-                                    "Open-string pitches in native order, lowest string first.",
-                                );
-                            }
-                            if let Some(capo) = track.capo {
-                                ui.label(if capo == 0 {
-                                    "No capo".to_owned()
-                                } else {
-                                    format!("Capo {capo}")
-                                });
-                            }
-                            if let Some(difficulty) = track_difficulty(track) {
-                                ui.label(difficulty);
-                            }
-                            if item.matching_tracks.len() < tracks.len()
-                                && item.matching_tracks.contains(&index)
-                            {
-                                ui.small("Matches search");
-                            }
-                            crate::ui::browser::open_link_button(
-                                ui,
-                                item.external_url(track.source_url.as_ref()),
-                                "Open track",
-                                "Open this track on its source website.",
-                            );
-                        });
-                    });
+                    ui.push_id(track.source_index, |ui| self.track(ui, item, index, track));
                 }
-            }),
+            }
         }
-        command
+        if item.provider == fretforge::import::sources::SourceId::GuitarProTabs {
+            quiet(ui, &format!("File {}", item.source_id));
+        }
+        action
+    }
+
+    fn track(&self, ui: &mut Ui, item: &ResultItem, index: usize, track: &Track) {
+        let p = Palette::of(ui);
+        ui.add_space(spacing::SMALL);
+        let title = track.metadata.name.as_deref().unwrap_or("Unnamed track");
+        ui.label(Type::Body.text(format!("{}. {title}", track.source_index + 1)));
+        let mut facts = Vec::new();
+        facts.extend(track_instrument(track).map(str::to_owned));
+        facts.extend(
+            track
+                .metadata
+                .string_count
+                .map(|count| design::count(count, "string")),
+        );
+        facts.extend(track.tuning_name.map(str::to_owned));
+        facts.extend(track.metadata.tuning.as_deref().map(pitches));
+        facts.extend(track.capo.map(|capo| match capo {
+            0 => "No capo".to_owned(),
+            capo => format!("Capo {capo}"),
+        }));
+        let listed = item.tracks.as_ref().map_or(0, Vec::len);
+        if item.matching_tracks.len() < listed && item.matching_tracks.contains(&index) {
+            facts.push("Matches search".into());
+        }
+        if !facts.is_empty() {
+            ui.label(Type::Secondary.text(facts.join(" · ")).color(p.secondary));
+        }
+        crate::ui::browser::open_link_button(
+            ui,
+            item.external_url(track.source_url.as_ref()),
+            "Open track",
+            "Open this track on its source website.",
+        );
     }
 }
 
@@ -533,38 +421,45 @@ mod tests {
     use fretforge::import::sources::SourceId;
 
     #[test]
-    fn table_shows_matching_track_and_unknown_metadata() {
-        let mut item = item(SourceId::GuitarProTabs, "42");
-        item.tracks = Some(vec![track(0, 6), track(1, 8)]);
-        item.default_track = Some(0);
-        item.matching_tracks = vec![1];
-        let row = Row::new(item, false);
-        assert_eq!(row.cell(Column::Strings), "8");
-        assert_eq!(row.cell(Column::Artist), UNKNOWN);
-        assert_eq!(row.cell(Column::Import), "Unavailable");
-        assert_eq!(row.item.tracks.as_ref().unwrap().len(), 2);
+    fn a_row_describes_the_matching_track_and_never_invents_data() {
+        let mut entry = item(SourceId::GuitarProTabs, "42");
+        entry.tracks = Some(vec![track(0, 6), track(1, 8)]);
+        entry.tracks.as_mut().unwrap()[1].tuning_name = Some("Drop E");
+        entry.default_track = Some(0);
+        entry.matching_tracks = vec![1];
+        let row = Row::new(entry, false);
+        assert_eq!(row.detail, "Unknown artist · Guitar · Drop E");
+        assert!(row.format.is_none() && !row.retrievable);
+
+        let mut entry = item(SourceId::GuitarProTabs, "43");
+        entry.artist = Some("Cedar Clock".into());
+        entry.instrument_families = vec!["Guitar".into(), "Bass".into()];
+        assert_eq!(Row::new(entry, true).detail, "Cedar Clock · Guitar, Bass");
+        assert_eq!(
+            [0, 999, 1_000, 1_234_567].map(grouped),
+            ["0", "999", "1,000", "1,234,567"]
+        );
     }
 
     #[test]
-    fn numeric_sort_keeps_unknown_last_and_selection_stable() {
+    fn a_heading_sorts_both_ways_then_restores_the_website_order() {
         let mut search = Search::default();
-        for strings in [Some(12), None, Some(7)] {
+        for downloads in [Some(12), None, Some(700)] {
             let mut entry = item(SourceId::GuitarProTabs, "1");
-            if let Some(strings) = strings {
-                entry.tracks = Some(vec![track(0, strings)]);
-                entry.matching_tracks.push(0);
-            }
+            entry.downloads = downloads;
             search.rows.push(Row::new(entry, false));
         }
         search.order = vec![0, 1, 2];
         search.selected = Some(0);
-        let mut prefs = TablePrefs::default();
-        prefs.set_sort(Column::Strings);
-        search.sort(&prefs);
-        assert_eq!(search.order, [2, 0, 1]);
-        prefs.set_sort(Column::Strings);
-        search.sort(&prefs);
-        assert_eq!(search.order, [0, 2, 1]);
-        assert_eq!(search.selected, Some(0));
+        let mut sorting = Sorting::default();
+        // The most downloads come first, and unknown counts stay last in both directions.
+        for expected in [[2, 0, 1], [0, 2, 1], [0, 1, 2]] {
+            sorting.press(Column::Downloads);
+            search.sort(sorting);
+            assert_eq!(search.order, expected);
+            assert_eq!(search.selected, Some(0));
+        }
+        sorting.press(Column::Song);
+        assert!(sorting.column == Some(Column::Song) && !sorting.descending);
     }
 }

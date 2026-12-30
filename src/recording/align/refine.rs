@@ -7,7 +7,18 @@ const CLEAR: f32 = 0.12;
 const REACH: isize = 8;
 
 pub(super) fn bars(expected: &Expected, heard: &Heard, starts: &[f64], times: &[f64]) -> Vec<Bar> {
-    let lines: Vec<Line> = (0..starts.len())
+    let lines = lines(starts, times);
+    let fits = fits(expected, heard, starts, &lines);
+    let moved: Vec<f64> = lines
+        .iter()
+        .zip(smooth(&fits, &lines))
+        .map(|(line, step)| line.at + step as f64 * STRIKE)
+        .collect();
+    judge(expected, heard, starts, &moved)
+}
+
+fn lines(starts: &[f64], times: &[f64]) -> Vec<Line> {
+    (0..starts.len())
         .map(|index| {
             let (from, to) = (index.saturating_sub(1), (index + 1).min(starts.len() - 1));
             Line {
@@ -15,30 +26,35 @@ pub(super) fn bars(expected: &Expected, heard: &Heard, starts: &[f64], times: &[
                 slope: (times[to] - times[from]) / (starts[to] - starts[from]).max(1e-3),
             }
         })
-        .collect();
-    // How well the struck notes near each start agree with every small move.
-    let fits: Vec<Vec<f32>> = starts
+        .collect()
+}
+
+/// How well the struck notes near each start agree with every small move.
+fn fits(expected: &Expected, heard: &Heard, starts: &[f64], lines: &[Line]) -> Vec<Vec<f32>> {
+    starts
         .iter()
-        .zip(&lines)
+        .zip(lines)
         .enumerate()
         .map(|(index, (&start, line))| {
             let from = starts[index.saturating_sub(1)];
             let to = starts[(index + 1).min(starts.len() - 1)];
             strike_fit(expected, heard, line, from, start, to)
         })
-        .collect();
-    let moves = smooth(&fits, &lines);
+        .collect()
+}
 
-    let mut bars: Vec<Bar> = lines
+/// Rates the start of each measure in the recording.
+pub(super) fn judge(expected: &Expected, heard: &Heard, starts: &[f64], times: &[f64]) -> Vec<Bar> {
+    let mut bars: Vec<Bar> = times
         .iter()
-        .zip(&moves)
         .enumerate()
-        .map(|(occurrence, (line, step))| Bar {
+        .map(|(occurrence, seconds)| Bar {
             occurrence,
-            seconds: (line.at + *step as f64 * STRIKE).max(0.0),
+            seconds: *seconds,
             confidence: 0.0,
         })
         .collect();
+    let fits = fits(expected, heard, starts, &lines(starts, times));
     let gains: Vec<f32> = (0..starts.len() - 1)
         .map(|index| gain(expected, heard, starts, &bars, index))
         .collect();
@@ -49,7 +65,7 @@ pub(super) fn bars(expected: &Expected, heard: &Heard, starts: &[f64], times: &[
         let sound = near.copied().fold(1.0, f32::min) / 0.2;
         let sound = sound.max(contrast(expected, heard, starts, &bars, index) / CLEAR);
         let fit = &fits[index];
-        let top = fit[(moves[index] + REACH) as usize];
+        let top = fit[REACH as usize];
         let mean = fit.iter().sum::<f32>() / fit.len() as f32;
         // A clear peak stands well above the other moves.
         let peak = ((top - mean) / 0.1).clamp(0.0, 1.0);

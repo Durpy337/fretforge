@@ -12,6 +12,7 @@ mod pace;
 mod path;
 mod refine;
 mod score;
+mod steady;
 
 pub use intake::{Intake, Moment, Take};
 pub use listen::{Heard, Listener};
@@ -92,6 +93,9 @@ pub fn align(song: &Song, heard: &Heard) -> Result<Alignment, ValidationError> {
     starts.push(sequence.end_seconds());
     let times = pace::place(&expected, heard, &starts, &path);
     let bars = refine::bars(&expected, heard, &starts, &times);
+    let settled = steady::settle(&expected, heard, &starts, &bars);
+    let mut bars = refine::judge(&expected, heard, &starts, &settled.times);
+    settled.vouch(&mut bars);
     let signed = if rotation > BINS / 2 {
         rotation as f32 - BINS as f32
     } else {

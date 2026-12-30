@@ -12,8 +12,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-J.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-J-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-K.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-K-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
@@ -28,7 +28,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **010-E is complete and pushed.** Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
-**Automatic synchronization (built and pushed 2026-12-30):** engine `src/recording/align`, sync points `src/recording/suggestion.rs`, Windows sound `src/ui/video/capture.rs`, tab `src/ui/video/automatic.rs`. The design is in [VIDEO_ENGINE.md](VIDEO_ENGINE.md), results and limits in [ROADMAP.md](ROADMAP.md). A full live run matched the copy the user approved. The user's second song slipped near the end in a distorted passage. That is fixed. Next: the user tries more songs. A real advertisement and other computers are untested.
+**Automatic synchronization (built and pushed 2026-12-30):** engine `src/recording/align`, sync points `src/recording/suggestion.rs`, Windows sound `src/ui/video/capture.rs`, tab `src/ui/video/automatic.rs`. The design is in [VIDEO_ENGINE.md](VIDEO_ENGINE.md), results and limits in [ROADMAP.md](ROADMAP.md). A full live run matched the copy the user approved. Seven real songs match. `align/steady.rs` keeps click recordings even. Next: the user tests it. A real advertisement and other computers are untested.
 
 **License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
 

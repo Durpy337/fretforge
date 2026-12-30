@@ -2,7 +2,7 @@
 
 ## 0.2.0 (unreleased)
 
-- **Automatic sync:** the new **Automatic** tab in Practice **Sync** plays the YouTube video once, listens to it and matches it to the tab. The result shows which measures to check, marked amber on the tab. Preview it before you apply it, and undo it with one button. No sound is saved. It is the first tab for recordings without any sync.
+- **Automatic sync:** the new **Automatic** tab in Practice **Sync** plays the YouTube video once, listens to it and matches it to the tab. The result shows which measures to check, marked amber on the tab. Preview it before you apply it, and undo it with one button. No sound is saved. It is the first tab for recordings without any sync. Songs recorded to a click keep their even tempo through quiet intros, unclear passages and fading endings.
 - **Change video:** a button on the video panel and in the playback source menu puts another YouTube video in place of the current one. When a song has several videos, the last one added or chosen now opens with it.
 - The tempo can change for only some measures. **Only some measures** in the tempo box sets the last one, and the tempo from before continues after it. Selected measures are filled in.
 - Composer shows the tempo at the cursor next to **Chords & scales**. Click it to change it. Right-click a measure and choose **Tempo at measure** for the same box.

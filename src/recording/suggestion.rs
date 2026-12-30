@@ -13,8 +13,8 @@ use super::{
 /// Unsure measures in a row before they are worth a look. Fewer are bridged evenly.
 const STRETCH: usize = 4;
 /// Less than this part of the measures found means that the music does not match. Another song
-/// reaches up to 0.2.
-const ENOUGH: f32 = 0.3;
+/// reaches up to 0.4 when it shares the key and the tempo. The right one reaches 0.75 and more.
+const ENOUGH: f32 = 0.45;
 
 /// Neighboring measures without a sure time.
 #[derive(Clone, Copy, Debug, PartialEq)]

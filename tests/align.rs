@@ -81,6 +81,27 @@ fn a_long_unclear_passage_does_not_lose_the_rest() -> TestResult {
 }
 
 #[test]
+fn a_click_goes_on_through_an_unclear_start_and_past_an_early_end() -> TestResult {
+    let (_, banks) = study()?;
+    let song = band();
+    let bars = song.measures.len();
+    let mut dice = Dice(43);
+    let mut played = play(&song, &banks, 27);
+    played.bury(0, 6, &mut dice);
+    played.bury(30, 38, &mut dice);
+    // The sound stops in the middle of the third measure from the end.
+    let end = (played.bars[bars - 3] + played.bars[bars - 2]) / 2.0;
+    played.pcm.truncate((end * f64::from(RATE)) as usize);
+    let found = align(&song, &hear(&played.pcm, 4410))?;
+    let misses = misses(&found, &played);
+    assert!(misses.iter().all(|ms| *ms < 25.0), "{misses:?}");
+    // The same click before and after the unclear passage leaves no doubt about it.
+    assert!(found.bars[30..38].iter().all(|bar| !bar.doubtful()));
+    assert!(found.bars[bars - 1].doubtful());
+    Ok(())
+}
+
+#[test]
 fn the_volume_of_the_player_does_not_matter() -> TestResult {
     let (song, banks) = study()?;
     let played = play(&song, &banks, 27);

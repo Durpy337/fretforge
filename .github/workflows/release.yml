@@ -1,5 +1,6 @@
 # Builds the version in Cargo.toml from `main` and puts both downloads on a draft release.
 # It only runs from the "Run workflow" button. Publishing the draft is a separate step by hand.
+# The steps before and after it are in HANDOFF.md.
 name: Release
 
 on:

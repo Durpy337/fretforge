@@ -1,5 +1,6 @@
 # Checks and builds `develop` each night when it has changed, and puts the app on the Nightly
 # release page. The "Run workflow" button on GitHub does the same at any time.
+# If a build fails, the last good one stays up.
 name: Nightly
 
 on:

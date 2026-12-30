@@ -58,8 +58,18 @@ impl Editor {
     }
 
     fn remove_selected(&mut self) {
-        if let Some(tick) = self.selected.filter(|tick| *tick != 0) {
-            self.tempos.retain(|tempo| tempo.tick != tick);
+        if let Some(tick) = self.selected {
+            self.remove(tick);
+        }
+    }
+
+    /// Takes out one change. The initial tempo stays, and so does work on another change.
+    fn remove(&mut self, tick: Tick) {
+        if tick == 0 {
+            return;
+        }
+        self.tempos.retain(|tempo| tempo.tick != tick);
+        if self.selected == Some(tick) {
             self.select(self.tempos[0]);
         }
     }
@@ -101,7 +111,7 @@ impl Editor {
     }
 
     fn changes(&mut self, ui: &mut Ui, timeline: &Timeline) {
-        let mut selected = None;
+        let (mut selected, mut removed) = (None, None);
         egui::ScrollArea::vertical().max_height(190.0).show_rows(
             ui,
             design::spacing::CONTROL,
@@ -127,14 +137,40 @@ impl Editor {
                     let detail = format!("{bpm} BPM");
                     let label = format!("{location} · {detail}");
                     let current = self.selected == Some(event.tick);
-                    if design::list_row(ui, current, &location, &detail, &label).clicked() {
-                        selected = Some(event);
-                    }
+                    ui.horizontal(|ui| {
+                        // The first row keeps the space, so all tempos line up.
+                        let size = design::spacing::COMPACT_CONTROL;
+                        let gap = ui.spacing().item_spacing.x;
+                        let row = egui::vec2(
+                            (ui.available_width() - size - gap).max(0.0),
+                            design::spacing::CONTROL,
+                        );
+                        let layout = egui::Layout::left_to_right(egui::Align::Center);
+                        let clicked = ui
+                            .allocate_ui_with_layout(row, layout, |ui| {
+                                design::list_row(ui, current, &location, &detail, &label).clicked()
+                            })
+                            .inner;
+                        if clicked {
+                            selected = Some(event);
+                        }
+                        if event.tick != 0 {
+                            let label = format!("Remove {label}");
+                            let icon = design::Icon::Close;
+                            if design::icon_button(ui, icon, &label, "Remove", size, None).clicked()
+                            {
+                                removed = Some(event.tick);
+                            }
+                        }
+                    });
                 }
             },
         );
         if let Some(event) = selected {
             self.select(event);
+        }
+        if let Some(tick) = removed {
+            self.remove(tick);
         }
         let width = ui.available_width();
         if design::wide_button(ui, "New tempo change", width).clicked() {
@@ -249,13 +285,16 @@ impl FretForge {
         };
         let mut open = true;
         let apply = egui::Window::new(Type::Section.text("Tempo editor"))
-            .id(ui.make_persistent_id("tempo_editor"))
+            .id(ui.make_persistent_id("tempo_window"))
             .open(&mut open)
             .default_size([390.0, 600.0])
             .max_height((ui.clip_rect().height() - 110.0).max(160.0))
             .constrain_to(ui.clip_rect())
             .vscroll(true)
             .show(ui.ctx(), |ui| {
+                // Cards round their size up to whole pixels. Without this space for it, the
+                // window would grow a little in every frame.
+                ui.set_max_width(ui.available_width() - 2.0);
                 editor.show(ui, song, self.session.playback.timeline())
             })
             .and_then(|response| response.inner.flatten());
@@ -316,6 +355,57 @@ mod tests {
     };
 
     #[test]
+    fn the_window_keeps_its_size_while_the_pointer_moves() {
+        let mut song = Song::blank();
+        song.measures = vec![song.measures[0].clone(); 60];
+        song.tempos.extend((1..60).map(|measure| Tempo {
+            tick: measure * 1920,
+            milli_bpm: 78_000,
+        }));
+        let mut app = FretForge::default();
+        app.session
+            .playback
+            .set_song(Some(&song), app.preferences.audio.clone());
+        app.session.document = Some(Document {
+            project: Project::new(song),
+            path: None,
+            import_source: None,
+            changes: Default::default(),
+            revision: 0,
+        });
+        app.open_tempo_editor();
+        for scale in [1.0, 1.25, 1.5] {
+            let ctx = egui::Context::default();
+            design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+            ctx.set_pixels_per_point(scale);
+            let mut sizes = Vec::new();
+            for step in 0..60u16 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 900.0),
+                    )),
+                    time: Some(f64::from(step) * 0.05),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(
+                        100.0 + 4.0 * f32::from(step),
+                        300.0 + 3.0 * f32::from(step),
+                    ))],
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.show_tempo_editor(ui);
+                        let id = ui.make_persistent_id("tempo_window");
+                        sizes.extend(ctx.memory(|memory| memory.area_rect(id)).map(|r| r.size()));
+                    });
+                });
+            }
+            assert!(app.session.tempo_editor.is_some());
+            assert_eq!(sizes[10], *sizes.last().unwrap(), "at {scale}");
+        }
+    }
+
+    #[test]
     fn draft_move_and_insert_preserve_other_events_and_reject_collision() {
         let mut song = Song::blank();
         let additional = Tempo {
@@ -357,6 +447,13 @@ mod tests {
         );
         editor.remove_selected();
         assert_eq!(editor.tempos.len(), 2);
+        // The button of a row leaves the selected change alone.
+        editor.event.milli_bpm = 150_000;
+        editor.remove(additional.tick);
+        assert_eq!((editor.tempos.len(), editor.selected), (1, Some(0)));
+        assert_eq!(editor.event.milli_bpm, 150_000);
+        editor.remove(0);
+        assert_eq!(editor.tempos.len(), 1);
     }
 
     #[test]

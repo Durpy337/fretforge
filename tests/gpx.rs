@@ -972,6 +972,20 @@ fn modern_detection_checks_container_and_version_evidence() -> Result {
 }
 
 #[test]
+fn a_long_score_passes_the_size_limits() {
+    let xml = fixture::study();
+    let filler = "<Extra>note</Extra>\n".repeat(400_000);
+    let long = xml.replace("</GPIF>", &format!("{filler}</GPIF>"));
+    assert!(long.len() > 7 * 1024 * 1024);
+    let long = modern::archive(
+        &[(modern::SCORE, long.as_bytes())],
+        zip::CompressionMethod::Deflated,
+    );
+    let import = import::import(&long, None).unwrap();
+    assert_eq!(import.project.song.title, "Harbor Signal");
+}
+
+#[test]
 fn modern_zip_rejects_unsafe_entries_size_and_corrupt_score_data() {
     use zip::CompressionMethod::{Deflated, Stored};
     let xml = fixture::study();
@@ -1002,7 +1016,7 @@ fn modern_zip_rejects_unsafe_entries_size_and_corrupt_score_data() {
     assert!(import::import(&duplicate, None).is_err());
     let huge = vec![0; 5 * 1024 * 1024];
     for (name, method) in [
-        (modern::SCORE, Stored),
+        (modern::SCORE, Deflated),
         ("Content/Assets/silent.wav", Deflated),
     ] {
         let entries = if name == modern::SCORE {
@@ -1015,6 +1029,13 @@ fn modern_zip_rejects_unsafe_entries_size_and_corrupt_score_data() {
             Err(ImportError::Limit(_))
         ));
     }
+    // Below the ratio limit, so only the size of the score can refuse it.
+    let line: Vec<_> = (0..4000_u32).map(|i| (i * i % 251) as u8).collect();
+    let long = line.repeat(101 * 1024 * 1024 / line.len() + 1);
+    assert!(matches!(
+        import::import(&modern::archive(&[(modern::SCORE, &long)], Deflated), None),
+        Err(ImportError::Limit("100 MiB Guitar Pro score"))
+    ));
     let names: Vec<_> = (0..256).map(|i| format!("extra/{i}")).collect();
     let entries: Vec<_> = std::iter::once(score)
         .chain(names.iter().map(|name| (name.as_str(), b"".as_slice())))

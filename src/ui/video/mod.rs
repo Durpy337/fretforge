@@ -1,7 +1,11 @@
 //! Practice recording association controls and one explicitly requested embedded player.
 mod assisted;
 #[cfg(all(windows, feature = "webview2"))]
+mod automatic;
+#[cfg(all(windows, feature = "webview2"))]
 mod bridge;
+#[cfg(all(windows, feature = "webview2"))]
+mod capture;
 #[cfg(all(windows, feature = "webview2"))]
 mod controls;
 mod dock;
@@ -171,9 +175,18 @@ pub(super) struct Panel {
     selected: Option<Uuid>,
     editor: editor::Editor,
     pub(super) assisted: assisted::Panel,
+    #[cfg(all(windows, feature = "webview2"))]
+    automatic: automatic::Panel,
+    /// Where a preview starts once the player accepts it, and when it was asked for.
+    #[cfg(all(windows, feature = "webview2"))]
+    play_from: Option<(u64, Instant)>,
     pub(in crate::ui) practice: practice::Panel,
     synchronization: sync::DisplayMap,
     input: String,
+    /// The link typed to change the video.
+    link: String,
+    /// The video was changed in the dock, and the project does not know yet.
+    changed: bool,
     pending_replacement: Option<(Uuid, String)>,
     requested: Option<String>,
     #[cfg(all(windows, feature = "webview2"))]
@@ -260,6 +273,35 @@ impl Panel {
         self.dock_drawn = false;
     }
 
+    /// The recording with automatic sync points that are only being previewed.
+    fn trial(&self) -> Option<std::sync::Arc<Recording>> {
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.automatic.trial()
+        }
+        #[cfg(not(all(windows, feature = "webview2")))]
+        {
+            None
+        }
+    }
+
+    /// Written measures whose automatic sync points need checking.
+    pub(super) fn unsure_measures(&self) -> &[usize] {
+        #[cfg(all(windows, feature = "webview2"))]
+        {
+            self.automatic.unsure()
+        }
+        #[cfg(not(all(windows, feature = "webview2")))]
+        {
+            &[]
+        }
+    }
+
+    pub(super) fn leave_automatic(&mut self) {
+        #[cfg(all(windows, feature = "webview2"))]
+        self.hide_automatic();
+    }
+
     pub(super) fn has_parked_recording(&self) -> bool {
         self.parked_recording.is_some() && self.parked_recording == self.selected
     }
@@ -272,6 +314,8 @@ impl Panel {
     pub(super) fn close(&mut self) {
         self.practice.interrupt();
         self.assisted.cancel();
+        #[cfg(all(windows, feature = "webview2"))]
+        self.automatic.interrupt();
         self.synchronization.clear_cursor();
         self.presentation = Presentation::Visible;
         self.dock_focus = false;
@@ -435,6 +479,18 @@ impl Panel {
                 }
             }
         }
+    }
+
+    /// What the native player covers in this frame. Nothing can be drawn over it.
+    pub(super) fn covered_area(&self, pixels_per_point: f32) -> Option<Rect> {
+        let bounds = self
+            .bounds
+            .filter(|_| self.player.is_some() && !self.is_hidden())?;
+        let point = |x: i32, y: i32| egui::pos2(x as f32, y as f32) / pixels_per_point;
+        Some(Rect::from_min_max(
+            point(bounds.left, bounds.top),
+            point(bounds.right, bounds.bottom),
+        ))
     }
 
     pub(super) fn overlaps(&self, rect: Rect, pixels_per_point: f32) -> bool {
@@ -604,6 +660,11 @@ impl Panel {
             self.pending_replacement = None;
             self.editor = editor::Editor::default();
             self.assisted = assisted::Panel::default();
+            #[cfg(all(windows, feature = "webview2"))]
+            {
+                self.automatic = automatic::Panel::default();
+            }
+            self.link.clear();
             self.practice_sync_tab = None;
             self.marker_editing = false;
             self.synchronization = sync::DisplayMap::default();
@@ -684,8 +745,15 @@ impl Panel {
                 );
             }
         });
-        self.select(recordings, selection);
         let mut changed = false;
+        if selection != self.selected {
+            // The first video is the one that opens with the song.
+            if let Some(index) = recordings.iter().position(|r| selection == Some(r.id)) {
+                recordings[..=index].rotate_right(1);
+                changed = true;
+            }
+            self.select(recordings, selection);
+        }
         egui::CollapsingHeader::new("Manage video association")
             .default_open(current.is_none())
             .show(ui, |ui| {
@@ -710,7 +778,7 @@ impl Panel {
                 && let Ok(recording) = Recording::youtube("YouTube recording".into(), &self.input)
             {
                 let id = recording.id;
-                recordings.push(recording);
+                recordings.insert(0, recording);
                 self.select(recordings, Some(id));
                 changed = true;
             }
@@ -775,6 +843,57 @@ impl Panel {
             });
 
         changed
+    }
+
+    /// The fields for a song without a video. Returns whether one was added to `recordings`.
+    pub(super) fn add_recording(&mut self, ui: &mut Ui, recordings: &mut Vec<Recording>) -> bool {
+        let (valid, entered) = link_field(ui, &mut self.input);
+        let width = ui.available_width();
+        let clicked = ui
+            .add_enabled_ui(valid.is_some(), |ui| {
+                crate::ui::design::wide_button(ui, "Add recording", width).clicked()
+            })
+            .inner;
+        if (clicked || entered)
+            && let Some(id) = valid
+            && let Ok(recording) = Recording::youtube("YouTube recording".into(), &id)
+        {
+            let id = recording.id;
+            recordings.push(recording);
+            self.select(recordings, Some(id));
+            return true;
+        }
+        false
+    }
+
+    /// The fields that put another video in place of the selected one. Returns whether it changed.
+    pub(super) fn change_recording(&mut self, ui: &mut Ui, recordings: &mut [Recording]) -> bool {
+        let Some(current) = self.select_available(recordings) else {
+            return false;
+        };
+        let (valid, entered) = link_field(ui, &mut self.link);
+        let same = valid.as_ref() == Some(&current);
+        let index = recordings.iter().position(|r| self.selected == Some(r.id));
+        if same {
+            ui.small("This video is already in use.");
+        } else if index.is_some_and(|index| recordings[index].has_sync_work()) {
+            ui.small("The new video starts without sync. The current sync is removed.");
+        }
+        let width = ui.available_width();
+        let clicked = ui
+            .add_enabled_ui(valid.is_some() && !same, |ui| {
+                crate::ui::design::wide_button(ui, "Use this video", width).clicked()
+            })
+            .inner;
+        if (clicked || entered && !same)
+            && let (Some(index), Some(id)) = (index, valid)
+            && let Ok(recording) = Recording::youtube("YouTube recording".into(), &id)
+        {
+            self.link.clear();
+            self.replace_association(recordings, index, recording);
+            return true;
+        }
+        false
     }
 
     pub(super) fn select_available(&mut self, recordings: &[Recording]) -> Option<String> {
@@ -856,6 +975,30 @@ pub(super) fn video_id(recording: &Recording) -> Option<&str> {
         RecordingSource::Youtube { video_id } => Some(video_id),
         RecordingSource::LocalAudio { .. } => None,
     }
+}
+
+/// A field for a link. Returns the video it names, and whether Enter confirmed it.
+fn link_field(ui: &mut Ui, text: &mut String) -> (Option<String>, bool) {
+    let edit = ui.add(
+        crate::ui::design::search(text, "YouTube URL or video ID")
+            .margin(egui::Margin::symmetric(10, 4))
+            .desired_width(ui.available_width() - 22.0)
+            .char_limit(2048),
+    );
+    edit.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "YouTube URL or video ID")
+    });
+    let valid = normalize_youtube_id(text).ok();
+    if !text.trim().is_empty() && valid.is_none() {
+        ui.small("Enter a valid YouTube video URL or 11-character video ID.");
+    }
+    let entered = valid.is_some()
+        && edit.lost_focus()
+        && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    if !entered && ui.memory(|memory| memory.focused().is_none()) {
+        edit.request_focus();
+    }
+    (valid, entered)
 }
 
 #[cfg(test)]
@@ -974,5 +1117,99 @@ mod tests {
         panel.unload();
         assert!(!panel.has_parked_recording() && !panel.wants_video());
         assert_eq!(panel.selected, Some(recording.id));
+    }
+
+    #[test]
+    fn changing_the_video_replaces_it_and_its_sync() {
+        let mut first = Recording::youtube("First".into(), "M7lc1UVf-VE").unwrap();
+        let mut sync = first.sync_settings();
+        sync.quick.offset_ms = 250;
+        first.synchronization = Some(sync);
+        let mut recordings = vec![first];
+        let mut panel = Panel::default();
+        let ctx = egui::Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        let mut frame = |panel: &mut Panel, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut changed = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    changed |= panel.change_recording(ui, &mut recordings);
+                });
+            });
+            (changed, video_id(&recordings[0]).unwrap().to_owned())
+        };
+        let enter = || {
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        frame(&mut panel, Vec::new());
+        // The video in use is no change.
+        for letter in "M7lc1UVf-VE".chars() {
+            frame(&mut panel, vec![egui::Event::Text(letter.into())]);
+        }
+        assert_eq!(panel.link, "M7lc1UVf-VE");
+        assert!(!frame(&mut panel, enter()).0);
+        panel.link = "https://www.youtube.com/watch?v=abcdefghijk".into();
+        frame(&mut panel, Vec::new());
+        assert_eq!(frame(&mut panel, enter()), (true, "abcdefghijk".into()));
+        assert_eq!(panel.requested.as_deref(), Some("abcdefghijk"));
+        assert!(panel.link.is_empty());
+        assert_eq!(recordings.len(), 1);
+        assert!(!recordings[0].has_sync_work());
+        // Opening the song again finds the new video.
+        let again = Panel::default().select_available(&recordings);
+        assert_eq!(again.as_deref(), Some("abcdefghijk"));
+    }
+
+    #[test]
+    fn the_source_menu_adds_only_a_valid_video() {
+        let mut panel = Panel::default();
+        let mut recordings = Vec::new();
+        let ctx = egui::Context::default();
+        crate::ui::design::initialize(&ctx, crate::ui::preferences::Theme::Dark, true);
+        let mut frame = |panel: &mut Panel, events| {
+            let mut added = false;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    added |= panel.add_recording(ui, &mut recordings);
+                });
+            });
+            added
+        };
+        let enter = || {
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        // The field takes the keyboard by itself.
+        frame(&mut panel, Vec::new());
+        frame(
+            &mut panel,
+            vec![egui::Event::Text("https://youtu.be/".into())],
+        );
+        assert!(!frame(&mut panel, enter()));
+        frame(&mut panel, Vec::new());
+        frame(&mut panel, vec![egui::Event::Text("M7lc1UVf-VE".into())]);
+        assert!(frame(&mut panel, enter()));
+        assert_eq!(recordings.len(), 1);
+        assert_eq!(video_id(&recordings[0]), Some("M7lc1UVf-VE"));
+        assert_eq!(panel.selected, Some(recordings[0].id));
     }
 }

@@ -90,6 +90,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 These features need Windows, the Microsoft WebView2 runtime and an internet connection.
 
 - Watch a video in the official YouTube player beside the tablature.
+- **Automatic Sync** plays the video once, listens to it and matches it to the tab. You check, preview and apply the result. No sound is saved.
 - **Quick Sync** lines up a song with one offset and an optional drift correction.
 - **Assisted Sync** previews a correction at a point you choose, with undo.
 - **Advanced Sync** uses markers for recordings whose tempo changes.
@@ -102,7 +103,7 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 
 - Several songs open at once in tabs. Each keeps its own position, track, tuning, mixer and unsaved changes, and only one plays at a time.
 - New Song setup with instrument, tuning, tempo and time signature.
-- A tempo editor.
+- A tempo editor, with a remove button for each tempo change.
 - A Library of your songs with search, sorting and details, and a Home page to continue where you left off.
 - A warning before unsaved work is closed.
 - A demo song, *Copper Switchyard*, with the open C, A, G, E and D chords and the A minor pentatonic scale.
@@ -145,10 +146,9 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Later ideas**
 
-- Matching a tab to a recording automatically.
 - MusicXML support.
 - Community song collections and more song sources.
-- Playback of local audio recordings, and automatic alignment with a score.
+- Playback of local audio recordings, and automatic sync with them.
 - More instrument recordings, amplifier effects and audio plugins.
 - Improv Mode: highlight fretboard notes that fit the chords of a YouTube video while you play along.
 - Download counts in online search.

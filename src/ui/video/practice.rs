@@ -702,7 +702,11 @@ impl super::super::FretForge {
         if self.session.video.is_hidden() || self.session.video.is_pausing() {
             return;
         }
-        let Some(recording) = self.session.video.selected_recording(&project.recordings) else {
+        let trial = self.session.video.trial();
+        let Some(recording) = trial
+            .as_deref()
+            .or_else(|| self.session.video.selected_recording(&project.recordings))
+        else {
             return;
         };
         let Some(player) = self
@@ -717,7 +721,8 @@ impl super::super::FretForge {
         let now = Instant::now();
         let view = player.host.view(now);
         let practice = &mut self.session.video.practice;
-        if self.session.video.assisted.active() {
+        // A loop would move the video while it is being listened to.
+        if self.session.video.assisted.active() || self.session.video.automatic.listening() {
             if practice.run.as_ref().is_some_and(|run| run.busy()) {
                 player.host.interrupt(Command::Pause, now);
             }

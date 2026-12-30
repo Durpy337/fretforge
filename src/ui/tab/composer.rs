@@ -400,8 +400,7 @@ impl FretForge {
             Rect::from_min_max(body.min, video.score.max.max(body.min))
         });
         let below = if recording {
-            let video_panel = &mut self.session.video;
-            video_panel.draw_practice_dock(ui, video, &mut self.preferences.video_dock)
+            self.video_dock(ui, video)
         } else {
             None
         };

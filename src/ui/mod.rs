@@ -291,6 +291,7 @@ impl eframe::App for FretForge {
                 .update_host(context, frame, video_visible);
             #[cfg(all(windows, feature = "webview2"))]
             if video_visible {
+                self.update_automatic(context);
                 self.update_recording_practice(context);
             }
         }
@@ -310,6 +311,9 @@ impl eframe::App for FretForge {
                     }
                     ui.label(report);
                 });
+        }
+        if let Some(player) = self.session.video.covered_area(context.pixels_per_point()) {
+            design::tooltips::keep_clear(context, player);
         }
         design::edge_sweep(context);
         self.splash.finish();

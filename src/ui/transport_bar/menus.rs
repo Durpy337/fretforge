@@ -48,7 +48,13 @@ impl FretForge {
                 .iter()
                 .any(|r| crate::ui::video::video_id(r).is_some())
         });
-        self.transport_popup(&response, 250.0, 230.0)
+        // Shows the field for a link. Opening the menu starts without it.
+        let adding = ui.id().with("add_recording");
+        if response.clicked() {
+            ui.data_mut(|data| data.remove::<bool>(adding));
+        }
+        let can_add = self.project().is_some();
+        self.transport_popup(&response, 250.0, 330.0)
             .show("Playback source", |ui| {
                 for (item, label, help) in [
                     (
@@ -67,14 +73,20 @@ impl FretForge {
                         "Follow the associated recording.",
                     ),
                 ] {
-                    let enabled = item != PlaybackSource::YouTube || associated;
+                    let missing = item == PlaybackSource::YouTube && !associated;
+                    let enabled = !missing || can_add;
                     let selected = item == source && !reference;
                     let detail = if selected {
                         "Selected"
-                    } else if enabled {
-                        ""
-                    } else {
+                    } else if missing {
                         "Add a recording"
+                    } else {
+                        ""
+                    };
+                    let help = if missing {
+                        "Add a YouTube video to follow."
+                    } else {
+                        help
                     };
                     if ui
                         .add_enabled_ui(enabled, |ui| {
@@ -82,9 +94,15 @@ impl FretForge {
                         })
                         .inner
                         .on_hover_text(help)
-                        .on_disabled_hover_text("Add a recording to use YouTube playback.")
+                        .on_disabled_hover_text("Open a song to add a recording.")
                         .clicked()
                     {
+                        if missing {
+                            ui.data_mut(|data| data.insert_temp(adding, true));
+                            // The field takes the keyboard when nothing else has it.
+                            ui.memory_mut(|memory| memory.stop_text_input());
+                            continue;
+                        }
                         if item != source {
                             if item == PlaybackSource::YouTube {
                                 self.request_selected_video();
@@ -94,6 +112,29 @@ impl FretForge {
                         } else if let Some(action) = player {
                             self.player_action(action);
                         }
+                        ui.close();
+                    }
+                }
+                let open = ui.data(|data| data.get_temp(adding).unwrap_or(false));
+                if associated && !open {
+                    design::outlined(ui);
+                    let width = ui.available_width();
+                    if design::wide_button(ui, "Change video", width).clicked() {
+                        ui.data_mut(|data| data.insert_temp(adding, true));
+                        ui.memory_mut(|memory| memory.stop_text_input());
+                    }
+                }
+                if open && let Some(document) = &mut self.session.document {
+                    design::outlined(ui);
+                    let recordings = &mut document.project.recordings;
+                    let video = &mut self.session.video;
+                    if if associated {
+                        video.change_recording(ui, recordings)
+                    } else {
+                        video.add_recording(ui, recordings)
+                    } {
+                        document.mark_changed();
+                        self.request_selected_video();
                         ui.close();
                     }
                 }

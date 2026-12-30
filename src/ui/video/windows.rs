@@ -36,6 +36,7 @@ use windows::{
 use super::{
     Bounds, StartError,
     bridge::{Command, Request, State, Status, View},
+    capture::Message,
     trace::{ProjectionTrace, SessionTrace, TraceLog},
     watch_url,
 };
@@ -638,6 +639,22 @@ impl Host {
             let _ = self.post_json(&probe);
         }
         view
+    }
+
+    /// The process that plays the video's sound, itself or through one it started.
+    pub(super) fn process(&self) -> Option<u32> {
+        let controller = self.inner.controller.borrow();
+        let mut process = 0;
+        // SAFETY: the controller is live on its STA, and the output slot is valid.
+        unsafe {
+            let web = controller.as_ref()?.CoreWebView2().ok()?;
+            web.BrowserProcessId(&mut process).ok()?;
+        }
+        (process != 0).then_some(process)
+    }
+
+    pub(super) fn listen(&self, ear: Option<std::sync::mpsc::Sender<Message>>) {
+        self.inner.state.borrow_mut().ear = ear;
     }
 
     pub(super) fn send(&self, command: Command, now: Instant) {

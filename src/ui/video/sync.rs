@@ -421,6 +421,8 @@ impl FretForge {
 
         let project = self.project()?;
         let recording = self.session.video.selected_recording(&project.recordings)?;
+        let trial = self.session.video.trial();
+        let recording = trial.as_deref().unwrap_or(recording);
         let duration = self.session.video.live_duration(recording, now)?;
         let order = self.session.playback.sync_order()?;
         let timeline = self.session.playback.timeline();
@@ -480,6 +482,8 @@ impl FretForge {
             .iter()
             .find(|recording| Some(recording.id) == self.session.video.selected)
             .ok_or("Select a recording first.")?;
+        let trial = self.session.video.trial();
+        let recording = trial.as_deref().unwrap_or(recording);
         let player = self
             .session
             .video
@@ -586,6 +590,8 @@ impl FretForge {
             }
             let project = &session.document.as_ref()?.project;
             let recording = session.video.selected_recording(&project.recordings)?;
+            let trial = session.video.trial();
+            let recording = trial.as_deref().unwrap_or(recording);
             let order = session.playback.sync_order()?;
             let timeline = session.playback.timeline();
             let map = ReferenceMap::new(
@@ -621,8 +627,9 @@ impl FretForge {
                 "Invalid synchronization. The score's repeat structure could not be resolved.",
             );
         };
+        let trial = self.session.video.trial();
         self.session.video.project_recording(
-            recording,
+            trial.as_deref().unwrap_or(recording),
             self.session.generation,
             &SyncScore::new(&document.project.song, order),
             self.session.playback.timeline(),

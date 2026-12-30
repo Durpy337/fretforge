@@ -7,7 +7,7 @@ const SECTOR: usize = 4096;
 const FILE_SIZE: usize = 0x8c;
 const TABLE: usize = 0x94;
 pub(super) const MAX_DISK: usize = 16 * 1024 * 1024;
-const MAX_XML: usize = 4 * 1024 * 1024;
+const MAX_XML: usize = super::modern::MAX_XML as usize;
 const MAX_FILES: usize = 64;
 const MAX_RATIO: usize = 512;
 
@@ -149,7 +149,7 @@ fn score(image: &[u8]) -> Result<(Vec<u8>, usize), ImportError> {
         }
         let is_score = name == "score.gpif";
         if is_score && size > MAX_XML {
-            return Err(ImportError::Limit("4 MiB GPIF XML"));
+            return Err(ImportError::Limit("100 MiB GPIF XML"));
         }
         let mut contents = is_score.then(|| Vec::with_capacity(size));
         for (slot, bytes) in entry[TABLE..]

@@ -64,6 +64,8 @@ New YouTube associations default to Quick Sync with an explicitly assumed zero o
 
 Share native projects directly and eventually browse user-configured community repositories without requiring a central service.
 
+Practice offers Automatic Sync for YouTube recordings on Windows. It plays the video once, listens without saving sound, matches it to the score and suggests Advanced Sync markers. The user checks, previews and applies them, and one step undoes them.
+
 Practice offers an Assisted Sync correction mode for paused recordings. A score click selects a written position and leaves playback in place. The user chooses the repeat occurrence if needed, reviews the proposed adjustment, then applies it or cancels. Confirmed points use the existing Quick Sync and Advanced Sync maps. A correction preserves other markers and authored tempo, supports session undo, and marks the project unsaved. [Assisted Sync workflow](VIDEO_ENGINE.md#assisted-sync-in-practice)
 
 Milestone 008-C.3 adds Reference Synth in Practice and Sync Editor. Pause the associated player at a confirmed in-coverage time and explicitly audition the local tracked score at that cue. The app releases the WebView during the audition. Return to recording reopens the cue paused. Reference scope, gain, mute and latency compensation are local preferences. The score, Mixer and synchronization settings keep their saved values. [Reference Synth](VIDEO_ENGINE.md#reference-synth-comparison)

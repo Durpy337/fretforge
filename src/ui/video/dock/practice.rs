@@ -6,6 +6,8 @@ use eframe::egui::{
 };
 
 use super::{ASPECT, Bounds, MARGIN, MIN_HEIGHT, Panel, Preferences};
+use fretforge::recording::Recording;
+
 use crate::ui::design::{self, Icon, Palette, Type, spacing, tooltips};
 
 pub(super) const DEFAULT_WIDTH: f32 = 400.0;
@@ -17,6 +19,7 @@ const CHROME: f32 = HEADER + 3.0 * INSET;
 const MIN_SCORE_WIDTH: f32 = 460.0;
 const MIN_SCORE_HEIGHT: f32 = 100.0;
 const MENU_WIDTH: f32 = 190.0;
+const CHANGE_WIDTH: f32 = 300.0;
 const FOCUS_MENU_SPACE: f32 = 84.0;
 const SYNC_HEIGHT: f32 = 152.0;
 const STACKED_SYNC_WIDTH: f32 = 235.0;
@@ -280,11 +283,12 @@ impl Panel {
     }
 
     /// Returns the free place below the picture of a column without synchronization tools.
-    pub(in crate::ui) fn draw_practice_dock(
+    fn draw_practice_dock(
         &mut self,
         ui: &mut Ui,
         placement: Option<Placement>,
         prefs: &mut Preferences,
+        recordings: &mut [Recording],
     ) -> Option<Rect> {
         self.dock_drawn = true;
         let layout = placement?;
@@ -393,12 +397,23 @@ impl Panel {
             HEADER,
             None,
         );
+        // The view with only the recording has no room for its fields.
+        let change = (layout.mode != Mode::Focus).then(|| {
+            design::icon_button(
+                &mut header,
+                Icon::Composer,
+                "Change video",
+                "Change video",
+                HEADER,
+                None,
+            )
+        });
         if layout.tools
             && design::icon_button(
                 &mut header,
                 Icon::Sync,
                 "Dock synchronization controls",
-                "Show or hide Quick, Assisted and Advanced Sync",
+                "Show or hide the sync tools",
                 HEADER,
                 Some(layout.sync_controls.is_some()),
             )
@@ -418,53 +433,52 @@ impl Panel {
             header.ctx().request_repaint();
         }
         self.dock_menu(&options, layout, prefs);
+        if let Some(change) = change {
+            if change.clicked() {
+                self.link.clear();
+                // The field takes the keyboard when nothing else has it.
+                ui.memory_mut(|memory| memory.stop_text_input());
+            }
+            dock_popup(&change, layout, CHANGE_WIDTH)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.label(Type::Section.text("Change video"));
+                    if self.change_recording(ui, recordings) {
+                        self.changed = true;
+                        ui.close();
+                    }
+                });
+        }
         (!layout.tools && layout.mode == Mode::Right)
             .then(|| layout.pane.with_min_y(layout.picture.bottom() + INSET))
     }
 
     fn dock_menu(&self, options: &egui::Response, layout: Placement, prefs: &mut Preferences) {
-        let (anchor, align, height) = match layout.mode {
-            Mode::Right => (
-                pos2(layout.score.right() - INSET, options.rect.bottom()),
-                egui::RectAlign::BOTTOM_END,
-                layout.score.bottom() - options.rect.bottom(),
-            ),
-            Mode::Stacked => (
-                pos2(options.rect.right(), layout.pane.top()),
-                egui::RectAlign::TOP_END,
-                layout.score.height(),
-            ),
-            Mode::Focus => (
-                options.rect.right_bottom(),
-                egui::RectAlign::BOTTOM_END,
-                layout.picture.top() - options.rect.bottom(),
-            ),
+        let height = match layout.mode {
+            Mode::Right => layout.score.bottom() - options.rect.bottom(),
+            Mode::Stacked => layout.score.height(),
+            Mode::Focus => layout.picture.top() - options.rect.bottom(),
         };
-        egui::Popup::menu(options)
-            .anchor(Rect::from_min_size(anchor, egui::Vec2::ZERO))
-            .align(align)
-            .align_alternatives(&[])
-            .width(MENU_WIDTH)
-            .show(|ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([true, true])
-                    .max_height((height - 18.0).max(0.0))
-                    .show(ui, |ui| {
-                        if ui
-                            .add_enabled(
-                                self.player.is_some(),
-                                egui::Button::new("Focus player controls"),
-                            )
-                            .clicked()
-                            && let Some(player) = &self.player
-                        {
-                            player.host.focus();
-                        }
-                        if ui.button("Reset dock width").clicked() {
-                            prefs.width = DEFAULT_WIDTH;
-                        }
-                    });
-            });
+        dock_popup(options, layout, MENU_WIDTH).show(|ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([true, true])
+                .max_height((height - 18.0).max(0.0))
+                .show(ui, |ui| {
+                    if ui
+                        .add_enabled(
+                            self.player.is_some(),
+                            egui::Button::new("Focus player controls"),
+                        )
+                        .clicked()
+                        && let Some(player) = &self.player
+                    {
+                        player.host.focus();
+                    }
+                    if ui.button("Reset dock width").clicked() {
+                        prefs.width = DEFAULT_WIDTH;
+                    }
+                });
+        });
     }
 
     fn dock_status(&self) -> &'static str {
@@ -476,6 +490,50 @@ impl Panel {
             return player.host.view(std::time::Instant::now()).status.label();
         }
         "Loading…"
+    }
+}
+
+/// A menu that stays clear of the native player, which covers everything drawn under it.
+fn dock_popup(button: &egui::Response, layout: Placement, width: f32) -> egui::Popup<'_> {
+    let (anchor, align) = match layout.mode {
+        Mode::Right => (
+            pos2(layout.score.right() - INSET, button.rect.bottom()),
+            egui::RectAlign::BOTTOM_END,
+        ),
+        Mode::Stacked => (
+            pos2(button.rect.right(), layout.pane.top()),
+            egui::RectAlign::TOP_END,
+        ),
+        Mode::Focus => (button.rect.right_bottom(), egui::RectAlign::BOTTOM_END),
+    };
+    egui::Popup::menu(button)
+        .anchor(Rect::from_min_size(anchor, egui::Vec2::ZERO))
+        .align(align)
+        .align_alternatives(&[])
+        .width(width)
+}
+
+impl crate::ui::FretForge {
+    /// Draws the player beside the score. Returns the free space below it, in Composer.
+    pub(in crate::ui) fn video_dock(
+        &mut self,
+        ui: &mut Ui,
+        placement: Option<Placement>,
+    ) -> Option<Rect> {
+        let mut document = self.session.document.as_mut();
+        let recordings = document
+            .as_mut()
+            .map_or(&mut [][..], |document| &mut document.project.recordings);
+        let video = &mut self.session.video;
+        let below =
+            video.draw_practice_dock(ui, placement, &mut self.preferences.video_dock, recordings);
+        if std::mem::take(&mut video.changed) {
+            if let Some(document) = document {
+                document.mark_changed();
+            }
+            self.request_selected_video();
+        }
+        below
     }
 }
 
@@ -612,7 +670,7 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let placement = video.practice_placement(ui, body, &mut prefs, true);
-                        video.draw_practice_dock(ui, placement, &mut prefs);
+                        video.draw_practice_dock(ui, placement, &mut prefs, &mut []);
                         changing = width_changing(ctx);
                     });
                 },

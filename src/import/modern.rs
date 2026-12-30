@@ -11,7 +11,8 @@ use super::{Asset, ImportError, malformed};
 pub(super) const MAX_INPUT: usize = 64 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 256 * 1024 * 1024;
 const MAX_ENTRY: u64 = 128 * 1024 * 1024;
-const MAX_XML: u64 = 4 * 1024 * 1024;
+/// The score text of a long song with many tracks passes 4 MiB.
+pub(super) const MAX_XML: u64 = 100 * 1024 * 1024;
 const MAX_ENTRIES: usize = 256;
 const MAX_DIRECTORY: usize = 2 * 1024 * 1024;
 const SCORE: &str = "Content/score.gpif";
@@ -84,14 +85,14 @@ pub(super) fn read(data: &[u8]) -> Result<Score, ImportError> {
         }
         let size = entry.size();
         total += size.min(MAX_EXPANDED + 1);
-        if total > MAX_EXPANDED
-            || size > MAX_ENTRY
-            || size > entry.compressed_size().saturating_mul(512)
-            || (path == SCORE && size > MAX_XML)
-        {
-            return Err(ImportError::Limit(
-                "Guitar Pro ZIP expanded size or 512:1 ratio",
-            ));
+        if size > entry.compressed_size().saturating_mul(512) {
+            return Err(ImportError::Limit("512:1 Guitar Pro ZIP ratio"));
+        }
+        if path == SCORE && size > MAX_XML {
+            return Err(ImportError::Limit("100 MiB Guitar Pro score"));
+        }
+        if total > MAX_EXPANDED || size > MAX_ENTRY {
+            return Err(ImportError::Limit("Guitar Pro ZIP expanded size"));
         }
         if directory {
             continue;

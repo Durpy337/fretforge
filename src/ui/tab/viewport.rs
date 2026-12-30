@@ -195,6 +195,8 @@ pub(super) struct Viewport {
     pub cache: Cache,
     pub selected: Option<Selection>,
     pub anchors: Vec<(usize, Tick)>,
+    /// Measures to check after automatic synchronization, in order.
+    pub unsure: Vec<usize>,
     pub suspended: bool,
     pub reveal: bool,
     pub loop_view: Option<LoopView>,
@@ -903,6 +905,7 @@ impl Viewport {
                     }),
                     recording_position: recording_position.map(|pos| pos.tick),
                     anchors: &self.anchors,
+                    unsure: &self.unsure,
                     glow: &glow,
                     loop_view: visual,
                     cursor: display.cursor_color(ui),

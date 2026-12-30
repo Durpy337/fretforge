@@ -204,14 +204,13 @@ impl FretForge {
             })
             .flatten();
         if show_dock {
-            self.session
-                .video
-                .draw_practice_dock(ui, dock, &mut self.preferences.video_dock);
+            self.video_dock(ui, dock);
         }
         if let Some(controls) = dock.and_then(|dock| dock.sync_controls).or(tools) {
             self.practice_dock_sync(ui, controls, now, recording.as_ref());
         } else {
             self.session.video.assisted.cancel();
+            self.session.video.leave_automatic();
             self.session.video.stop_marker_editing();
         }
         let mut score_rect = dock
@@ -445,6 +444,11 @@ impl FretForge {
                 if advanced.is_none() {
                     viewer.viewport.anchors.clear();
                 }
+                viewer.viewport.unsure.clear();
+                viewer
+                    .viewport
+                    .unsure
+                    .extend_from_slice(self.session.video.unsure_measures());
                 viewer.viewport.select_sync =
                     advanced.is_some() || recording_active && self.session.video.assisted.active();
                 viewer.viewport.preview_playback =

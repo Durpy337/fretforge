@@ -2,11 +2,18 @@
 
 ## 0.2.0 (unreleased)
 
+- **Automatic sync:** the new **Automatic** tab in Practice **Sync** plays the YouTube video once, listens to it and matches it to the tab. The result shows which measures to check, marked amber on the tab. Preview it before you apply it, and undo it with one button. No sound is saved. It is the first tab for recordings without any sync.
+- **Change video:** a button on the video panel and in the playback source menu puts another YouTube video in place of the current one. When a song has several videos, the last one added or chosen now opens with it.
 - The tempo can change for only some measures. **Only some measures** in the tempo box sets the last one, and the tempo from before continues after it. Selected measures are filled in.
 - Composer shows the tempo at the cursor next to **Chords & scales**. Click it to change it. Right-click a measure and choose **Tempo at measure** for the same box.
 - Both fretboards can show note names, such as B3, instead of fret numbers. Choose **Fret numbers** or **Note names** in the fretboard's **Options**. In Practice this replaces **Pitch labels**.
 - In Composer, the YouTube player sits beside the score with a movable divider, as in Practice. Narrow windows keep it at the bottom. **Chords & scales** opens below the video when there is room.
+- **Add a recording** in the playback source menu works. It opens a field for a YouTube link, then adds the video to the song and switches to it.
+- Each change in the tempo editor's list has its own remove button.
+- Fixed: long Guitar Pro 6, 7 and 8 songs with many tracks were refused. Their score can now be 100 MB instead of 4 MB, and the message names the limit that was passed.
+- Fixed: at display scales such as 125%, the tempo editor kept growing wider.
 - Fixed: in the horizontal layout, the scroll bar runs above the fretboard label instead of behind it.
+- Fixed: hints of the buttons around the YouTube player opened behind the video.
 - Fixed: after a click in the YouTube player, FretForge did not get the keyboard back when you clicked in the app again.
 
 ## 0.1.0 (2026-12-29)

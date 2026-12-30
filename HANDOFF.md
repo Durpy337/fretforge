@@ -4,7 +4,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Current state
 
-- Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one. Commit history up to `c227ed1` is described in the archive.
+- Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one.
 - `README.md` is the GitHub page. Its screenshots are in `docs/images` and show only the demo song and original studies. It lists finished and planned features, so update it when either changes.
 - FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). `develop` is v0.2.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
@@ -12,22 +12,23 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-C.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-C-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-J.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-J-offline.exe` (optimized, browser disabled)
 
 ## Next step
 
-**0.2.0, committed and pushed to `develop` (2026-12-29):** tempo for only some measures, the BPM button in Composer, the YouTube player beside the score in Composer, the keyboard returning from the player, the horizontal scroll bar above the fretboard label (`Viewport::foot`), and note names on the fretboards (`Turn::names`). [COMPOSER.md](COMPOSER.md) has the behavior. The user tested the first four and they work.
+**0.2.0, committed and pushed to `develop` (2026-12-29):** tempo for only some measures, the BPM button in Composer, the YouTube player beside the score in Composer, the keyboard returning from the player, the horizontal scroll bar above the fretboard label (`Viewport::foot`), and note names on the fretboards (`Turn::names`).
+
+**Also on `develop` (2026-12-30):** a YouTube link field in the source menu, **Change video** there and on the video panel, remove buttons in the tempo editor, a fix for its growing window, 100 MiB Guitar Pro scores.
 
 **Milestones 010-A, 010-B and 010-C (piano roll, layout A)** are built, tested, committed and pushed. [COMPOSER.md](COMPOSER.md) holds the design, the code map and the rules for connected data.
 
 - **Code:** `src/edit` holds every editing rule and the undo history, without GUI code. `src/ui/tab/composer.rs` and its folder draw the page.
-- Live checks and speed figures for 010-A to 010-C: archive.
 - **Behavior to know:** the first length change in a measure with gaps fills those gaps with rests. On a grace note, a bend label and a hammer-on label can touch.
 
-**010-E is complete and pushed (2026-12-29):** chord and scale panel, scale positions, chords in the key and names, drag and drop. Practice's fretboard is docked like Composer's (`src/ui/tab/neck.rs`), and `Preferences::neck` has Left-handed and Flip strings. Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+**010-E is complete and pushed.** Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
-**Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
+**Automatic synchronization (built and pushed 2026-12-30):** engine `src/recording/align`, sync points `src/recording/suggestion.rs`, Windows sound `src/ui/video/capture.rs`, tab `src/ui/video/automatic.rs`. The design is in [VIDEO_ENGINE.md](VIDEO_ENGINE.md), results and limits in [ROADMAP.md](ROADMAP.md). A full live run matched the copy the user approved. The user's second song slipped near the end in a distorted passage. That is fixed. Next: the user tries more songs. A real advertisement and other computers are untested.
 
 **License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
 
@@ -46,8 +47,6 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 A semi-stripped Android version is planned after all major milestones, so effects must stay cheap.
 
 RULES.md still gives 100 ms for the glow fade. The user has since asked for an instant flash and a slow fade (400 ms). RULES.md is the user's file, so ask before editing it.
-
-Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and play restart for each pass, and a landing-offset readout in diagnostics.
 
 ## Open issues
 

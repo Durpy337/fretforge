@@ -136,7 +136,7 @@ The compact header shows recording status and offers Sync Editor, panel options,
 
 ## 008-D.2-E.2 Quick and Assisted Sync
 
-Quick, Assisted and Advanced share a task strip beneath the recording in Practice. In the responsive stacked layout, the controls sit next to the video when there is room. The task strip stays visible as the controls scroll. Both Sync buttons toggle the same panel. Opening a task changes the view. Activating a mapping or applying an alignment is a separate action that edits the project.
+Automatic, Quick, Assisted and Advanced share a task strip beneath the recording in Practice. Automatic comes first and opens for recordings without any sync. It shows one card at a time: start, listening with a progress bar and Cancel, and the result with Preview and Apply above the measures worth checking. In the responsive stacked layout, the controls sit next to the video when there is room. The task strip stays visible as the controls scroll. Both Sync buttons toggle the same panel. Opening a task changes the view. Activating a mapping or applying an alignment is a separate action that edits the project.
 
 Quick shows signed milliseconds, a slider, exact entry and ±10/100 ms buttons. **Align song start** uses the confirmed video cue. **Align a score position** and optional **Drift correction** expand independently. Assisted shows the confirmed paused cue and score selection, offers explicit passes for repeated measures, and uses amber for the tablature selection. **Preview alignment**, **Apply correction**, **Cancel** and **Undo Last Correction** stay in the dock. Advanced opens the existing editor. Reference Synth comparison is available below the task controls and retains exclusive audio ownership.
 
@@ -194,6 +194,7 @@ The window buttons are as tall as the header, 46 px wide and touch the top and r
 - Write counts with `design::count`. Give repeated controls a spoken name that says what they belong to.
 - Scrolling content stops short of its scroll bar. Only the score, the sidebar and the search table let the bar float over them (`design::overlay_scroll`).
 - Tips for controls stacked in a column open to the right (`tooltips::show_beside`).
+- Windows draws the YouTube player over everything else, so tips that would reach into it move beside it (`tooltips::keep_clear`).
 - Esc closes the frontmost list or menu first, then the window behind it.
 - **Instrument volumes** sits after Sections in the Practice toolbar. It shows a slider for each track and notes muted and solo tracks. It edits the Mixer's stored values and keeps none of its own.
 

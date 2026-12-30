@@ -22,8 +22,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Gpif, Extras), ImportError> {
     let mut events = 0;
     loop {
         events += 1;
-        if events > 1_000_000 {
-            return Err(ImportError::Limit("1,000,000 GPIF XML tokens"));
+        if events > 20_000_000 {
+            return Err(ImportError::Limit("20,000,000 GPIF XML tokens"));
         }
         let event = reader
             .read_event()

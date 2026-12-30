@@ -26,6 +26,8 @@ pub(super) struct Overlay<'a> {
     pub sync_selection: Option<(Tick, Color32)>,
     pub recording_position: Option<f64>,
     pub anchors: &'a [(usize, Tick)],
+    /// Measures with a wash that asks for a check.
+    pub unsure: &'a [usize],
     /// Strength of each sounding or fading note, from 0 to 1.
     pub glow: &'a HashMap<Uuid, f32>,
     pub loop_view: Option<LoopView>,
@@ -298,6 +300,34 @@ impl Scene<'_> {
                     3,
                     palette.beat,
                 );
+            }
+
+            let first = overlay
+                .unsure
+                .partition_point(|index| *index < visible.start);
+            for &index in overlay.unsure[first..]
+                .iter()
+                .take_while(|index| visible.contains(index))
+            {
+                let geom = &layout.measures[index];
+                let left = geom.x.max(self.bounds.left() + layout.gutter);
+                let right = (geom.x + geom.width).min(self.bounds.right());
+                if left < right {
+                    let amber = palette.warning;
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            self.at(left, all_top - 8.0 * m.unit),
+                            self.at(right, staff_bottom + 8.0 * m.unit),
+                        ),
+                        1,
+                        amber.gamma_multiply(0.14),
+                    );
+                    painter.hline(
+                        self.at(left, 0.0).x..=self.at(right, 0.0).x,
+                        self.at(0.0, staff_bottom + 8.0 * m.unit).y,
+                        Stroke::new(1.5_f32, amber),
+                    );
+                }
             }
 
             if let Some(view) = overlay.loop_view

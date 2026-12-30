@@ -776,3 +776,11 @@ Also pushed: the **Instrument and tuning** window (layout A, `src/ui/tab/tuning.
 **Also pushed (2026-12-29):** 010-E step 3: chords in the key, chord names and intervals (`src/music/harmony.rs`, `Key::chords`, the panel).
 
 **Pushed:** step 4 (drag and drop). It completes 010-E. **Next:** a release setup summary, when the user asks. Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
+
+## Moved from the handoff on 2026-12-30
+
+Ideas set aside from E.4: a loop pre-roll before A, an optional pause, seek and play restart for each pass, and a landing-offset readout in diagnostics.
+
+## Moved from HANDOFF.md on 2026-12-30 (010-E)
+
+**010-E is complete and pushed (2026-12-29):** chord and scale panel, scale positions, chords in the key and names, drag and drop. Practice's fretboard is docked like Composer's (`src/ui/tab/neck.rs`), and `Preferences::neck` has Left-handed and Flip strings. Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.

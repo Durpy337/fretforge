@@ -12,14 +12,21 @@ use crate::ui::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
+    #[cfg(all(windows, feature = "webview2"))]
+    Automatic,
     Quick,
     Assisted,
     Advanced,
 }
 
 impl Tab {
-    fn fallback(mode: SyncMode) -> Self {
-        match mode {
+    /// The tab that suits a recording before the user picks one.
+    fn fallback(recording: &fretforge::recording::Recording) -> Self {
+        #[cfg(all(windows, feature = "webview2"))]
+        if !recording.has_sync_work() {
+            return Self::Automatic;
+        }
+        match recording.sync_settings().mode {
             SyncMode::Quick => Self::Quick,
             SyncMode::Advanced => Self::Advanced,
         }
@@ -42,14 +49,14 @@ impl FretForge {
         now: Instant,
         projection: Option<&Projection>,
     ) {
-        let mode = self
+        let recording = self
             .project()
-            .and_then(|project| self.session.video.selected_recording(&project.recordings))
-            .map(|recording| recording.sync_settings().mode);
+            .and_then(|project| self.session.video.selected_recording(&project.recordings));
+        let associated = recording.is_some();
+        let suited = recording.map_or(Tab::Quick, Tab::fallback);
         let video = &mut self.session.video;
-        let previous = video
-            .practice_sync_tab
-            .unwrap_or_else(|| mode.map_or(Tab::Quick, Tab::fallback));
+        // The choice stays while a result is applied, since that changes what suits.
+        let previous = *video.practice_sync_tab.get_or_insert(suited);
         let mut next = previous;
         let mut dock = ui.new_child(
             UiBuilder::new()
@@ -75,7 +82,7 @@ impl FretForge {
                     }
                 });
             });
-            if mode.is_some() {
+            if associated {
                 let label = if video.is_hidden() {
                     "Show video"
                 } else if video.has_parked_recording() {
@@ -100,6 +107,8 @@ impl FretForge {
             &mut dock,
             &mut next,
             &[
+                #[cfg(all(windows, feature = "webview2"))]
+                (Tab::Automatic, "Automatic"),
                 (Tab::Quick, "Quick"),
                 (Tab::Assisted, "Assisted"),
                 (Tab::Advanced, "Advanced"),
@@ -110,6 +119,7 @@ impl FretForge {
             video.practice_sync_tab = Some(next);
             video.assisted.cancel();
             video.stop_marker_editing();
+            video.leave_automatic();
             if next == Tab::Assisted {
                 video.assisted.start();
             }
@@ -123,8 +133,10 @@ impl FretForge {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 // Keeps the floating scroll bar beside the cards instead of over them.
                 ui.set_max_width(ui.available_width() - design::spacing::DEFAULT);
-                if mode.is_some() {
+                if associated {
                     match next {
+                        #[cfg(all(windows, feature = "webview2"))]
+                        Tab::Automatic => self.automatic_controls(ui, now),
                         Tab::Quick => self.practice_quick_sync(ui, now),
                         Tab::Assisted => self.assisted_practice_controls(ui, now),
                         Tab::Advanced => self.practice_advanced_sync(ui, now),
@@ -133,8 +145,8 @@ impl FretForge {
                 }
                 design::group(ui, "", |ui| {
                     egui::CollapsingHeader::new("Recording and diagnostics")
-                        .id_salt(mode.is_some())
-                        .default_open(mode.is_none())
+                        .id_salt(associated)
+                        .default_open(!associated)
                         .show(ui, |ui| {
                             if let Some(projection) = projection {
                                 projection.show(ui);

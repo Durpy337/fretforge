@@ -8,7 +8,10 @@ use fretforge::recording::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::trace::SessionTrace;
+use super::{
+    capture::{Message, Report as Heard},
+    trace::SessionTrace,
+};
 
 const MAX_MEDIA_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_RATES: usize = 24;
@@ -150,6 +153,8 @@ pub(super) struct State {
     clock: Clock,
     view: View,
     pub(super) trace: Option<SessionTrace>,
+    /// Receives every accepted report while automatic synchronization listens.
+    pub(super) ear: Option<std::sync::mpsc::Sender<Message>>,
 }
 
 impl State {
@@ -164,6 +169,7 @@ impl State {
             pending: None,
             clock: Clock::default(),
             trace: None,
+            ear: None,
             view: View {
                 status: Status::Loading,
                 observation: None,
@@ -495,6 +501,20 @@ impl State {
                 self.view.rates = rates;
                 self.view.volume = volume;
                 self.view.muted = muted;
+                let report = Heard {
+                    received: now,
+                    browser_us,
+                    position_ms: position,
+                    duration_ms: duration,
+                    playing: state == PlaybackState::Playing
+                        && rate == 1000
+                        && !muted
+                        && volume > 0,
+                };
+                self.ear = self
+                    .ear
+                    .take()
+                    .filter(|ear| ear.send(Message::Report(report)).is_ok());
             }
             Event::ClockProbe {
                 probe_id,

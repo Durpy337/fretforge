@@ -6,7 +6,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 - Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one.
 - `README.md` is the GitHub page. Its screenshots are in `docs/images` and show only the demo song and original studies. It lists finished and planned features, so update it when either changes.
-- FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). 0.2.0 was approved on 2026-12-30. It writes native format 2 and reads format 1.
+- FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). 0.2.0 was released on 2026-12-30 (`v0.2.0`). `develop` is v0.3.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 

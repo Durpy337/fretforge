@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+No changes yet.
+
 ## 0.2.0 (2026-12-30)
 
 - **Automatic sync:** the new **Automatic** tab in Practice **Sync** plays the YouTube video once, listens to it and matches it to the tab. The result shows which measures to check, marked amber on the tab. Preview it before you apply it, and undo it with one button. No sound is saved. It is the first tab for recordings without any sync. Songs recorded to a click keep their even tempo through quiet intros, unclear passages and fading endings.

@@ -1,0 +1,88 @@
+# Builds the version in Cargo.toml from `main` and puts both downloads on a draft release.
+# It only runs from the "Run workflow" button. Publishing the draft is a separate step by hand.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  build:
+    name: Check, build and draft
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST: "1.100.1" # The version used on the development computer.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr -d '\r')
+          test -f "docs/releases/$version.md"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version already has a release or a draft." && exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal -c clippy,rustfmt
+          rustup default "$RUST"
+      # Uses the libraries that the nightly build keeps.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: nightly-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+      - name: Check
+        run: |
+          cargo fmt --check
+          python licenses/build_notices.py --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --all-targets --locked --no-default-features -- -D warnings
+      - name: Test
+        run: |
+          cargo test --locked --no-fail-fast
+          cargo test --locked --no-fail-fast --no-default-features
+      - name: Build
+        run: |
+          pack() {
+            mkdir -p "out/$1"
+            cp target/release/fretforge.exe "out/$1/FretForge.exe"
+            cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.txt "out/$1/"
+            cp LICENSE "out/$1/LICENSE.txt"
+            (cd out && 7z a -tzip "$1.zip" "$1")
+          }
+          cargo build --release --locked --no-default-features
+          pack "FretForge-$VERSION-no-youtube"
+          cargo build --release --locked
+          pack "FretForge-$VERSION"
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "FretForge $VERSION" \
+            --notes-file "docs/releases/$VERSION.md" \
+            "out/FretForge-$VERSION.zip" "out/FretForge-$VERSION-no-youtube.zip"

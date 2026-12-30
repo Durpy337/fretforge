@@ -448,6 +448,10 @@ impl FretForge {
         } else {
             ui.label(Type::Section.text(format!("FretForge {}", super::version())));
             ui.label("Desktop workstation for guitar tablature and practice.");
+            ui.label("Copyright (C) 2026 Durpy337");
+            ui.label(
+                "Free software under the GNU General Public License, version 3 or later. It comes with no warranty.",
+            );
         }
     }
 }

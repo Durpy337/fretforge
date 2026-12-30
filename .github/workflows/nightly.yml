@@ -76,6 +76,7 @@ jobs:
       - name: Check
         run: |
           cargo fmt --check
+          python licenses/build_notices.py --check
           cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked --no-fail-fast
@@ -85,11 +86,10 @@ jobs:
           export FRETFORGE_NIGHTLY="$(date -u '+%b %-d'), $short"
           cargo build --release --locked
           name="FretForge-nightly-$(date -u +%F)-$short"
-          mkdir -p "out/$name/licenses"
+          mkdir -p "out/$name"
           cp target/release/fretforge.exe "out/$name/FretForge.exe"
-          cp README.md CHANGELOG.md "out/$name/"
-          cp assets/ui/*.txt assets/fretforge-compact-gm.LICENSE "out/$name/licenses/"
-          cp assets/libraries/README.md "out/$name/licenses/sound-libraries.md"
+          cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.txt "out/$name/"
+          cp LICENSE "out/$name/LICENSE.txt"
           (cd out && 7z a -tzip "$name.zip" "$name")
           echo "NAME=$name" >> "$GITHUB_ENV"
       - name: Publish

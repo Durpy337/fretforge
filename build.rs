@@ -14,6 +14,10 @@ fn windows_details() {
         .set_icon("assets/icon/fretforge.ico")
         .set("ProductName", "FretForge")
         .set("FileDescription", "FretForge")
+        .set(
+            "LegalCopyright",
+            "Copyright (C) 2026 Durpy337. GNU GPL version 3 or later.",
+        )
         .set("InternalName", "FretForge")
         .set("OriginalFilename", "fretforge.exe");
     if let Err(error) = details.compile() {

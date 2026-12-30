@@ -137,7 +137,7 @@ None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) 
 
 **Before the first public release**
 
-- Testing on Windows 11, choosing an open-source license, and preparing a release to download.
+- Testing on Windows 11 and preparing a release to download.
 
 **Composer tools**
 
@@ -191,6 +191,10 @@ The code is written with other platforms in mind, but only Windows has been test
 
 ## Licenses
 
-A license for FretForge itself has not been chosen yet. Bundled sounds, fonts and icons keep their own licenses, which are included in [assets](assets). The recorded instruments come from FluidR3 (MIT) and FreePats (CC0). See [the sound library notes](assets/libraries/README.md) for sources.
+FretForge is free software under the [GNU General Public License](LICENSE), version 3 or later. You can use, change and share it. If you share a changed version, its source has to be available under the same license. It comes with no warranty. The songs you write are yours.
+
+Copyright (C) 2026 Durpy337.
+
+The sounds, fonts, icons and code libraries in FretForge keep their own licenses, listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). The recorded instruments come from FluidR3 (MIT) and FreePats (CC0). See [the sound library notes](assets/libraries/README.md) for sources.
 
 FretForge is not affiliated with Guitar Pro, GuitarProTabs.org or YouTube.

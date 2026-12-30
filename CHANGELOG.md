@@ -2,6 +2,11 @@
 
 ## 0.1.0 (unreleased)
 
+### License
+
+- FretForge is free software under the GNU General Public License, version 3 or later. About names it.
+- `THIRD_PARTY_NOTICES.txt` holds the licenses of the sounds, fonts, icons and code libraries, and comes with each download.
+
 ### Window
 
 - FretForge has its own icon on the .exe file and in the taskbar, and the file shows its name and version in Windows.

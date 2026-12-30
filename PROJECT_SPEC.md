@@ -1,6 +1,6 @@
 # FretForge project specification
 
-FretForge is a standalone, free and open-source guitar tablature, composition, and practice workstation. The first public release target is v0.1.0, developed through internal milestones.
+FretForge is a standalone, free and open-source guitar tablature, composition, and practice workstation, licensed under the GNU GPL, version 3 or later. The first public release target is v0.1.0, developed through internal milestones.
 
 ## Desktop application
 

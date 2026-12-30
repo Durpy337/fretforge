@@ -27,6 +27,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 
+**License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
+
 **0.1.0 release notes** are drafted in `target/release-0.1.0/notes.md` and wait for the user's approval.
 
 **Release setup (approved 2026-12-29):** steps 1 and 2 are built: branches, the .exe icon and version details (`build.rs`, `assets/icon`), and nightly builds ([nightly.yml](.github/workflows/nightly.yml)). The build puts one zip on the `nightly` release and moves the `nightly` tag. A nightly build shows its date and commit in About. **Next:** step 3, release 0.1.0 on `main`, needs the user's go-ahead. The plan is in [ROADMAP.md](ROADMAP.md).

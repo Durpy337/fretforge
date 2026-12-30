@@ -15,6 +15,7 @@ mod trace;
 #[cfg(all(windows, feature = "webview2"))]
 mod windows;
 
+pub(super) use dock::Placement;
 pub(super) use dock::Preferences as DockPreferences;
 pub(super) use dock::width_changing as dock_width_changing;
 pub(super) use editor::PreviewAction;
@@ -70,6 +71,10 @@ mod offline {
     }
 
     impl Host {
+        pub(super) fn release_focus(&self) {
+            match *self {}
+        }
+
         pub(super) fn focus(&self) {
             match *self {}
         }
@@ -504,6 +509,13 @@ impl Panel {
         if !allowed {
             self.close();
             return;
+        }
+        // Presses on the video never arrive here. A press anywhere else takes the keyboard back,
+        // which Windows does not do on its own.
+        if ctx.input(|input| input.pointer.any_pressed())
+            && let Some(player) = &self.player
+        {
+            player.host.release_focus();
         }
         if self.is_hidden() {
             if let Some(player) = &self.player {

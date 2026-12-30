@@ -34,9 +34,9 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - Note lengths from whole to 32nd, dotted notes, triplets, rests and ties. Measures always stay full.
 - Cut, copy and paste, and add or delete measures.
 - Type a note name to get suggested positions, type a fret and string such as `4 A`, or move a note to another string at the same pitch.
-- A fretboard you can show or hide, for writing and moving notes, with left-handed and flipped views.
+- A fretboard you can show or hide, for writing and moving notes, with left-handed and flipped views, and fret numbers or note names.
 - Techniques: hammer-ons, pull-offs, slides, bends, vibrato, palm mutes, let ring, dead notes, harmonics, grace notes, whammy bar and more, from a toolbar row or single keys.
-- Click a tempo, time signature or key signature on the score to change it. `J` switches a note between its sharp and flat name.
+- Click a tempo, time signature or key signature on the score to change it. A tempo can apply to only some measures. `J` switches a note between its sharp and flat name.
 - **Write on the staff:** click a line or space to add a note, and drag it up or down to change its pitch. The app picks the string and fret.
 - **Piano roll** for the same part: click to write, drag to move or resize, set loudness, follow a grid, let notes ring under others, and keep spare notes past the end of the song. It also edits the rhythm of imported MIDI guitar and bass parts. Tools stamp playable chords, paint rows of notes, slice, glue, duplicate and connect them. Alt and the mouse wheel switch a note or chord to other strings. Other parts can be shown behind the notes, and a key and scale can be highlighted.
 - **Chords and scales:** look up a chord or scale by name, see playable chord shapes for your tuning, hear them and insert them. The panel lists the chords of your key, and names the chord or interval of the notes you select. Drag a chord or scale position onto the score or piano roll to write it there. Scales are marked on the fretboard, one position at a time or on the whole neck, and a position can be inserted as notes.
@@ -54,7 +54,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 - A speed trainer that raises the tempo as you repeat a loop.
 - Metronome with subdivisions, and count-in.
 - Song sections and personal bookmarks.
-- A fretboard below the score that also follows synced YouTube videos, with left-handed and flipped views, upcoming notes, fret labels and pitch labels.
+- A fretboard below the score that also follows synced YouTube videos, with left-handed and flipped views, upcoming notes, and fret numbers or note names.
 - **Instrument volumes** in the toolbar, linked to the full Mixer.
 - Focus view, which hides everything except the score.
 - Tuning and capo changes that keep the pitches, or a separate retuned copy when you want different pitches.

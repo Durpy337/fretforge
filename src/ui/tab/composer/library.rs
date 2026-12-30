@@ -25,6 +25,10 @@ use crate::ui::{
 pub(super) const TITLE: &str = "Chords & scales";
 const WIDTH: f32 = 296.0;
 const GAP: f32 = 10.0;
+/// The panel goes below a recording when it has this much height there.
+pub(super) const SHORTEST: f32 = 330.0;
+/// Beside a score that is lower than this, there is no room for the panel.
+pub(super) const LOWEST: f32 = 120.0;
 /// Width of the button for the whole neck.
 const WHOLE: f32 = 92.0;
 /// Height of a fret in the diagram of a scale position.

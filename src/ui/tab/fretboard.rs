@@ -28,8 +28,8 @@ pub(in crate::ui) struct Options {
     pub upcoming: bool,
     /// Numbers every fret.
     pub labels: bool,
-    /// Names the notes instead of their frets.
-    pub pitches: bool,
+    /// Where the choice for note names was before Composer shared it.
+    pitches: bool,
     pub height: f32,
 }
 
@@ -248,12 +248,12 @@ impl FretForge {
         let ui = &mut inside;
         let upcoming = options.upcoming;
         let turn = &mut self.preferences.neck;
+        turn.names |= std::mem::take(&mut options.pitches);
         let mut controls = |ui: &mut Ui| {
             turn.controls(ui);
             ui.separator();
             design::checkbox(ui, &mut options.upcoming, "Upcoming notes");
             design::checkbox(ui, &mut options.labels, "Fret labels");
-            design::checkbox(ui, &mut options.pitches, "Pitch labels");
             ui.add(
                 eframe::egui::DragValue::new(&mut options.height)
                     .range(HEIGHTS)
@@ -320,13 +320,7 @@ impl FretForge {
         board.follow(&mut viewer.fretboard.start, span, 2);
         board.paint(ui, capo, None, options.labels);
         let p = Palette::of(ui);
-        let text = |note: &Note, fret: u16| {
-            if options.pitches {
-                note.pitch.to_string()
-            } else {
-                fret.to_string()
-            }
-        };
+        let text = |note: &Note, fret: u16| turn.text(Some(note.pitch), fret);
         // Sounding notes cover the ones that come next.
         for note in &upcoming {
             if let Some(at) = note.fingering {

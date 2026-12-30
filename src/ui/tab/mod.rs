@@ -155,9 +155,12 @@ impl FretForge {
         }
         let mut dock = show_dock
             .then(|| {
-                self.session
-                    .video
-                    .practice_placement(ui, body, &mut self.preferences.video_dock)
+                self.session.video.practice_placement(
+                    ui,
+                    body,
+                    &mut self.preferences.video_dock,
+                    true,
+                )
             })
             .flatten();
         let tools = (dock.is_none() && self.session.video.practice_tools_visible()).then(|| {
@@ -232,6 +235,8 @@ impl FretForge {
                     .max_rect(score_rect),
             );
             score.set_clip_rect(score_rect.intersect(ui.clip_rect()));
+            let practice = &mut self.session.practice;
+            practice.viewport.foot = if practice.focus { 0.0 } else { neck::RISE };
             self.practice_score(&mut score, recording, navigation, now);
             if !self.session.practice.focus {
                 self.tuning_window(&score, score_rect.min);

@@ -175,6 +175,7 @@ impl eframe::App for FretForge {
             navigation::clear_width_change(context);
         }
         if self.session.source == PlaybackSource::YouTube
+            && !self.score_page()
             && self.preferences.workspace != Workspace::Practice
             && self.session.video.wants_video()
             && !self.session.video.is_hidden()

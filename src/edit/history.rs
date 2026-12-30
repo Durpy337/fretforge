@@ -375,6 +375,27 @@ impl<L: Local> History<L> {
         self.set_tempos(project, tempos, tick)
     }
 
+    /// Sets the tempo from `tick` up to `end`, where the tempo from before continues.
+    pub fn set_tempo_between(
+        &mut self,
+        project: &mut Project,
+        (tick, end): (Tick, Tick),
+        milli_bpm: u32,
+    ) -> Result<()> {
+        let mut tempos = project.song.tempos.clone();
+        let after = tempos.iter().rfind(|tempo| tempo.tick <= end).copied();
+        tempos.retain(|tempo| tempo.tick < tick || tempo.tick > end);
+        let at = tempos.partition_point(|tempo| tempo.tick < tick);
+        let song_end = starts(&project.song).last().copied().unwrap_or(0);
+        if let Some(after) = after.filter(|after| end < song_end && after.milli_bpm != milli_bpm) {
+            tempos.insert(at, Tempo { tick: end, ..after });
+        }
+        if at == 0 || tempos[at - 1].milli_bpm != milli_bpm {
+            tempos.insert(at, Tempo { tick, milli_bpm });
+        }
+        self.set_tempos(project, tempos, tick)
+    }
+
     /// Replaces the whole tempo map.
     pub fn set_tempos(
         &mut self,

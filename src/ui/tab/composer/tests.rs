@@ -618,3 +618,61 @@ fn clicking_the_staff_writes_and_dragging_changes_the_pitch() {
         assert_eq!(written(&page), [Pitch(51)]);
     }
 }
+
+#[test]
+fn a_tempo_can_be_given_to_only_some_measures() {
+    let mut page = Page::new();
+    let before = page.song().tempos.clone();
+    let ticks = |page: &Page| -> Vec<_> {
+        let tempos = page.song().tempos.iter();
+        tempos.map(|tempo| (tempo.tick, tempo.milli_bpm)).collect()
+    };
+    let speed = before[0].milli_bpm;
+    page.press(Key::ArrowRight, Modifiers::CTRL);
+    let ctx = page.ctx.clone();
+    page.app.composer_command(&ctx, super::Command::Tempo);
+    page.frame(vec![]);
+    page.frame(vec![Event::Text("204".into())]);
+    page.key(Key::Enter);
+    assert_eq!(ticks(&page), [(0, speed), (1920, 204_000)], "until next");
+    page.press(Key::Z, Modifiers::CTRL);
+    assert_eq!(page.song().tempos, before);
+
+    // Two chosen measures change on their own.
+    page.app.open_tempo_box(1, 2);
+    page.frame(vec![]);
+    for (key, digit) in [(Key::Num2, "2"), (Key::Num0, "0"), (Key::Num4, "4")] {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        page.frame(vec![event(true), Event::Text(digit.into())]);
+        page.frame(vec![event(false)]);
+        page.frame(vec![]);
+    }
+    page.key(Key::Enter);
+    let both = [(0, speed), (1920, 204_000), (5760, speed)];
+    assert_eq!(ticks(&page), both);
+}
+
+#[test]
+fn a_sideways_score_ends_above_the_fretboard_label() {
+    use crate::ui::tab::{layout::Mode, neck::RISE};
+    let mut page = Page::new();
+    let bottom = |page: &mut Page| {
+        for _ in 0..4 {
+            page.frame(vec![]);
+        }
+        page.app.session.composer.viewport.area().unwrap().bottom()
+    };
+    let wrapped = bottom(&mut page);
+    page.app.preferences.tablature.mode = Mode::Horizontal;
+    assert_eq!(bottom(&mut page), wrapped, "everything fits");
+    for _ in 0..16 {
+        page.key(Key::Insert);
+    }
+    assert_eq!(bottom(&mut page), wrapped - RISE);
+}

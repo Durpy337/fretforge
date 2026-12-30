@@ -205,6 +205,8 @@ pub(super) struct Viewport {
     pub sync_selection: Option<Tick>,
     pub preview_playback: Option<PreviewPlayback>,
     pub edit: Option<EditView>,
+    /// Room for the fretboard label under a score that scrolls sideways.
+    pub foot: f32,
     /// Where the editing cursor was drawn.
     pub edit_rect: Option<Rect>,
     /// What the pointer does on the staff, for Composer.
@@ -229,6 +231,12 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+    /// The visible part of the score when last drawn.
+    #[cfg(test)]
+    pub(super) fn area(&self) -> Option<Rect> {
+        self.rect
+    }
+
     pub(super) fn park(&mut self) {
         self.drag_start = None;
         self.boundary_drag = None;
@@ -546,9 +554,10 @@ impl Viewport {
                 })
             })
         })?;
-        let height = ui
-            .available_height()
-            .max(if self.edit.is_some() { 40.0 } else { 100.0 });
+        let sideways = layout.size.x > ui.available_width() + 1.0;
+        let foot = if sideways { self.foot } else { 0.0 };
+        let height =
+            (ui.available_height() - foot).max(if self.edit.is_some() { 40.0 } else { 100.0 });
         let size = Vec2::new(
             self.rect
                 .map_or_else(|| ui.available_width(), |r| r.width()),

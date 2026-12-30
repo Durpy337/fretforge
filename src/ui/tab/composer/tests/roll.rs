@@ -360,7 +360,8 @@ fn a_right_clicked_measure_can_be_deleted_and_brought_back() {
         assert_eq!(measure, 1, "roll: {on_roll}");
         assert_eq!(page.project(), &before, "nothing goes before it is chosen");
         page.frame(vec![]);
-        page.click(at + vec2(30.0, 24.0));
+        // Below the row for the tempo.
+        page.click(at + vec2(30.0, 62.0));
         assert_eq!(page.project().song.measures.len(), 3, "roll: {on_roll}");
         assert_eq!(page.sounds().len(), 1);
         assert!(page.app.session.composer.bar_menu.is_none());

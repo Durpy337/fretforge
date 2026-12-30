@@ -1,11 +1,11 @@
-//! App-local player sizing and the legacy bottom player outside Practice.
+//! App-local player sizing and the bottom player outside Practice and Composer.
 mod practice;
 
 use eframe::egui::{
     self, Context, CursorIcon, Frame, Id, Margin, Rect, Sense, TopBottomPanel, Vec2, WidgetInfo,
     WidgetType,
 };
-pub(in crate::ui) use practice::width_changing;
+pub(in crate::ui) use practice::{Placement, width_changing};
 use serde::{Deserialize, Serialize};
 
 use super::{Bounds, Panel};

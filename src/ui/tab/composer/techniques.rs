@@ -15,6 +15,7 @@ use crate::ui::{
 };
 
 const HEIGHT: f32 = 38.0;
+const TEMPO: f32 = 88.0;
 pub(super) const FOLDED_WIDTH: f32 = 102.0;
 
 #[derive(Clone, Copy)]
@@ -352,6 +353,8 @@ impl FretForge {
                 };
                 // What is left after the switch goes to the library button. The options menu has it too.
                 let spare = space - row_width(ui) - switch - GAP;
+                let tempo = editable && spare >= TEMPO;
+                let spare = if tempo { spare - TEMPO - GAP } else { spare };
                 let word = button_width(ui, library::TITLE, false);
                 let look_up = if spare >= word {
                     word
@@ -388,7 +391,23 @@ impl FretForge {
                 });
                 let used = ui.cursor().left() - left;
                 let beside = if look_up > 0.0 { look_up + GAP } else { 0.0 };
+                let beside = beside + if tempo { TEMPO + GAP } else { 0.0 };
                 ui.add_space((space - used - switch - beside).max(0.0));
+                if tempo {
+                    // The box shows more digits than fit here.
+                    let speed = self.session.composer.speed(&project.song);
+                    let caption = format!("{} BPM", (speed * 10.0).round() / 10.0);
+                    let label = format!("Tempo \u{b7} {caption}");
+                    let button =
+                        toolbar::toolbar_button(ui, &label, &caption, None, TEMPO, false, None);
+                    tooltips::show(
+                        &button,
+                        "Change the tempo from this measure on, or only for some measures",
+                    );
+                    if button.clicked() {
+                        command = Some(Command::Tempo);
+                    }
+                }
                 if look_up > 0.0 && editable {
                     let caption = if look_up > HIT { library::TITLE } else { "" };
                     let lit = Some(self.composer.library.open);

@@ -1,7 +1,7 @@
 //! The tempo, time signature and key signature boxes, opened from their marks on the score.
 use eframe::egui::{Context, DragValue, Key, Rect, Ui};
 use fretforge::{
-    edit::{KeyRange, Loss},
+    edit::{self, KeyRange, Loss},
     music::{self, Meter, Tick},
 };
 
@@ -25,6 +25,9 @@ enum Kind {
         tick: Tick,
         text: String,
         shown: bool,
+        /// The last measure when only a stretch changes.
+        last: u32,
+        onward: bool,
     },
     Meter {
         measure: u32,
@@ -71,6 +74,8 @@ impl FretForge {
                     tick,
                     text: (f64::from(speed) / 1000.0).to_string(),
                     shown: false,
+                    last: edit::place_at(&edit::starts(song), tick).measure,
+                    onward: true,
                 }
             }
             ScoreMark::Key(measure) => {
@@ -100,6 +105,22 @@ impl FretForge {
         self.session.composer.mark = Some(MarkBox { anchor, kind });
     }
 
+    /// The tempo box for the measures `from` to `last`. Several measures change on their own.
+    pub(super) fn open_tempo_box(&mut self, from: u32, to: u32) {
+        let start = self.session.playback.timeline().starts().get(from as usize);
+        let Some(tick) = start.copied() else {
+            return;
+        };
+        self.open_mark(ScoreMark::Tempo(tick), None);
+        if let Some(MarkBox {
+            kind: Kind::Tempo { last, onward, .. },
+            ..
+        }) = &mut self.session.composer.mark
+        {
+            (*last, *onward) = (to, from == to);
+        }
+    }
+
     /// Whether a box is open that takes the keyboard.
     pub(in crate::ui) fn composer_box_open(&self) -> bool {
         self.composing() && self.session.composer.mark.is_some()
@@ -115,14 +136,23 @@ impl FretForge {
             .unwrap_or(Rect::from_min_size(score.min, Default::default()));
         let timeline = self.session.playback.timeline();
         let height = match &open.kind {
-            Kind::Tempo { .. } => 176.0,
+            Kind::Tempo { onward, .. } => 212.0 + if *onward { 0.0 } else { 34.0 },
             Kind::Meter { .. } => 250.0,
             Kind::Key { .. } => 330.0,
         };
         let answer = choices::panel_below(ctx, score, anchor, (WIDTH, height), |ui| {
             let answer = match &mut open.kind {
-                Kind::Tempo { tick, text, shown } => {
-                    let heading = timeline.position(*tick as f64).map_or_else(
+                Kind::Tempo {
+                    tick,
+                    text,
+                    shown,
+                    last,
+                    onward,
+                } => {
+                    let position = timeline.position(*tick as f64);
+                    let from = position.as_ref().map_or(0, |at| at.measure as u32);
+                    let count = timeline.starts().len().saturating_sub(1) as u32;
+                    let heading = position.map_or_else(
                         || "Tempo".into(),
                         |at| match at.beat {
                             0 => format!("Tempo from measure {}", at.measure + 1),
@@ -131,7 +161,8 @@ impl FretForge {
                             }
                         },
                     );
-                    tempo(ui, &heading, text, shown)
+                    let stretch = (from, count, last, onward);
+                    tempo(ui, &heading, text, shown, stretch)
                 }
                 Kind::Meter {
                     measure,
@@ -161,11 +192,21 @@ impl FretForge {
 
     fn apply_mark(&mut self, ctx: &Context, mut open: MarkBox) {
         match &mut open.kind {
-            Kind::Tempo { tick, text, .. } => {
+            Kind::Tempo {
+                tick,
+                text,
+                last,
+                onward,
+                ..
+            } => {
                 if let Some(speed) = parse(text) {
-                    let tick = *tick;
+                    let (tick, last, onward) = (*tick, *last as usize, *onward);
                     self.edit(ctx, |history, project, _, _| {
-                        history.set_tempo(project, tick, speed)
+                        let end = edit::starts(&project.song).get(last + 1).copied();
+                        match end.filter(|end| !onward && *end > tick) {
+                            Some(end) => history.set_tempo_between(project, (tick, end), speed),
+                            None => history.set_tempo(project, tick, speed),
+                        }
                     });
                 }
             }
@@ -217,7 +258,13 @@ fn answers(ui: &mut Ui, apply: &str, ready: bool) -> Option<Answer> {
     answer
 }
 
-fn tempo(ui: &mut Ui, heading: &str, text: &mut String, shown: &mut bool) -> Option<Answer> {
+fn tempo(
+    ui: &mut Ui,
+    heading: &str,
+    text: &mut String,
+    shown: &mut bool,
+    (from, count, last, onward): (u32, u32, &mut u32, &mut bool),
+) -> Option<Answer> {
     ui.label(Type::Button.text(heading));
     let mut accept = false;
     ui.horizontal(|ui| {
@@ -246,6 +293,21 @@ fn tempo(ui: &mut Ui, heading: &str, text: &mut String, shown: &mut bool) -> Opt
     let ready = parse(text).is_some();
     if !ready {
         ui.label(Type::Secondary.text("Type a number from 1 to 1000."));
+    }
+    let ranges = [(true, "Until next change"), (false, "Only some measures")];
+    design::choices(ui, onward, &ranges);
+    if !*onward {
+        ui.horizontal(|ui| {
+            let label = ui.label(format!("From measure {} to the end of", from + 1));
+            let mut number = *last + 1;
+            ui.add(
+                DragValue::new(&mut number)
+                    .range(from + 1..=count)
+                    .speed(0.1),
+            )
+            .labelled_by(label.id);
+            *last = number - 1;
+        });
     }
     let width = ui.available_width();
     if design::wide_button(ui, "Tempo editor\u{2026}", width).clicked() {

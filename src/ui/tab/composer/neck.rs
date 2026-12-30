@@ -97,6 +97,7 @@ impl FretForge {
         }
         let turn = &mut self.preferences.neck;
         neck::header(ui, dock, title, &facts, Some(&mut |ui| turn.controls(ui)));
+        let turn = *turn;
         board.paint(ui, capo, Some(composer.string), true);
         let painter = ui.painter().clone();
 
@@ -106,7 +107,8 @@ impl FretForge {
         let hovered = response.hover_pos().map(|at| board.position_at(at));
         let radius = board.radius();
         let dot = |position: Fingering, fill: Color32, edge: Color32, ink: Color32| {
-            board.dot(ui, position, position.fret.to_string(), (fill, edge, ink));
+            let text = turn.text(tuning.pitch_at(position).ok(), position.fret);
+            board.dot(ui, position, text, (fill, edge, ink));
         };
         if let Some(Marked { scale, only }) = scale {
             for position in board.positions() {

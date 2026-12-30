@@ -712,6 +712,17 @@ impl Host {
         }
     }
 
+    /// Gives the keyboard back to the app, if the player has it.
+    pub(super) fn release_focus(&self) {
+        // SAFETY: the parent is live on this UI thread. Focus outside the player is left alone.
+        unsafe {
+            let focus = GetFocus();
+            if !focus.is_invalid() && IsChild(self.inner.parent, focus).as_bool() {
+                let _ = SetFocus(Some(self.inner.parent));
+            }
+        }
+    }
+
     pub(super) fn set_visible(&self, visible: bool) {
         if self.inner.visible.replace(visible) != visible
             && let Some(controller) = self.inner.controller.borrow().as_ref()
@@ -750,11 +761,8 @@ impl Drop for Host {
             // SAFETY: the child and parent are still on this UI thread. Return
             // keyboard focus before closing a focused child, without taking it
             // away from an already active native dialog or another application.
+            self.release_focus();
             unsafe {
-                let focus = GetFocus();
-                if !focus.is_invalid() && IsChild(self.inner.parent, focus).as_bool() {
-                    let _ = SetFocus(Some(self.inner.parent));
-                }
                 let _ = controller.Close();
             }
         }

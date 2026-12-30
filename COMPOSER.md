@@ -57,7 +57,7 @@ Practice stays read-only. Saving keeps using the existing save commands, and imp
 - **Inserting a position:** writes single notes from the cursor on, up, down, or up and back with the top note once, in the length the toolbar shows. It replaces the notes that start in that stretch and is one step for undo. Notes that cross a barline are tied, and triplets are written as groups where they fit. If the song is too short, nothing is written and a message says how many measures are missing. In the tab the cursor moves behind the new notes. On the piano roll they are selected.
 - **Hear:** needs the Synth and stopped playback, like every note preview.
 - **Fretboard:** a scale is marked while its page of the panel is open, one position at a time or on the whole neck. A narrow fretboard scrolls to the position. While the fretboard is hidden, the panel shows a diagram.
-- **Turning the neck (requested 2026-12-29):** `Preferences::neck` holds **Left-handed** and **Flip strings** for the Composer and Practice fretboards. Diagrams follow Left-handed. Every new neck drawing has to follow it. Notes of the song are drawn over it. Clicking a fret writes a note as before.
+- **Turning the neck (requested 2026-12-29):** `Preferences::neck` holds **Left-handed** and **Flip strings** for the Composer and Practice fretboards. Diagrams follow Left-handed. Every new neck drawing has to follow it. It also holds the choice between fret numbers and note names (`Turn::names`), which took the place of Pitch labels in Practice. Notes of the song are drawn over it. Clicking a fret writes a note as before.
 
 ## 010-B behavior
 
@@ -66,9 +66,10 @@ Built with layout A, approved on 2026-12-27: a techniques row below the toolbar,
 - **Techniques:** hammer-on and pull-off (`H`), slides (`S`, picked `Shift+S`, in and out), bends (`B`), vibrato (`V`, wide `Shift+V`), palm mute (`P`), let ring (`I`), dead note (`X`), harmonics (`Y` for natural, others in the menu), ghost (`O`), accent (`;`), staccato (`!`), grace notes (`G`), and tremolo picking, tapping, dip and dive bomb from the menu.
 - **Rules:** a technique applies to the selected note or selection, and the same action removes it. Hammer-on or pull-off follows from the next note on the same string, and flips if a pitch change reverses it. With no such note, a message says so.
 - **Grace notes:** take a 32nd note of time from the note before, or from the main note when played on the beat. Removing one gives the time back. The cursor moves to the new note so a fret can be typed at once. A hammer-on or slide written earlier keeps pointing at the main note.
-- **Tempo:** click the mark on the score or use the options menu. The full Tempo editor stays, and its changes join the same undo history, also when it is opened from Practice.
+- **Tempo:** click the mark on the score, the BPM button in the techniques row, a measure's right-click menu or the options menu. The change applies until the next one or, with **Only some measures**, up to a chosen measure, after which the earlier tempo continues (`History::set_tempo_between`). A selection fills in its measures. The full Tempo editor stays, and its changes join the same undo history, also when it is opened from Practice.
 - **Time signature:** applies to all tracks, for one measure or until the next change. Longer measures get rests. Shorter ones remove notes that no longer fit, after a warning.
 - **`B`** means Bend in Composer. It still sets the loop end in Practice.
+- **YouTube player:** it uses Practice's column (`composer_video`, `Placement::with_tools`) without the synchronization tools and the view with only the recording. The toolbar runs beside it when 720 points are left, and above it otherwise. The chord and scale panel goes below the video when 330 points are free there.
 - **New songs** open in Composer, at the user's request (2026-12-27). Opening a saved project keeps the current page.
 - **Sound:** tapping is shown but does not change the sound.
 - **Left out:** trill, pick strokes, slap, pop, sweeps, scrapes, rasgueado and volume tremolo. They can be imported and shown.

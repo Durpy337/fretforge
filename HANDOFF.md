@@ -12,10 +12,12 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 ## Latest executables
 
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E11.exe` (optimized)
-- `C:/RustProjects/fretforge/target/ui-menus/FretForge-010-E11-offline.exe` (optimized, browser disabled)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-C.exe` (optimized)
+- `C:/RustProjects/fretforge/target/ui-menus/FretForge-0.2.0-C-offline.exe` (optimized, browser disabled)
 
 ## Next step
+
+**0.2.0, committed and pushed to `develop` (2026-12-29):** tempo for only some measures, the BPM button in Composer, the YouTube player beside the score in Composer, the keyboard returning from the player, the horizontal scroll bar above the fretboard label (`Viewport::foot`), and note names on the fretboards (`Turn::names`). [COMPOSER.md](COMPOSER.md) has the behavior. The user tested the first four and they work.
 
 **Milestones 010-A, 010-B and 010-C (piano roll, layout A)** are built, tested, committed and pushed. [COMPOSER.md](COMPOSER.md) holds the design, the code map and the rules for connected data.
 

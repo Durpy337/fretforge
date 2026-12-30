@@ -1063,6 +1063,34 @@ fn tempo_changes_share_the_undo_history() {
 }
 
 #[test]
+fn a_tempo_can_cover_only_some_measures() {
+    let mut desk = Desk::new(4);
+    let start = desk.project.song.tempos.clone();
+    let speed = start[0].milli_bpm;
+    let tempo = |tick, milli_bpm| Tempo { tick, milli_bpm };
+    let project = &mut desk.project;
+    let history = &mut desk.history;
+    history
+        .set_tempo_between(project, (1920, 3840), 90_000)
+        .unwrap();
+    let one = vec![start[0], tempo(1920, 90_000), tempo(3840, speed)];
+    assert_eq!(project.song.tempos, one);
+    // A longer stretch replaces the changes inside it and keeps the tempo after it.
+    history
+        .set_tempo_between(project, (0, 5760), 100_000)
+        .unwrap();
+    let two = vec![tempo(0, 100_000), tempo(5760, speed)];
+    assert_eq!(project.song.tempos, two);
+    // Nothing follows the last measure, and equal speeds need no mark.
+    history
+        .set_tempo_between(project, (5760, 7680), 100_000)
+        .unwrap();
+    assert_eq!(project.song.tempos, [tempo(0, 100_000)]);
+    desk.undo();
+    assert_eq!(desk.project.song.tempos, two);
+}
+
+#[test]
 fn a_key_covers_a_stretch_or_the_whole_song_and_can_be_undone() {
     use crate::music::Key;
     let key = |sharps| Key {

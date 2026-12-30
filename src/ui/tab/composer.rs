@@ -34,11 +34,14 @@ use super::{
 use crate::ui::{
     PlaybackSource, Workspace,
     design::{self, Palette, Type},
+    video::Placement,
 };
 
 /// A second digit typed within this many seconds completes a two-digit fret.
 const DIGIT_TIME: f64 = 0.9;
 const MESSAGE_TIME: f64 = 5.0;
+/// The narrowest toolbar beside a recording. Without this much, it runs above the recording.
+const BAR_WIDTH: f32 = 720.0;
 
 /// Tools shared by every open song.
 #[derive(Default)]
@@ -108,6 +111,16 @@ impl Composer {
     fn open_bar_menu(&mut self, measure: u32, at: egui::Pos2) {
         self.close_lists();
         self.bar_menu = Some((measure, at));
+    }
+
+    /// The tempo at the start of the measure with the cursor, in beats per minute.
+    fn speed(&self, song: &Song) -> f64 {
+        let start = edit::starts(song)
+            .get(self.range().0.measure as usize)
+            .copied()
+            .unwrap_or(0);
+        let tempo = song.tempos.iter().rfind(|tempo| tempo.tick <= start);
+        tempo.map_or(120.0, |tempo| f64::from(tempo.milli_bpm) / 1000.0)
     }
 
     /// Replaces the tempo map as one step for undo.
@@ -352,22 +365,69 @@ impl FretForge {
             let display = &mut self.preferences.tablature;
             display.zoom = super::zoom(display.zoom * scale);
         }
-        let page = ui.available_rect_before_wrap();
-        // The divider sits on the edge of the player bar, below the page margin.
-        let full = Rect::from_x_y_ranges(
-            ui.clip_rect().x_range(),
-            page.top()..=ui.clip_rect().bottom(),
-        );
-        let folded = !techniques::row_fits(ui);
-        let mut command = self.composer_bar(ui, page, folded);
-        if !folded {
-            command = self.technique_row(ui, page).or(command);
-        }
-        if let Some(command) = command {
+        let workspace = ui.available_rect_before_wrap();
+        let recording = self.session.source == PlaybackSource::YouTube
+            && self.session.video.wants_video()
+            && !self.session.video.is_hidden();
+        // Like in Practice, a recording has a column at the right, or the bottom of a narrow window.
+        let mut video = recording
+            .then(|| self.composer_video(ui, workspace))
+            .flatten();
+        let beside = video.is_some_and(|video| video.beside(BAR_WIDTH));
+        // The video covers every menu that opens over it, so menus stay on the score's side.
+        let bounds = video.map_or(workspace, |video| {
+            Rect::from_min_max(workspace.min, video.score.max)
+        });
+        let place = if beside { bounds } else { workspace };
+        let place = UiBuilder::new().max_rect(place);
+        let command = ui.scope_builder(place, |ui| {
+            let folded = !techniques::row_fits(ui);
+            let command = self.composer_bar(ui, bounds, folded);
+            if folded {
+                command
+            } else {
+                self.technique_row(ui, bounds).or(command)
+            }
+        });
+        if let Some(command) = command.inner {
             self.composer_command(ui.ctx(), command);
         }
+        let body = workspace.with_min_y(ui.cursor().top());
+        if recording && !beside {
+            video = self.composer_video(ui, body);
+        }
+        let page = video.map_or(body, |video| {
+            Rect::from_min_max(body.min, video.score.max.max(body.min))
+        });
+        let below = if recording {
+            let video_panel = &mut self.session.video;
+            video_panel.draw_practice_dock(ui, video, &mut self.preferences.video_dock)
+        } else {
+            None
+        };
+        // The divider sits on the edge of the player bar, below the page margin.
+        let full = self.fretboard_place(ui, workspace, body, page, video.is_some());
+        let mut score_ui = ui.new_child(UiBuilder::new().id_salt("composer_page").max_rect(page));
+        score_ui.set_clip_rect(
+            ui.clip_rect()
+                .intersect(Rect::everything_left_of(full.right())),
+        );
+        self.composer_page(&mut score_ui, page, full, below);
+        ui.advance_cursor_after_rect(workspace);
+    }
+
+    /// The column of the recording. Its synchronization tools are in Practice.
+    fn composer_video(&mut self, ui: &Ui, body: Rect) -> Option<Placement> {
+        self.session.video.exit_recording_focus(ui.ctx());
+        let preferences = &mut self.preferences.video_dock;
+        let video = &mut self.session.video;
+        video.practice_placement(ui, body, preferences, false)
+    }
+
+    /// Everything below the toolbar. `below` is the free place under a recording.
+    fn composer_page(&mut self, ui: &mut Ui, page: Rect, full: Rect, below: Option<Rect>) {
         // Also for a part without strings, which gets them here.
-        self.tuning_window(ui, ui.cursor().min);
+        self.tuning_window(ui, page.min);
         let Some(view) = self.view() else {
             return;
         };
@@ -391,7 +451,13 @@ impl FretForge {
             pos2(page.right(), edge),
         );
         let library = self.library_width(page);
-        if library > 0.0 {
+        let below = below.filter(|below| below.height() >= library::SHORTEST);
+        if let Some(below) = below.filter(|_| library > 0.0) {
+            let place = UiBuilder::new().id_salt("library_below").max_rect(below);
+            let mut side = ui.new_child(place);
+            side.set_clip_rect(below);
+            self.library_panel(&mut side, below, view);
+        } else if library > 0.0 && score.height() >= library::LOWEST {
             let panel = score.with_min_x(score.right() - library);
             score.max.x = panel.left();
             self.library_panel(ui, panel, view);
@@ -482,6 +548,7 @@ impl FretForge {
         let local = self.session.source != PlaybackSource::YouTube;
         let playing = local && playback.state() == State::Playing;
         let position = playing.then(|| playback.position(now)).flatten();
+        composer.viewport.foot = super::neck::RISE;
         composer.viewport.waiting = playback.countdown.is_some();
         let action = composer
             .viewport
@@ -862,10 +929,8 @@ impl FretForge {
                 self.apply_grace(ctx, view, current.unwrap_or(false));
             }
             Command::Tempo => {
-                let start = self.session.playback.timeline().starts();
-                if let Some(tick) = start.get(measure as usize).copied() {
-                    self.open_mark(ScoreMark::Tempo(tick), None);
-                }
+                self.open_tempo_box(from.measure, to.measure);
+                self.session.composer.reveal = true;
             }
             Command::Roll => self.toggle_roll(),
             // Only the piano roll has these.
@@ -1058,15 +1123,28 @@ impl FretForge {
         .width(210.0)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            let label = format!("Delete measure {}", measure + 1);
-            design::list_row(ui, false, &label, "", &label).clicked()
+            let mut chosen = None;
+            for (label, tempo) in [
+                (format!("Tempo at measure {}\u{2026}", measure + 1), true),
+                (format!("Delete measure {}", measure + 1), false),
+            ] {
+                if design::list_row(ui, false, &label, "", &label).clicked() {
+                    chosen = Some(tempo);
+                }
+            }
+            chosen
         })
-        .is_some_and(|menu| menu.inner);
-        if chosen {
+        .and_then(|menu| menu.inner);
+        if chosen.is_some() || !open {
             self.session.composer.bar_menu = None;
-            self.ask_delete_measure(ui.ctx(), measure);
-        } else if !open {
-            self.session.composer.bar_menu = None;
+        }
+        match chosen {
+            Some(true) => {
+                self.move_cursor(Place::new(measure, 0), false);
+                self.open_tempo_box(measure, measure);
+            }
+            Some(false) => self.ask_delete_measure(ui.ctx(), measure),
+            None => {}
         }
     }
 

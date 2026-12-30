@@ -2,7 +2,12 @@
 
 ## 0.2.0 (unreleased)
 
-No changes yet.
+- The tempo can change for only some measures. **Only some measures** in the tempo box sets the last one, and the tempo from before continues after it. Selected measures are filled in.
+- Composer shows the tempo at the cursor next to **Chords & scales**. Click it to change it. Right-click a measure and choose **Tempo at measure** for the same box.
+- Both fretboards can show note names, such as B3, instead of fret numbers. Choose **Fret numbers** or **Note names** in the fretboard's **Options**. In Practice this replaces **Pitch labels**.
+- In Composer, the YouTube player sits beside the score with a movable divider, as in Practice. Narrow windows keep it at the bottom. **Chords & scales** opens below the video when there is room.
+- Fixed: in the horizontal layout, the scroll bar runs above the fretboard label instead of behind it.
+- Fixed: after a click in the YouTube player, FretForge did not get the keyboard back when you clicked in the app again.
 
 ## 0.1.0 (2026-12-29)
 

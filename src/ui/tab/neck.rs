@@ -3,7 +3,7 @@ use eframe::egui::{
     self, Align2, Area, Color32, FontId, Id, Mesh, Order, Pos2, Rect, Sense, Shape, Stroke, Ui,
     UiBuilder, WidgetInfo, WidgetType, emath::easing, pos2, text::LayoutJob, vec2,
 };
-use fretforge::music::{Fingering, Tuning};
+use fretforge::music::{Fingering, Pitch, Tuning};
 
 use super::toolbar;
 use crate::ui::design::{self, Palette, Type, tooltips};
@@ -19,8 +19,10 @@ const EDGE: f32 = 20.0;
 pub(super) const HEIGHT: f32 = 170.0;
 /// How far the curve around the label reaches below the divider.
 pub(super) const NOTCH: f32 = 24.0;
+/// How far the label reaches above the divider, with a little space. Scroll bars stay out of it.
+pub(super) const RISE: f32 = 20.0;
 
-/// How a fretboard is turned. Shared by Practice and Composer.
+/// How a fretboard is turned and labelled. Shared by Practice and Composer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(in crate::ui) struct Turn {
@@ -28,11 +30,24 @@ pub(in crate::ui) struct Turn {
     pub left_handed: bool,
     /// The lowest string is at the top.
     pub flipped: bool,
+    /// Notes show their name, such as B3, instead of their fret.
+    pub names: bool,
 }
 
 impl Turn {
+    /// What stands on a note.
+    pub fn text(self, pitch: Option<Pitch>, fret: u16) -> String {
+        match pitch.filter(|_| self.names) {
+            Some(pitch) => pitch.to_string(),
+            None => fret.to_string(),
+        }
+    }
+
     /// The options that every fretboard has.
     pub fn controls(&mut self, ui: &mut Ui) {
+        let labels = [(false, "Fret numbers"), (true, "Note names")];
+        design::choices(ui, &mut self.names, &labels);
+        ui.add_space(2.0);
         design::checkbox(ui, &mut self.left_handed, "Left-handed");
         let flip = design::checkbox(ui, &mut self.flipped, "Flip strings");
         tooltips::show(
@@ -116,7 +131,7 @@ pub(super) fn header(
             .align_alternatives(&[])
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                ui.set_min_width(180.0);
+                ui.set_width(230.0);
                 // Only the space above is free. A video below would cover the menu.
                 let room = place.top() - ui.ctx().content_rect().top() - 32.0;
                 egui::ScrollArea::vertical()
@@ -293,7 +308,7 @@ impl<'a> Board<'a> {
             return;
         };
         let radius = self.radius();
-        let size = if text.len() > 2 { 0.8 } else { 1.15 };
+        let size = if text.len() > 2 { 0.95 } else { 1.15 };
         let font = FontId::new(radius * size, Type::Button.font().family);
         let painter = ui.painter();
         painter.circle(center, radius, fill, Stroke::new(2.0_f32, edge));
@@ -609,6 +624,7 @@ mod tests {
                 let turn = Turn {
                     left_handed,
                     flipped,
+                    ..Turn::default()
                 };
                 let mut board = Board::new(dock, 25.0, &tuning, &strings, turn);
                 for frets in [None, Some((20, 24)), Some((1, 3))] {
@@ -628,5 +644,21 @@ mod tests {
                 assert_eq!(at(0, 0).y < at(5, 0).y, flipped);
             }
         }
+    }
+
+    #[test]
+    fn notes_show_their_fret_or_their_name() {
+        let open = [40, 45, 50, 55, 59, 64].map(Pitch).to_vec();
+        let tuning = Tuning::new(open, 24).unwrap();
+        let on_a = Fingering {
+            string: 1,
+            fret: 14,
+        };
+        let pitch = tuning.pitch_at(on_a).ok();
+        let mut turn = Turn::default();
+        assert_eq!(turn.text(pitch, on_a.fret), "14");
+        turn.names = true;
+        assert_eq!(turn.text(pitch, on_a.fret), "B3");
+        assert_eq!(turn.text(None, on_a.fret), "14");
     }
 }

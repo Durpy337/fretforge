@@ -130,7 +130,7 @@ Practice → Metronome and count-in has **After seeking during playback**. It de
 
 ## 008-D.2-E.1 Recording dock
 
-The Recording dock begins beneath the full-width Practice toolbar and runs beside the score. Its vertical divider changes the player width and score viewport together. The default 400-wide video surface keeps its 16:9 proportions. A narrower workspace stacks the player beneath the score when needed. Both layouts keep the selected notation zoom. Practice without a loaded player uses the full score width.
+The Recording dock begins beneath the full-width Practice toolbar and runs beside the score. Composer uses the same dock without synchronization tools. Its vertical divider changes the player width and score viewport together. The default 400-wide video surface keeps its 16:9 proportions. A narrower workspace stacks the player beneath the score when needed. Both layouts keep the selected notation zoom. Practice without a loaded player uses the full score width.
 
 The compact header shows recording status and offers Sync Editor, panel options, Focus recording and Hide player. The options provide keyboard focus for the official player and a width reset. The bottom transport still owns playback controls. Focus recording keeps the transport and replaces the score with a larger player. Use Return to Practice or Escape to leave recording focus. Practice Focus keeps its existing shell controls. The native player stays within its surface while the divider moves. Practice popovers and editors use the score pane, and header or transport menus move clear of the player.
 
@@ -207,7 +207,7 @@ The window buttons are as tall as the header, 46 px wide and touch the top and r
 - Edits that cannot be made show a short message at the bottom left of the score for five seconds.
 
 - The **Chords & scales** panel is a card at the right of the score, 296 px wide or 45% of a narrow page. It ends above the fretboard. Hear and Insert stay at its bottom while the rest scrolls. Two lines above them name the selected notes, or the fretboard header does while the fretboard is open. The chords of the key are one row of 40 px buttons, with the Roman numeral under the name. While something is dragged, its name follows the pointer, and an accent band with the frets marks where it goes. Orange means it does not fit. A chosen shape has an accent edge. On the Scales page the arrows and the direction come right after the lists, so they stay in sight above an open fretboard.
-- On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them. **Options** at the right above the strings has **Left-handed**, which puts the nut at the right and the lowest string of a diagram too, and **Flip strings**, which puts the lowest string at the top.
+- On the fretboard, scale notes are small accent rings and roots are filled. Notes of the song cover them. **Options** at the right above the strings has **Left-handed**, which puts the nut at the right and the lowest string of a diagram too, and **Flip strings**, which puts the lowest string at the top. The switch above them sets **Fret numbers** or **Note names** for the notes.
 
 ## 010-B Techniques, tempo and time signature
 

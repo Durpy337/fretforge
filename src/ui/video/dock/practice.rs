@@ -36,6 +36,8 @@ pub(in crate::ui) struct Placement {
     pane: Rect,
     picture: Rect,
     divider: Option<Rect>,
+    /// Practice also has the synchronization tools and a view with only the recording.
+    tools: bool,
 }
 
 impl Placement {
@@ -57,7 +59,19 @@ impl Placement {
         }
     }
 
+    #[cfg(test)]
     fn calculate(body: Rect, prefs: &Preferences, css_scale: f32, focus: bool) -> Option<Self> {
+        Self::with_tools(body, prefs, css_scale, focus, true)
+    }
+
+    fn with_tools(
+        body: Rect,
+        prefs: &Preferences,
+        css_scale: f32,
+        focus: bool,
+        tools: bool,
+    ) -> Option<Self> {
+        let sync_open = tools && prefs.practice_sync_open;
         let min_height = MIN_HEIGHT * css_scale;
         let min_width = ASPECT * min_height;
         let max_width = (body.width() - 2.0 * INSET).min(MAX_WIDTH * css_scale);
@@ -66,7 +80,7 @@ impl Placement {
             return None;
         }
 
-        let side_max = right_max(body, css_scale, prefs.practice_sync_open);
+        let side_max = right_max(body, css_scale, sync_open);
         let beside = body.width() >= min_width + STACKED_SYNC_WIDTH + 3.0 * INSET;
         let (mode, score, pane, width, top, divider) = if focus {
             let header_clearance = (max_height - min_height).clamp(0.0, FOCUS_MENU_SPACE);
@@ -93,13 +107,13 @@ impl Placement {
                 Some(divider),
             )
         } else {
-            let below = if prefs.practice_sync_open && !beside {
+            let below = if sync_open && !beside {
                 (max_height - min_height - MIN_SCORE_HEIGHT).clamp(0.0, SYNC_HEIGHT)
             } else {
                 0.0
             };
             let player_space = max_height - below;
-            let player_width = if prefs.practice_sync_open && beside {
+            let player_width = if sync_open && beside {
                 max_width.min(body.width() - STACKED_SYNC_WIDTH - 3.0 * INSET)
             } else {
                 max_width
@@ -119,14 +133,14 @@ impl Placement {
                 None,
             )
         };
-        let sync_beside = prefs.practice_sync_open && mode == Mode::Stacked && beside;
+        let sync_beside = sync_open && mode == Mode::Stacked && beside;
         let left = if sync_beside {
             pane.left() + INSET
         } else {
             pane.center().x - width / 2.0
         };
         let picture = Rect::from_min_size(pos2(left, top), vec2(width, width / ASPECT));
-        let sync_controls = (prefs.practice_sync_open && mode != Mode::Focus)
+        let sync_controls = (sync_open && mode != Mode::Focus)
             .then(|| {
                 let min = if sync_beside {
                     picture.right_top() + vec2(2.0 * INSET, 0.0)
@@ -143,6 +157,7 @@ impl Placement {
             pane,
             picture,
             divider,
+            tools,
         })
     }
 }
@@ -208,17 +223,18 @@ impl Panel {
         ui: &Ui,
         body: Rect,
         prefs: &mut Preferences,
+        tools: bool,
     ) -> Option<Placement> {
         let ctx = ui.ctx();
         let scale = css_scale(ctx);
         let focused = self.recording_focused();
-        let placement = Placement::calculate(body, prefs, scale, focused);
+        let placement = Placement::with_tools(body, prefs, scale, focused, tools);
         let Some(divider) = placement.as_ref().and_then(|layout| layout.divider) else {
             self.dock_drag_start = None;
             return placement;
         };
         let id = ui.make_persistent_id("recording_dock_divider");
-        let max_width = right_max(body, scale, prefs.practice_sync_open) / scale;
+        let max_width = right_max(body, scale, tools && prefs.practice_sync_open) / scale;
         let Some(response) = ctx.read_response(id) else {
             return placement;
         };
@@ -260,19 +276,18 @@ impl Panel {
             let frame = ctx.cumulative_frame_nr();
             ctx.data_mut(|data| data.insert_temp(resize_id(), frame));
         }
-        Placement::calculate(body, prefs, scale, focused)
+        Placement::with_tools(body, prefs, scale, focused, tools)
     }
 
+    /// Returns the free place below the picture of a column without synchronization tools.
     pub(in crate::ui) fn draw_practice_dock(
         &mut self,
         ui: &mut Ui,
         placement: Option<Placement>,
         prefs: &mut Preferences,
-    ) {
+    ) -> Option<Rect> {
         self.dock_drawn = true;
-        let Some(layout) = placement else {
-            return;
-        };
+        let layout = placement?;
         self.practice_overlay = Some(layout.score);
         let palette = Palette::of(ui);
         if let Some(divider) = layout.divider {
@@ -362,7 +377,9 @@ impl Panel {
         } else {
             (Icon::Focus, "Focus recording")
         };
-        if design::icon_button(&mut header, icon, label, label, HEADER, None).clicked() {
+        if layout.tools
+            && design::icon_button(&mut header, icon, label, label, HEADER, None).clicked()
+        {
             self.dock_focus = !self.dock_focus;
             self.assisted.cancel();
             self.stop_marker_editing();
@@ -376,15 +393,16 @@ impl Panel {
             HEADER,
             None,
         );
-        if design::icon_button(
-            &mut header,
-            Icon::Sync,
-            "Dock synchronization controls",
-            "Show or hide Quick, Assisted and Advanced Sync",
-            HEADER,
-            Some(layout.sync_controls.is_some()),
-        )
-        .clicked()
+        if layout.tools
+            && design::icon_button(
+                &mut header,
+                Icon::Sync,
+                "Dock synchronization controls",
+                "Show or hide Quick, Assisted and Advanced Sync",
+                HEADER,
+                Some(layout.sync_controls.is_some()),
+            )
+            .clicked()
         {
             self.toggle_practice_sync(prefs, header.ctx());
         }
@@ -400,6 +418,8 @@ impl Panel {
             header.ctx().request_repaint();
         }
         self.dock_menu(&options, layout, prefs);
+        (!layout.tools && layout.mode == Mode::Right)
+            .then(|| layout.pane.with_min_y(layout.picture.bottom() + INSET))
     }
 
     fn dock_menu(&self, options: &egui::Response, layout: Placement, prefs: &mut Preferences) {
@@ -522,6 +542,22 @@ mod tests {
     }
 
     #[test]
+    fn composer_has_the_recording_without_the_synchronization_tools() {
+        let prefs = Preferences::default();
+        assert!(prefs.practice_sync_open);
+        let wide = viewport(1500.0, 725.0);
+        let layout = Placement::with_tools(wide, &prefs, 1.0, false, false).unwrap();
+        assert_eq!(layout.mode, Mode::Right);
+        assert!(layout.sync_controls.is_none());
+        assert!(wide.contains_rect(layout.picture));
+        let narrow = viewport(774.0, 405.0);
+        let layout = Placement::with_tools(narrow, &prefs, 1.0, false, false).unwrap();
+        assert_eq!(layout.mode, Mode::Stacked);
+        assert!(layout.sync_controls.is_none());
+        assert!(layout.score.height() >= MIN_SCORE_HEIGHT);
+    }
+
+    #[test]
     fn local_width_survives_stacking_focusing_and_temporary_clamping() {
         let prefs = Preferences {
             width: 618.0,
@@ -575,7 +611,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let placement = video.practice_placement(ui, body, &mut prefs);
+                        let placement = video.practice_placement(ui, body, &mut prefs, true);
                         video.draw_practice_dock(ui, placement, &mut prefs);
                         changing = width_changing(ctx);
                     });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+No changes yet.
+
 ## 0.1.0 (2026-12-29)
 
 ### License

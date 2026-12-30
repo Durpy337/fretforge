@@ -6,7 +6,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 - Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one. Commit history up to `c227ed1` is described in the archive.
 - `README.md` is the GitHub page. Its screenshots are in `docs/images` and show only the demo song and original studies. It lists finished and planned features, so update it when either changes.
-- FretForge is v0.1.0. It writes native format 2 and reads format 1.
+- FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). `develop` is v0.2.0. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
@@ -28,6 +28,8 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 **Automatic synchronization** is a later idea from the user (2026-12-29), in [ROADMAP.md](ROADMAP.md). Present a summary first.
 
 **License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
+
+**Commits:** use the no-reply address set in this checkout, and keep personal details, song names and hardware out of the files.
 
 **Making a release (needs the user's go-ahead each time):** write `docs/releases/<version>.md`, date the version in CHANGELOG.md, fast-forward `main` to `develop`, run [release.yml](.github/workflows/release.yml) on `main`, check both zips on the draft, publish it, then raise the version on `develop`.
 

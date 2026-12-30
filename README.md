@@ -4,7 +4,7 @@ FretForge is a desktop app for reading, playing and practicing guitar and bass t
 
 ![Practice page with standard notation, tablature and a fretboard showing the current chord](docs/images/practice.png)
 
-**Status:** in development. Version 0.1.0 is the first release. FretForge is developed and tested on Windows 10. Windows 11 is a target but has not been verified.
+**Status:** in development. Version 0.1.0 is the first release: [download it here](https://github.com/Durpy337/fretforge/releases/latest). FretForge is developed and tested on Windows 10. Windows 11 is a target but has not been verified.
 
 - [Features](#features)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -135,9 +135,9 @@ These features need Windows, the Microsoft WebView2 runtime and an internet conn
 
 None of these are available yet, and plans may change. [ROADMAP.md](ROADMAP.md) has the details.
 
-**Before the first public release**
+**Next**
 
-- Testing on Windows 11 and preparing a release to download.
+- Testing on Windows 11.
 
 **Composer tools**
 

@@ -6,7 +6,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 - Work happens on `develop` (renamed from `ui-modernization` on 2026-12-29), the default branch. `main` holds solid releases and only changes when the user approves one.
 - `README.md` is the GitHub page. Its screenshots are in `docs/images` and show only the demo song and original studies. It lists finished and planned features, so update it when either changes.
-- FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). `develop` is v0.2.0. It writes native format 2 and reads format 1.
+- FretForge 0.1.0 was released on 2026-12-29 (`v0.1.0`). 0.2.0 was approved on 2026-12-30. It writes native format 2 and reads format 1.
 - `master` and `pre-ui-v0.1.0` stay at `e6fac80`. Other tags are `multi-project-v0.1.0` (`4c82b25`), `ui-shell-v0.1.0` (`02a0fc2`), `ui-practice-v0.1.0` (`1303365`) and `ui-recording-v0.1.0` (`5764b33`).
 - The pre-UI backup is `C:/RustProjects/FretForge_Backups/Pre-UI/FretForge-PreUI-v0.1.0.exe`.
 
@@ -28,7 +28,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **010-E is complete and pushed.** Details are in the archive and [COMPOSER.md](COMPOSER.md). Mutopia is skipped. Do not offer it again. RULES.md section 13 still mentions the Songsterr JSON importer. Only the user changes that file.
 
-**Automatic synchronization (built and pushed 2026-12-30):** engine `src/recording/align`, sync points `src/recording/suggestion.rs`, Windows sound `src/ui/video/capture.rs`, tab `src/ui/video/automatic.rs`. The design is in [VIDEO_ENGINE.md](VIDEO_ENGINE.md), results and limits in [ROADMAP.md](ROADMAP.md). A full live run matched the copy the user approved. Seven real songs match. `align/steady.rs` keeps click recordings even. Next: the user tests it. A real advertisement and other computers are untested.
+**Automatic synchronization (built and pushed 2026-12-30):** engine `src/recording/align`, sync points `src/recording/suggestion.rs`, Windows sound `src/ui/video/capture.rs`, tab `src/ui/video/automatic.rs`. The design is in [VIDEO_ENGINE.md](VIDEO_ENGINE.md), results and limits in [ROADMAP.md](ROADMAP.md). A full live run matched the copy the user approved. Seven real songs match. `align/steady.rs` keeps click recordings even. A real advertisement and other computers are untested.
 
 **License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
 

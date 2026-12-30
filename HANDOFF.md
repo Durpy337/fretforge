@@ -29,7 +29,7 @@ Current state only. The user's permanent project rules are in [RULES.md](RULES.m
 
 **License (approved 2026-12-29):** GPL 3 or later, in `LICENSE`. `licenses/build_notices.py` writes `THIRD_PARTY_NOTICES.txt`. Run it after changing a dependency; the nightly build fails if the file is out of date.
 
-**Commits:** use the no-reply address set in this checkout, and keep personal details, song names and hardware out of the files.
+**This repository is public since 2026-12-29.** Use the no-reply address set in this checkout, and keep personal details, song names and hardware out of the files.
 
 **Making a release (needs the user's go-ahead each time):** write `docs/releases/<version>.md`, date the version in CHANGELOG.md, fast-forward `main` to `develop`, run [release.yml](.github/workflows/release.yml) on `main`, check both zips on the draft, publish it, then raise the version on `develop`.
 
